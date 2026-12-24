@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
-@testable import Freefall
+@testable import Aurafall
 
 @Test func parsesCompleteHTTPRequestOnly() {
     let body = #"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
@@ -53,8 +53,8 @@ import Testing
     #expect(session.phase == .idle)
 }
 
-/// Real round-trip through the user's claude CLI. Opt-in: FREEFALL_E2E=1 swift test --filter e2e
-@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["FREEFALL_E2E"] == "1"))
+/// Real round-trip through the user's claude CLI. Opt-in: AURAFALL_E2E=1 swift test --filter e2e
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eClaudeCallsOurMCPTool() async throws {
     try MCPServer.shared.start()
     Session.shared.phase = .thinking
@@ -213,7 +213,7 @@ private func fakeInfo(_ n: FakeNode, _ layer: String?) -> UIElementInfo {
 }
 
 /// Compiles every generated browser script against installed browsers' dictionaries (no execution).
-@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["FREEFALL_E2E"] == "1"))
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eBrowserScriptsCompile() {
     for b in Browser.allCases where NSWorkspace.shared.urlForApplication(withBundleIdentifier: b.rawValue) != nil {
         let sources = [BrowserScript.listTabs(b), BrowserScript.navigate(b, url: "https://example.com", newTab: true),

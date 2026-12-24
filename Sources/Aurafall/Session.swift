@@ -108,7 +108,7 @@ final class Session: ObservableObject {
                 reply = try await quick.run()
                 log("You: \(text)")
                 Agent.record("User: \(text)")
-                Agent.record("Freefall: \(reply ?? "")")
+                Agent.record("Aurafall: \(reply ?? "")")
                 Agent.shared.note("\"\(text)\" → \(reply ?? "")")
             } catch ToolError.failed(let why) where quick.claudeCanRetry {
                 guard case .acting = phase else { return }   // stopped meanwhile

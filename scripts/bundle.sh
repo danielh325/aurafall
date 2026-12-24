@@ -1,14 +1,14 @@
 #!/bin/bash
-# Builds build/Freefall.app (release, ad-hoc signed). Usage: scripts/bundle.sh
+# Builds build/Aurafall.app (release, ad-hoc signed). Usage: scripts/bundle.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build -c release
-BIN=.build/release/Freefall
-APP=build/Freefall.app
+BIN=.build/release/Aurafall
+APP=build/Aurafall.app
 rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/Freefall"
+cp "$BIN" "$APP/Contents/MacOS/Aurafall"
 
-ICONSET=$(mktemp -d)/Freefall.iconset && mkdir -p "$ICONSET"
+ICONSET=$(mktemp -d)/Aurafall.iconset && mkdir -p "$ICONSET"
 cp Assets/Logo.png "$APP/Contents/Resources/Logo.png"
 cp scripts/stt.mjs "$APP/Contents/Resources/stt.mjs"   # Parakeet helper used by Voice
 cp Assets/Logo.png "$ICONSET/base.png"
@@ -19,26 +19,27 @@ done
 rm "$ICONSET/base.png"
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
+# The bundle ID keeps the old name so existing installs keep their settings and memory.
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Freefall</string>
-  <key>CFBundleDisplayName</key><string>Freefall</string>
+  <key>CFBundleName</key><string>Aurafall</string>
+  <key>CFBundleDisplayName</key><string>Aurafall</string>
   <key>CFBundleIdentifier</key><string>local.freefall.app</string>
-  <key>CFBundleExecutable</key><string>Freefall</string>
+  <key>CFBundleExecutable</key><string>Aurafall</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Freefall listens when you speak a request.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>Freefall turns your speech into requests, on this Mac.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Freefall controls your browser tabs and pages when you ask it to.</string>
-  <key>NSScreenCaptureUsageDescription</key><string>Freefall sees your screen so it can act on it.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Aurafall listens when you speak a request.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Aurafall turns your speech into requests, on this Mac.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Aurafall controls your browser tabs and pages when you ask it to.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Aurafall sees your screen so it can act on it.</string>
 </dict></plist>
 PLIST
-# Ad-hoc signatures change every build, so macOS forgets permission grants; set FREEFALL_SIGN_ID to a stable identity to keep them.
-codesign --force --deep --sign "${FREEFALL_SIGN_ID:--}" "$APP"
+# Ad-hoc signatures change every build, so macOS forgets permission grants; set AURAFALL_SIGN_ID to a stable identity to keep them.
+codesign --force --deep --sign "${AURAFALL_SIGN_ID:--}" "$APP"
 echo "Built $APP"

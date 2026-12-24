@@ -42,7 +42,7 @@ final class OverlayController {
         windows.forEach { $0.ignoresMouseEvents = hit == nil }
     }
 
-    /// Coral ring that bursts from clicks only while Freefall is actively running a task.
+    /// Coral ring that bursts from clicks only while Aurafall is actively running a task.
     func ripple(at p: CGPoint, agent: Bool) {
         let session = Session.shared
         guard session.isOpen, session.isWorking else { return }

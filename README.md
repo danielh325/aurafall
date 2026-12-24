@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="Assets/Logo.png" alt="Freefall logo" width="170">
+  <img src="Assets/Logo.png" alt="Aurafall logo" width="170">
 </p>
 
-<h1 align="center">Freefall</h1>
+<h1 align="center">Aurafall</h1>
 
 <p align="center">
   A small glass bar for macOS that sees your screen and does things for you,<br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="Assets/design.svg" alt="The Freefall bar when ready, working, and checking with you" width="100%">
+  <img src="Assets/design.svg" alt="The Aurafall bar when ready, working, and checking with you" width="100%">
 </p>
 <p align="center"><sub>Illustration of the interface</sub></p>
 
@@ -27,18 +27,18 @@
 You need macOS 26, Xcode 26 or newer, and [Claude Code](https://claude.com/claude-code), signed in.
 
 ```bash
-git clone https://github.com/danielh325/freefall.git
-cd freefall
+git clone https://github.com/danielh325/aurafall.git
+cd aurafall
 ./scripts/bundle.sh
-open build/Freefall.app
+open build/Aurafall.app
 ```
 
 On first launch, click **Grant** next to Accessibility and Screen Recording. A small bar under System Settings shows the steps.
 
-- **macOS 27.3 or newer:** Accessibility is now called *System & App Protection Override*. Click **+**, choose Freefall, pick **Override System Protections**, review and OK each item, then **Allow**. This gives Freefall full control of your Mac, so only do it if you trust it. *Choose Apps* limits it to the apps you pick.
-- **Earlier versions, and Screen Recording:** switch Freefall on in the list. Microphone access is only needed for voice.
+- **macOS 27.3 or newer:** Accessibility is now called *System & App Protection Override*. Click **+**, choose Aurafall, pick **Override System Protections**, review and OK each item, then **Allow**. This gives Aurafall full control of your Mac, so only do it if you trust it. *Choose Apps* limits it to the apps you pick.
+- **Earlier versions, and Screen Recording:** switch Aurafall on in the list. Microphone access is only needed for voice.
 
-> Rebuilding resets these permissions. To keep them, build with your own signing certificate: `FREEFALL_SIGN_ID="Your Certificate" ./scripts/bundle.sh`
+> Rebuilding resets these permissions. To keep them, build with your own signing certificate: `AURAFALL_SIGN_ID="Your Certificate" ./scripts/bundle.sh`
 
 ## Use it
 
@@ -48,7 +48,7 @@ On first launch, click **Grant** next to Accessibility and Screen Recording. A s
 | Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic |
 | Stop everything | <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |
-| Take over | Move the mouse or type; Freefall waits for you |
+| Take over | Move the mouse or type; Aurafall waits for you |
 
 Things to try:
 
@@ -62,20 +62,20 @@ Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <k
 ## Safety and privacy
 
 - **Screenshots go to Claude.** Most requests include one, so close anything private first.
-- **It pauses before acting on your behalf.** Freefall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
+- **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
 - Memory and settings stay on your Mac. Usage counts toward your Claude plan, and toward your ChatGPT plan if you use Codex.
 
 ## Optional extras
 
 - **Codex jobs** need the [Codex CLI](https://github.com/openai/codex), signed in.
-- **Voice** uses Apple's speech recognition. If the Orca app, its Parakeet model and Node are installed, Freefall uses those for a more accurate final transcript.
+- **Voice** uses Apple's speech recognition. If the Orca app, its Parakeet model and Node are installed, Aurafall uses those for a more accurate final transcript.
 
 ## Development
 
 ```bash
 swift test                                   # unit tests
-FREEFALL_E2E=1 swift test --filter e2e       # uses real Claude and Codex accounts
+AURAFALL_E2E=1 swift test --filter e2e       # uses real Claude and Codex accounts
 ```
 
 ---

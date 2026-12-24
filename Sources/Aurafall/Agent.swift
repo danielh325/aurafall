@@ -20,7 +20,7 @@ final class Agent {
     static let historyLimit = 16
 
     static let systemPrompt = """
-    You are Freefall, a computer-use assistant living in a floating bar on the user's Mac. \
+    You are Aurafall, a computer-use assistant living in a floating bar on the user's Mac. \
     You see the screen through the `screenshot` tool and act with mouse/keyboard tools. Coordinates are \
     always in the pixel space of the latest screenshot.
 
@@ -108,7 +108,7 @@ final class Agent {
 
     private var turnActive = false
 
-    /// Things Freefall did itself since Claude's last message; without them "I don't see it" would refer to the wrong thing.
+    /// Things Aurafall did itself since Claude's last message; without them "I don't see it" would refer to the wrong thing.
     private var notes: [String] = []
     func note(_ line: String) { notes = Array((notes + [line]).suffix(Self.historyLimit)) }
     private func takeNotes() -> String? {
@@ -126,7 +126,7 @@ final class Agent {
     private static func currentScreen() async -> ToolResult? {
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
         do { return try await Tools.screenshotResult("Current screen, frontmost app: \(front). \(AppControl.describe(AppControl.allWindows()))", skipIfUnchanged: true) } catch {
-            NSLog("Freefall: sending the request without a screenshot: \(error)")
+            NSLog("Aurafall: sending the request without a screenshot: \(error)")
             return nil
         }
     }
@@ -148,7 +148,7 @@ final class Agent {
     /// Starts Claude ahead of the first request so asking doesn't wait for the CLI to boot.
     func prewarm() {
         guard !isRunning else { return }
-        do { try launch() } catch { NSLog("Freefall prewarm failed: \(error)") }
+        do { try launch() } catch { NSLog("Aurafall prewarm failed: \(error)") }
     }
 
     /// Starts a fresh Claude (prewarmed) once history is large; facts worth keeping go through `remember`.
@@ -185,7 +185,7 @@ final class Agent {
         let settings = AppSettings.shared
         launchedConfig = currentConfig
         guard let claude = ClaudeLocator.find() else { throw ToolError.failed("claude CLI not found") }
-        let mcp: [String: Any] = ["mcpServers": ["freefall": [
+        let mcp: [String: Any] = ["mcpServers": ["aurafall": [
             "type": "http",
             "url": "http://127.0.0.1:\(MCPServer.shared.port)/mcp",
             "headers": ["Authorization": "Bearer \(MCPServer.shared.token)"],
@@ -212,7 +212,7 @@ final class Agent {
             "--effort", settings.speedTier.effort,
             "--mcp-config", mcpJSON, "--strict-mcp-config",
             "--tools", "",
-            "--allowedTools", "mcp__freefall",
+            "--allowedTools", "mcp__aurafall",
             "--permission-mode", "dontAsk",
             "--setting-sources", "project",       // skip user hooks/plugins; auth still comes from the login
             "--no-session-persistence",
@@ -249,6 +249,7 @@ final class Agent {
     }
 
     static var workDir: URL {
+        // Old name on purpose: existing installs keep their data here.
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Freefall")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
@@ -297,9 +298,9 @@ final class Agent {
             for block in content {
                 if block["type"] as? String == "text", let t = block["text"] as? String, !t.isEmpty {
                     session.reply = t
-                    session.log("Freefall: \(t)")
+                    session.log("Aurafall: \(t)")
                 } else if block["type"] as? String == "tool_use", let name = block["name"] as? String {
-                    let short = name.replacingOccurrences(of: "mcp__freefall__", with: "")
+                    let short = name.replacingOccurrences(of: "mcp__aurafall__", with: "")
                     session.log("→ \(short)")
                     if session.phase == .thinking { session.phase = .acting(Self.label(for: short)) }
                 }
@@ -317,7 +318,7 @@ final class Agent {
             } else if case .asking = session.phase {} else {
                 session.phase = .idle
             }
-            if let r = session.reply, !r.isEmpty { Self.record("Freefall: \(r)") }
+            if let r = session.reply, !r.isEmpty { Self.record("Aurafall: \(r)") }
             recycleIfLarge()
         default:
             break

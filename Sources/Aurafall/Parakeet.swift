@@ -60,7 +60,7 @@ actor Parakeet {
     private func launchIfNeeded() -> Bool {
         if process?.isRunning == true { return true }
         guard Self.isAvailable, let node = Self.nodeURL, let script = Self.scriptURL else {
-            NSLog("Freefall voice: Parakeet unavailable (needs Orca, node and the model); using Apple's transcript")
+            NSLog("Aurafall voice: Parakeet unavailable (needs Orca, node and the model); using Apple's transcript")
             return false
         }
         let p = Process()
@@ -72,7 +72,7 @@ actor Parakeet {
         p.standardError = FileHandle.nullDevice
         p.terminationHandler = { _ in Task { await Parakeet.shared.didExit() } }
         do { try p.run() } catch {
-            NSLog("Freefall voice: couldn't start Parakeet helper: \(error)")
+            NSLog("Aurafall voice: couldn't start Parakeet helper: \(error)")
             return false
         }
         process = p
@@ -93,9 +93,9 @@ actor Parakeet {
             ready.forEach { $0.resume(returning: true) }
             ready = []
         } else if let fatal = obj["fatal"] as? String {
-            NSLog("Freefall voice: Parakeet helper failed: \(fatal)")
+            NSLog("Aurafall voice: Parakeet helper failed: \(fatal)")
         } else if let id = obj["id"] as? Int {
-            if let error = obj["error"] as? String { NSLog("Freefall voice: Parakeet error: \(error)") }
+            if let error = obj["error"] as? String { NSLog("Aurafall voice: Parakeet error: \(error)") }
             resolve(id, obj["text"] as? String)
         }
     }

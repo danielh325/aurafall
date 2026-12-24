@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @main
-struct FreefallApp: App {
+struct AurafallApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     init() {
@@ -20,7 +20,7 @@ struct FreefallApp: App {
         }
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Open Freefall Bar") { BarController.shared.show() }
+                Button("Open Aurafall Bar") { BarController.shared.show() }
             }
         }
     }
@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Open Freefall Bar", action: #selector(openBar), keyEquivalent: "")
+        menu.addItem(withTitle: "Open Aurafall Bar", action: #selector(openBar), keyEquivalent: "")
         menu.addItem(withTitle: "Stop", action: #selector(stopSession), keyEquivalent: "")
         return menu
     }

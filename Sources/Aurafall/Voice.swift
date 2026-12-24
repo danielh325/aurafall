@@ -184,14 +184,14 @@ final class AnalyzerPartials: PartialRecognizer, @unchecked Sendable {
         // status() can report .supported even when installedLocales already has the model, so accept either.
         let installed = await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == "en-US" }
         guard status == .installed || installed else {
-            NSLog("Freefall voice: SpeechTranscriber en-US model is \(status), not installed; using SFSpeechRecognizer for live text")
+            NSLog("Aurafall voice: SpeechTranscriber en-US model is \(status), not installed; using SFSpeechRecognizer for live text")
             return nil
         }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { return nil }
         let (stream, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         do { try await analyzer.start(inputSequence: stream) } catch {
-            NSLog("Freefall voice: SpeechAnalyzer failed to start: \(error)")
+            NSLog("Aurafall voice: SpeechAnalyzer failed to start: \(error)")
             return nil
         }
         let results = Task {

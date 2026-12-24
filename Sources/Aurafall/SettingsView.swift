@@ -48,13 +48,13 @@ struct GeneralSettings: View {
             Section("Memory") {
                 Text(settings.memory.isEmpty ? "Nothing remembered yet." : settings.memory)
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                Button("Reset Freefall's memory", role: .destructive) { settings.memory = "" }
+                Button("Reset Aurafall's memory", role: .destructive) { settings.memory = "" }
                     .disabled(settings.memory.isEmpty)
                 Button("Forget recent conversation") { Agent.clearHistory(); Agent.shared.interrupt(); Agent.shared.prewarm() }
             }
             Section("Claude Code") {
                 TextField("claude CLI path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
-                Text("Freefall runs your local Claude Code and uses your Claude account's usage.")
+                Text("Aurafall runs your local Claude Code and uses your Claude account's usage.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -119,10 +119,10 @@ struct PermissionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            row("Screen Recording", "So Freefall can see your screen.", Permissions.screen,
+            row("Screen Recording", "So Aurafall can see your screen.", Permissions.screen,
                 request: { PermissionGuide.shared.start(.screen) }, pane: nil)
             row(Permissions.perAppControl ? "System & App Protection Override" : "Accessibility",
-                Permissions.someAppsOnly ? "On for some apps only, so Freefall can't use the rest." : "So Freefall can click and type for you.",
+                Permissions.someAppsOnly ? "On for some apps only, so Aurafall can't use the rest." : "So Aurafall can click and type for you.",
                 Permissions.accessibility,
                 request: { PermissionGuide.shared.start(.accessibility) }, pane: nil)
             row("Microphone & Speech (optional)", "Only needed for voice.", Permissions.voice,
@@ -187,8 +187,8 @@ struct OnboardingView: View {
     var body: some View {
         VStack(spacing: 18) {
             LogoMark(size: 72, animating: true)
-            Text("Welcome to Freefall").font(.largeTitle.bold())
-            Text("Ask in words or voice and Freefall uses your Mac for you: it sees the screen, clicks, types, and shows you where things are.")
+            Text("Welcome to Aurafall").font(.largeTitle.bold())
+            Text("Ask in words or voice and Aurafall uses your Mac for you: it sees the screen, clicks, types, and shows you where things are.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 420)
             PermissionsView()
             Text("Press \(settings.shortcut.rawValue) anywhere to summon the bar. Press it again, hit Esc twice, or say “stop” to stop. Move your mouse to take over at any time.")

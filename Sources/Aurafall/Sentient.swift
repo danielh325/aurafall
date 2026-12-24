@@ -11,7 +11,7 @@ enum Sentient {
 
     static func ask(_ task: String) async throws {
         guard Permissions.accessibility else {
-            throw ToolError.permission("Freefall needs Accessibility access to type into Sentient. Turn it on in System Settings › Privacy & Security › Accessibility.")
+            throw ToolError.permission("Aurafall needs Accessibility access to type into Sentient. Turn it on in System Settings › Privacy & Security › Accessibility.")
         }
         guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil else { throw ToolError.failed("Sentient OS isn't installed.") }
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
@@ -23,7 +23,7 @@ enum Sentient {
             control.tapRightCommand()
             // Never type unless Sidekick is really there: the text would land in whatever app is in front.
             guard await AppControl.waitUntil(1.5, { panelIsOpen(app) }) else {
-                throw ToolError.failed("Sentient's Sidekick didn't open. Freefall taps right ⌘; if you changed that key in Sentient (Settings › Notch & Shortcuts), set it back.")
+                throw ToolError.failed("Sentient's Sidekick didn't open. Aurafall taps right ⌘; if you changed that key in Sentient (Settings › Notch & Shortcuts), set it back.")
             }
         }
         try? await Task.sleep(for: .milliseconds(200))   // let the text box take focus

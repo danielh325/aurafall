@@ -1,4 +1,4 @@
-// Long-lived Parakeet helper for Freefall. Usage: node stt.mjs <transcribe-cpp dir> <model.gguf>
+// Long-lived Parakeet helper for Aurafall. Usage: node stt.mjs <transcribe-cpp dir> <model.gguf>
 // stdin: one JSON line per request {"id":1,"pcm":"<base64 float32 LE, 16 kHz mono>"}
 // stdout: {"ready":true} once loaded, then {"id":1,"text":"..."} or {"id":1,"error":"..."} per request.
 import { createInterface } from "node:readline";

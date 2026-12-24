@@ -10,7 +10,7 @@ enum QuickRoute: Equatable {
 
     private static let sentientName = #"(?:os\s+)?senti(?:ent|ant|nel|nal)(?:\s+os)?"#
     private static let webEndings = "com|org|net|io|ai|dev|app|edu|gov|co|me|tv"
-    private static let lead = #"^(?:(?:um+|uh+|ok(?:ay)?|hey|freefall|now|so|please|just|(?:can|could|would|will)\s+you|i\s+want(?:\s+you)?\s+to|i\s+need\s+you\s+to|let'?s)[\s,]+)+"#
+    private static let lead = #"^(?:(?:um+|uh+|ok(?:ay)?|hey|aurafall|now|so|please|just|(?:can|could|would|will)\s+you|i\s+want(?:\s+you)?\s+to|i\s+need\s+you\s+to|let'?s)[\s,]+)+"#
     private static let trail = #"(?:[\s,]+(?:please|for\s+me|now|thanks|thank\s+you))*[\s.!?]*$"#
     private static let go = #"(?:go|switch|change|move|jump)(?:\s+over)?\s+to\s+"#
     private static let sites = [

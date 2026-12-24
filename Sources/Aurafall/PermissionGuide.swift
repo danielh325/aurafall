@@ -18,7 +18,7 @@ enum DropPermission: String, CaseIterable {
     var pane: URL { URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(service)")! }
 }
 
-/// Puts Freefall in the System Settings list, then sticks a small bar under that window saying to switch it on.
+/// Puts Aurafall in the System Settings list, then sticks a small bar under that window saying to switch it on.
 /// The bar also holds the app to drag in, in case macOS didn't list it.
 @MainActor
 final class PermissionGuide: ObservableObject {
@@ -62,19 +62,19 @@ final class PermissionGuide: ObservableObject {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "sleep 1; /usr/bin/open \"$1\"", "sh", Bundle.main.bundlePath]
-        do { try p.run() } catch { NSLog("Freefall couldn't schedule its reopen: \(error)"); return }
+        do { try p.run() } catch { NSLog("Aurafall couldn't schedule its reopen: \(error)"); return }
         NSApp.terminate(nil)
     }
 
     /// After an update macOS keeps an entry for the old build that looks on but does nothing, and blocks a new one.
-    /// Only touches Freefall's own entry, and only once per run so it can't undo a grant just given.
+    /// Only touches Aurafall's own entry, and only once per run so it can't undo a grant just given.
     private func clearOldEntry(_ permission: DropPermission) async {
         guard !permission.granted, let id = Bundle.main.bundleIdentifier, cleared.insert(permission).inserted else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
         p.arguments = ["reset", permission.service, id]
         p.standardOutput = FileHandle.nullDevice
-        do { try p.run() } catch { NSLog("Freefall couldn't clear its old permission entry: \(error)"); return }
+        do { try p.run() } catch { NSLog("Aurafall couldn't clear its old permission entry: \(error)"); return }
         await AppControl.waitUntil(3) { !p.isRunning }
     }
 
@@ -142,10 +142,10 @@ struct PermissionGuideView: View {
 
     private var steps: (title: String, detail: String) {
         switch guide.target {
-        case .screen: ("Switch on Freefall in the list above", "Then press Reopen. Not listed? Drag this up into it.")
+        case .screen: ("Switch on Aurafall in the list above", "Then press Reopen. Not listed? Drag this up into it.")
         case _ where Permissions.perAppControl:
-            ("Click + above, then choose Freefall", "Pick Override System Protections, read and OK each item, then Allow. This gives Freefall full control of your Mac.")
-        default: ("Switch on Freefall in the list above", "Not listed? Drag this up into it.")
+            ("Click + above, then choose Aurafall", "Pick Override System Protections, read and OK each item, then Allow. This gives Aurafall full control of your Mac.")
+        default: ("Switch on Aurafall in the list above", "Not listed? Drag this up into it.")
         }
     }
 
@@ -201,7 +201,7 @@ struct DraggableApp: NSViewRepresentable {
         }
 
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-            NSLog("Freefall drag ended, accepted=\(!operation.isEmpty)")
+            NSLog("Aurafall drag ended, accepted=\(!operation.isEmpty)")
         }
     }
 }

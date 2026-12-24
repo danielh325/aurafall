@@ -220,7 +220,7 @@ struct BarView: View {
 
     private var placeholder: String {
         if case .asking = session.phase { return "Type your answer…" }
-        return session.isWorking ? "Tell Freefall what to change…" : "Ask Freefall to do anything"
+        return session.isWorking ? "Tell Aurafall what to change…" : "Ask Aurafall to do anything"
     }
 }
 

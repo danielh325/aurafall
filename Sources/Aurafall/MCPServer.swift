@@ -76,7 +76,7 @@ final class MCPServer {
             return .success([
                 "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                 "capabilities": ["tools": [:]],
-                "serverInfo": ["name": "freefall", "version": "1.0"],
+                "serverInfo": ["name": "aurafall", "version": "1.0"],
             ])
         case "ping":
             return .success([:])

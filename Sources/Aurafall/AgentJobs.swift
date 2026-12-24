@@ -1,6 +1,6 @@
 import Foundation
 
-/// A Claude Code or Codex run in the background, so several can work while Freefall stays free.
+/// A Claude Code or Codex run in the background, so several can work while Aurafall stays free.
 struct AgentJob: Identifiable, Equatable {
     enum Kind: String { case claude, codex }
     enum State: Equatable { case running, done, failed }

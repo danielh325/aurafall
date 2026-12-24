@@ -8,7 +8,7 @@ enum Brand {
     static let cream = Color(hex: "#FFF1D6") ?? .white
 }
 
-/// Freefall's mark: the coral glass cloud with a cursor. Pulses and glows while working.
+/// Aurafall's mark: the coral glass cloud with a cursor. Pulses and glows while working.
 struct LogoMark: View {
     var size: CGFloat = 28
     var animating = false

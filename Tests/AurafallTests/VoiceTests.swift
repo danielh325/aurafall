@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
-@testable import Freefall
+@testable import Aurafall
 
 @Test func resamplesMicAudioTo16kMono() throws {
     let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
@@ -32,8 +32,8 @@ import Testing
     #expect(!Voice.isStopCommand("stop the music"))
 }
 
-/// Real Parakeet run on synthesized speech. Opt-in: FREEFALL_E2E=1 swift test --filter e2eParakeet
-@Test(.enabled(if: ProcessInfo.processInfo.environment["FREEFALL_E2E"] == "1"))
+/// Real Parakeet run on synthesized speech. Opt-in: AURAFALL_E2E=1 swift test --filter e2eParakeet
+@Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eParakeetTranscribesSpeech() async throws {
     let path = "/tmp/ff.aiff"
     let say = Process()

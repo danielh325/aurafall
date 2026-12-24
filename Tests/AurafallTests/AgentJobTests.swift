@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import Freefall
+@testable import Aurafall
 
 @Test func quickRouteOnlyTakesWholeSimpleRequests() {
     let apps = ["safari": "Safari", "notes": "Notes", "visual studio code": "Visual Studio Code"]
@@ -50,10 +50,10 @@ import Testing
     #expect(AppControl.bestName("notes", among: names) == nil)
 }
 
-/// Real Freefall → real Claude and Codex, side by side. Opt-in: FREEFALL_E2E=1 swift test --filter e2eAgents
-@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["FREEFALL_E2E"] == "1"))
+/// Real Aurafall → real Claude and Codex, side by side. Opt-in: AURAFALL_E2E=1 swift test --filter e2eAgents
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eAgentsCodeAndChatTogether() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("freefall-e2e-\(UUID().uuidString)")
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("aurafall-e2e-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     let cart = root.appendingPathComponent("cart"), site = root.appendingPathComponent("site")
     for dir in [cart, site] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
