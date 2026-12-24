@@ -1,0 +1,205 @@
+import AppKit
+
+/// Browsers we can script with AppleScript. Chrome-family browsers share one dictionary.
+enum Browser: String, CaseIterable {
+    case safari = "com.apple.Safari"
+    case chrome = "com.google.Chrome"
+    case arc = "company.thebrowser.Browser"
+    case edge = "com.microsoft.edgemac"
+    case brave = "com.brave.Browser"
+
+    var name: String {
+        switch self {
+        case .safari: "Safari"
+        case .chrome: "Google Chrome"
+        case .arc: "Arc"
+        case .edge: "Microsoft Edge"
+        case .brave: "Brave Browser"
+        }
+    }
+
+    var isSafari: Bool { self == .safari }
+
+    /// Picks the browser to drive: an explicit name wins, then the frontmost app, then the first running one.
+    static func pick(requested: String?, frontmost: String?, running: [String]) -> Browser? {
+        if let requested, !requested.isEmpty {
+            let r = requested.lowercased()
+            return allCases.first { $0.rawValue.lowercased() == r || $0.name.lowercased().contains(r) }
+        }
+        if let front = frontmost.flatMap(Browser.init(rawValue:)) { return front }
+        return allCases.first { running.contains($0.rawValue) }
+    }
+}
+
+/// Pure AppleScript source builders (unit-tested) for each browser action.
+enum BrowserScript {
+    /// Escapes text for use inside an AppleScript double-quoted string literal.
+    static func quote(_ s: String) -> String {
+        var out = "\""
+        for ch in s {
+            switch ch {
+            case "\\": out += "\\\\"
+            case "\"": out += "\\\""
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            default: out.append(ch)
+            }
+        }
+        return out + "\""
+    }
+
+    private static func tell(_ b: Browser, _ body: String) -> String {
+        "tell application id \(quote(b.rawValue))\n\(body)\nend tell"
+    }
+
+    private static func activeTab(_ b: Browser) -> String { b.isSafari ? "current tab" : "active tab" }
+    private static func tabTitle(_ b: Browser) -> String { b.isSafari ? "name" : "title" }
+
+    static func listTabs(_ b: Browser) -> String {
+        tell(b, """
+        set out to ""
+        set wi to 0
+        repeat with w in windows
+          set wi to wi + 1
+          try
+            set act to \(activeTab(b)) of w
+            set ti to 0
+            repeat with t in tabs of w
+              set ti to ti + 1
+              set mark to " "
+              if (contents of t) is equal to act then set mark to "*"
+              set out to out & mark & wi & "." & ti & tab & (\(tabTitle(b)) of t) & tab & (URL of t) & linefeed
+            end repeat
+          end try
+        end repeat
+        return out
+        """)
+    }
+
+    static func navigate(_ b: Browser, url: String, newTab: Bool) -> String {
+        let u = quote(url)
+        let body: String
+        if b.isSafari {
+            body = """
+            activate
+            if (count of windows) is 0 then
+              make new document with properties {URL:\(u)}
+            else if \(newTab) then
+              tell front window to set current tab to (make new tab with properties {URL:\(u)})
+            else
+              set URL of current tab of front window to \(u)
+            end if
+            """
+        } else {
+            body = """
+            activate
+            if (count of windows) is 0 then make new window
+            if \(newTab) then
+              tell front window to make new tab with properties {URL:\(u)}
+            else
+              set URL of active tab of front window to \(u)
+            end if
+            """
+        }
+        return tell(b, body)
+    }
+
+    static func switchTab(_ b: Browser, window: Int, tab: Int) -> String {
+        let body = b.isSafari
+            ? "activate\nset current tab of window \(window) to tab \(tab) of window \(window)\nset index of window \(window) to 1"
+            : "activate\nset active tab index of window \(window) to \(tab)\nset index of window \(window) to 1"
+        return tell(b, body)
+    }
+
+    static func closeTab(_ b: Browser, window: Int, tab: Int) -> String {
+        tell(b, "close tab \(tab) of window \(window)")
+    }
+
+    /// Chrome-family only; Safari's dictionary has no loading state.
+    static func isLoading(_ b: Browser) -> String { tell(b, "return (loading of active tab of front window) as text") }
+
+    static func runJS(_ b: Browser, _ js: String) -> String {
+        let body = b.isSafari
+            ? "do JavaScript \(quote(js)) in current tab of front window"
+            : "execute active tab of front window javascript \(quote(js))"
+        return tell(b, body)
+    }
+
+    /// Safari exposes the page text directly (no JS permission needed); Chrome-family needs JS.
+    static func readPage(_ b: Browser) -> String {
+        if b.isSafari {
+            return tell(b, "set t to current tab of front window\nreturn (name of t) & linefeed & (URL of t) & linefeed & linefeed & (text of t)")
+        }
+        return runJS(b, readJS)
+    }
+
+    static let readJS = "document.title + '\\n' + location.href + '\\n\\n' + (document.body ? document.body.innerText : '')"
+
+    /// Maps AppleScript failures to guidance the model can act on.
+    static func explain(_ message: String, number: Int, browser: Browser) -> String {
+        if number == -1743 || message.localizedCaseInsensitiveContains("not authorized") {
+            return "macOS blocked Freefall from controlling \(browser.name). Ask the user to allow it in System Settings › Privacy & Security › Automation, or fall back to keyboard/mouse."
+        }
+        let lower = message.lowercased()
+        if lower.contains("javascript") && (lower.contains("allow") || lower.contains("turned off") || lower.contains("enable")) {
+            let where_ = browser.isSafari
+                ? "Safari › Settings › Advanced › Show features for web developers, then Develop › Allow JavaScript from Apple Events"
+                : "\(browser.name) › View › Developer › Allow JavaScript from Apple Events"
+            return "JavaScript from Apple Events is off in \(browser.name) (\(where_)). Do not ask the user to change it unless needed; fall back to keyboard/mouse and screenshots."
+        }
+        return "\(browser.name) script failed: \(message)"
+    }
+}
+
+@MainActor
+enum BrowserControl {
+    nonisolated static let readLimit = 8000
+
+    static func resolve(_ requested: String?) throws -> Browser {
+        let ws = NSWorkspace.shared
+        let running = ws.runningApplications.compactMap(\.bundleIdentifier)
+        guard let b = Browser.pick(requested: requested, frontmost: ws.frontmostApplication?.bundleIdentifier, running: running) else {
+            throw ToolError.invalid(requested.map { "Unknown browser '\($0)'. Supported: Safari, Chrome, Arc, Edge, Brave." }
+                ?? "No supported browser is running. Open one with open_app (Safari, Google Chrome, Arc, Microsoft Edge, Brave Browser).")
+        }
+        return b
+    }
+
+    @discardableResult
+    static func run(_ source: String, browser: Browser) throws -> String {
+        guard let script = NSAppleScript(source: source) else { throw ToolError.failed("Could not build AppleScript") }
+        var err: NSDictionary?
+        let result = script.executeAndReturnError(&err)
+        if let err {
+            let msg = err[NSAppleScript.errorMessage] as? String ?? "unknown error"
+            let num = (err[NSAppleScript.errorNumber] as? NSNumber)?.intValue ?? 0
+            throw ToolError.failed(BrowserScript.explain(msg, number: num, browser: browser))
+        }
+        return result.stringValue ?? ""
+    }
+
+    nonisolated static func truncate(_ s: String, _ limit: Int = readLimit) -> String {
+        s.count <= limit ? s : String(s.prefix(limit)) + "\n…[truncated \(s.count - limit) chars]"
+    }
+
+    /// Returns as soon as the page has loaded where the browser can say so, else after a fixed wait.
+    static func waitForPage(_ b: Browser) async {
+        try? await Task.sleep(for: .milliseconds(150))   // let the navigation start
+        guard !b.isSafari, let state = try? run(BrowserScript.isLoading(b), browser: b), ["true", "false"].contains(state) else {
+            try? await Task.sleep(for: .milliseconds(650))
+            return
+        }
+        await AppControl.waitUntil(2.5) { (try? run(BrowserScript.isLoading(b), browser: b)) != "true" }
+    }
+
+    /// Back/forward/reload use the standard shortcuts, which every supported browser honours without extra permissions.
+    static func keyCommand(_ b: Browser, _ combo: String) async throws {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: b.rawValue).first else {
+            throw ToolError.failed("\(b.name) is not running")
+        }
+        app.activate()
+        await AppControl.waitUntil(0.5) { AppControl.isFront(app) }
+        try ComputerControl.shared.press(combo)
+    }
+}

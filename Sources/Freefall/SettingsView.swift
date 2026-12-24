@@ -1,0 +1,201 @@
+import AVFoundation
+import Combine
+import Speech
+import SwiftUI
+
+struct SettingsView: View {
+    var body: some View {
+        TabView {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+            AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }
+            PermissionsView().padding().tabItem { Label("Permissions", systemImage: "lock.shield") }
+            UsageView().tabItem { Label("Usage", systemImage: "chart.bar") }
+        }
+        .frame(width: 520, height: 460)
+    }
+}
+
+struct GeneralSettings: View {
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        Form {
+            Picker("Shortcut", selection: $settings.shortcutRaw) {
+                ForEach(ShortcutPreset.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            .onChange(of: settings.shortcutRaw) { _, _ in Hotkey.shared.register(settings.shortcut) }
+            Picker("Speed", selection: $settings.speedTierRaw) {
+                ForEach(SpeedTier.allCases) { Text("\($0.rawValue) (\($0.model))").tag($0.rawValue) }
+            }
+            Picker("Action speed", selection: $settings.actionSpeedRaw) {
+                ForEach(ActionSpeed.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            LabeledContent("Mouse speed") {
+                HStack { Image(systemName: "tortoise"); Slider(value: $settings.mouseSpeed, in: 0...1); Image(systemName: "hare") }
+            }
+            LabeledContent("Review pause") {
+                Stepper("\(Int(settings.confirmSeconds)) s before sending or deleting", value: $settings.confirmSeconds, in: 2...15)
+            }
+            Toggle("Send voice requests automatically when I pause", isOn: $settings.voiceAutoSend)
+            Section("Custom instructions") {
+                TextEditor(text: $settings.customInstructions)
+                    .font(.system(size: 12))
+                    .frame(height: 80)
+                Text("Remembered across sessions, e.g. “Use Google Docs instead of Word.” Applies to the next session.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Memory") {
+                Text(settings.memory.isEmpty ? "Nothing remembered yet." : settings.memory)
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Button("Reset Freefall's memory", role: .destructive) { settings.memory = "" }
+                    .disabled(settings.memory.isEmpty)
+                Button("Forget recent conversation") { Agent.clearHistory(); Agent.shared.interrupt(); Agent.shared.prewarm() }
+            }
+            Section("Claude Code") {
+                TextField("claude CLI path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
+                Text("Freefall runs your local Claude Code and uses your Claude account's usage.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct AppearanceSettings: View {
+    @EnvironmentObject var settings: AppSettings
+    private static let swatches = ["", "black", "white", "yellow", "blue", "indigo", "pink", "green"]
+
+    var body: some View {
+        Form {
+            row("Reply background", $settings.replyBackgroundHex)
+            row("Reply text", $settings.replyTextHex)
+            Section("Preview") {
+                ReplyCard(text: "Click the blue Share button in the top right.").padding(.vertical, 8)
+            }
+            Text("You can also just ask: “make your text yellow on black.”").font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+    }
+
+    private func row(_ title: String, _ value: Binding<String>) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                ForEach(Self.swatches, id: \.self) { s in
+                    Button { value.wrappedValue = s } label: {
+                        Circle()
+                            .fill(s.isEmpty ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(hex: s) ?? .clear))
+                            .overlay(Circle().strokeBorder(value.wrappedValue == s ? Color.accentColor : .gray.opacity(0.4), lineWidth: value.wrappedValue == s ? 2 : 1))
+                            .frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .help(s.isEmpty ? "Glass (default)" : s)
+                }
+            }
+        }
+    }
+}
+
+struct UsageView: View {
+    @EnvironmentObject var settings: AppSettings
+    var body: some View {
+        Form {
+            Section("This week") {
+                LabeledContent("Active time", value: Duration.seconds(settings.usageWeekSeconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated)))
+                LabeledContent("Tokens", value: settings.usageWeekTokens.formatted())
+                LabeledContent("Equivalent API cost", value: settings.usageWeekCost.formatted(.currency(code: "USD")))
+            }
+            Text("Usage counts against your Claude plan's limits, shared with Claude Code. Check remaining limits with /usage in Claude Code.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// Permission checklist used by onboarding and Settings.
+struct PermissionsView: View {
+    @State private var tick = 0
+    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            row("Screen Recording", "So Freefall can see your screen.", Permissions.screen,
+                request: { CGRequestScreenCaptureAccess() }, pane: "Privacy_ScreenCapture", draggable: true)
+            row("Accessibility", "So Freefall can click and type for you.", Permissions.accessibility,
+                request: { Permissions.promptAccessibility() }, pane: "Privacy_Accessibility", draggable: true)
+            row("Microphone & Speech (optional)", "Only needed for voice.", Permissions.voice,
+                request: { Task { _ = await Voice.requestAuthorization() } }, pane: "Privacy_Microphone")
+            row("Claude Code", "Your local `claude` CLI, signed in.", ClaudeLocator.find() != nil,
+                request: nil, pane: nil)
+        }
+        .id(tick)
+        .onReceive(timer) { _ in tick += 1 }
+    }
+
+    private func row(_ title: String, _ detail: String, _ granted: Bool, request: (() -> Void)?, pane: String?, draggable: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
+                .font(.title2).foregroundStyle(granted ? .green : .secondary)
+            VStack(alignment: .leading) {
+                Text(title).font(.headline)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if !granted, draggable { AppDragTile() }
+            if !granted, let request {
+                Button("Grant") {
+                    request()
+                    if let pane, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.glass)
+            }
+        }
+        .padding(12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 14))
+    }
+}
+
+/// Like Skydive: drag the app icon straight into the System Settings list instead of hunting with ⌘⇧G.
+struct AppDragTile: View {
+    var body: some View {
+        Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+            .resizable().frame(width: 30, height: 30)
+            .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
+            .help("Drag Freefall into the list in System Settings")
+    }
+}
+
+enum Permissions {
+    static var screen: Bool { CGPreflightScreenCaptureAccess() }
+    static var accessibility: Bool { AXIsProcessTrusted() }
+    static var voice: Bool {
+        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && SFSpeechRecognizer.authorizationStatus() == .authorized
+    }
+    static func promptAccessibility() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+}
+
+struct OnboardingView: View {
+    @EnvironmentObject var settings: AppSettings
+    var onDone: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            LogoMark(size: 72, animating: true)
+            Text("Welcome to Freefall").font(.largeTitle.bold())
+            Text("Ask in words or voice and Freefall uses your Mac for you: it sees the screen, clicks, types, and shows you where things are.")
+                .multilineTextAlignment(.center).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 420)
+            PermissionsView()
+            Text("Press \(settings.shortcut.rawValue) anywhere to summon the bar. Press it again, hit Esc twice, or say “stop” to stop. Move your mouse to take over at any time.")
+                .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 440)
+            Button("Get started") { settings.onboarded = true; onDone() }
+                .buttonStyle(.glassProminent).controlSize(.large)
+        }
+        .padding(32)
+        .frame(width: 560)
+    }
+}

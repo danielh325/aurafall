@@ -1,0 +1,113 @@
+import Foundation
+import Testing
+@testable import Freefall
+
+@Test func quickRouteOnlyTakesWholeSimpleRequests() {
+    let apps = ["safari": "Safari", "notes": "Notes", "visual studio code": "Visual Studio Code"]
+    func route(_ s: String) -> QuickRoute? { QuickRoute.parse(s) { apps[$0.lowercased()] } }
+    #expect(route("Open Safari.") == .openApp("Safari"))
+    #expect(route("please switch to the notes app") == .openApp("Notes"))
+    #expect(route("launch Visual Studio Code") == .openApp("Visual Studio Code"))
+    #expect(route("go to github.com/openai") == .openURL(URL(string: "https://github.com/openai")!))
+    for s in ["open notes and write a list", "open report.pdf", "open the second link", "how do I open Safari?", "don't open Safari"] {
+        #expect(route(s) == nil, "\(s)")
+    }
+}
+
+@Test func quickRouteHearsSentient() {
+    func route(_ s: String) -> QuickRoute? { QuickRoute.parse(s) { _ in nil } }
+    #expect(route("Ask Sentient to clean up my inbox") == .askSentient("clean up my inbox"))
+    #expect(route("use os sentinal to plan my week") == .askSentient("plan my week"))
+    #expect(route("Sentient OS: summarize this") == .askSentient("summarize this"))
+    #expect(route("open sentient") == .openApp(Sentient.appName))
+    #expect(route("Sentient is crashing, why?") == nil)
+}
+
+@MainActor @Test func agentRequestsAreChecked() throws {
+    #expect(throws: ToolError.self) { try AgentJobs.validated(["agent": "claude"]) }
+    #expect(throws: ToolError.self) { try AgentJobs.validated(["agent": "bash", "task": "x"]) }
+    for broad in ["~", "/", "/Users", "/no/such/folder"] {
+        #expect(throws: ToolError.self) { try AgentJobs.validated(["task": "x", "folder": broad]) }
+    }
+    #expect(try AgentJobs.validated(["task": "x"]).folder == nil)
+    #expect(try AgentJobs.validated(["task": "x", "folder": "/tmp"]).folder?.lastPathComponent == "tmp")
+    let a = URL(fileURLWithPath: "/p/app"), inner = URL(fileURLWithPath: "/p/app/src"), sibling = URL(fileURLWithPath: "/p/app2")
+    #expect(AgentJobs.overlaps(a, inner) && AgentJobs.overlaps(inner, a) && !AgentJobs.overlaps(a, sibling))
+}
+
+@Test func chatAgentsCannotTouchFiles() {
+    let chat = AgentJob(id: 1, kind: .claude, task: "--dangerously-skip-permissions", folder: nil)
+    #expect(chat.arguments[chat.arguments.firstIndex(of: "--tools")! + 1] == "")
+    #expect(!chat.arguments.contains(chat.task))
+    #expect(AgentJob(id: 2, kind: .codex, task: "x", folder: nil).arguments.contains("read-only"))
+}
+
+@MainActor @Test func appNamesNeedAClearMatch() {
+    let names = ["Google Chrome", "Activity Monitor", "System Settings", "Mail", "Slack", "Foo Notes", "Bar Notes"]
+    #expect(AppControl.bestName("chrome", among: names) == "Google Chrome")
+    #expect(AppControl.bestName("mail", among: names) == "Mail")
+    #expect(AppControl.bestName("a", among: names) == nil)
+    #expect(AppControl.bestName("notes", among: names) == nil)
+}
+
+/// Real Freefall → real Claude and Codex, side by side. Opt-in: FREEFALL_E2E=1 swift test --filter e2eAgents
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["FREEFALL_E2E"] == "1"))
+func e2eAgentsCodeAndChatTogether() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("freefall-e2e-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let cart = root.appendingPathComponent("cart"), site = root.appendingPathComponent("site")
+    for dir in [cart, site] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+    try "def total(items, discount=0):\n    return sum(i['price'] for i in items) - discount\n"
+        .write(to: cart.appendingPathComponent("cart.py"), atomically: true, encoding: .utf8)
+    let tests = """
+    import unittest
+    from cart import total
+    class T(unittest.TestCase):
+        def test_quantity(self): self.assertEqual(total([{'price': 5, 'qty': 3}]), 15)
+        def test_percent_discount(self): self.assertEqual(total([{'price': 50, 'qty': 2}], discount=10), 90)
+        def test_never_negative(self): self.assertEqual(total([{'price': 1, 'qty': 1}], discount=200), 0)
+    if __name__ == '__main__': unittest.main()
+
+    """
+    try tests.write(to: cart.appendingPathComponent("test_cart.py"), atomically: true, encoding: .utf8)
+    try "<!doctype html><html><head><title>Shop</title></head><body><h1>Shop</h1></body></html>"
+        .write(to: site.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+
+    let settings = AppSettings.shared, session = Session.shared
+    let savedConfirm = settings.confirmSeconds
+    settings.confirmSeconds = 0.1
+    defer { settings.confirmSeconds = savedConfirm }
+    try MCPServer.shared.start()
+    Agent.shared.prewarm()
+    try await Task.sleep(for: .seconds(4))
+    let start = Date()
+    func at() -> String { String(format: "%.1fs", Date().timeIntervalSince(start)) }
+    session.submit("""
+    Do these at the same time: have Claude make the tests in \(cart.path) pass (discount is a percentage; don't change the tests), \
+    have Codex add a dark mode toggle button to the page in \(site.path), and ask both Claude and Codex as plain questions whether \
+    a small shop should start with SQLite or Postgres. When all are done, tell me in one sentence what the two answers recommend.
+    """)
+    var seen: [Int: AgentJob.State] = [:]
+    while session.isWorking, Date().timeIntervalSince(start) < 240 {
+        for job in AgentJobs.shared.jobs where seen[job.id] != job.state {
+            seen[job.id] = job.state
+            print("E2E \(at()) #\(job.id) \(job.name) \(job.folder?.lastPathComponent ?? "chat"): \(job.state)")
+        }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    print("E2E \(at()) finished: \(session.reply ?? "nil")")
+    for job in AgentJobs.shared.jobs { print("E2E result #\(job.id): \(job.result.prefix(300))") }
+    #expect(AgentJobs.shared.jobs.count == 4 && AgentJobs.shared.jobs.allSatisfy { $0.state == .done })
+
+    #expect(try String(contentsOf: cart.appendingPathComponent("test_cart.py"), encoding: .utf8) == tests)
+    let check = Process()
+    check.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    check.arguments = ["test_cart.py"]
+    check.currentDirectoryURL = cart
+    try check.run(); check.waitUntilExit()
+    #expect(check.terminationStatus == 0)
+    let page = try String(contentsOf: site.appendingPathComponent("index.html"), encoding: .utf8).lowercased()
+    print("E2E page: \(page.count) chars")
+    #expect(page.contains("<button") && page.contains("dark"))
+    Agent.shared.interrupt()
+}

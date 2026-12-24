@@ -1,0 +1,274 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Freefall
+
+@Test func parsesCompleteHTTPRequestOnly() {
+    let body = #"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
+    let raw = "POST /mcp HTTP/1.1\r\nAuthorization: Bearer abc\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
+    let full = HTTPRequest.parse(Data(raw.utf8))
+    #expect(full?.method == "POST")
+    #expect(full?.headers["authorization"] == "Bearer abc")
+    #expect(full?.body == Data(body.utf8))
+    #expect(HTTPRequest.parse(Data(raw.dropLast(5).utf8)) == nil)   // body still arriving
+}
+
+@Test func mapsImagePixelsToScreenPoints() {
+    let m = ScreenMapping(displayBounds: CGRect(x: 1440, y: 0, width: 2880, height: 1800), imageSize: CGSize(width: 1440, height: 900))
+    #expect(m.toScreen(x: 720, y: 450) == CGPoint(x: 2880, y: 900))
+    #expect(m.toImage(CGPoint(x: 2880, y: 900)) == CGPoint(x: 720, y: 450))
+}
+
+@Test func parsesColors() {
+    #expect(Color(hex: "#FF0000") != nil)
+    #expect(Color(hex: "yellow") != nil)
+    #expect(Color(hex: "nope") == nil)
+}
+
+@Test func resolvesKeys() {
+    #expect(KeyCodes.code(for: "return") == 36)
+    #expect(KeyCodes.code(for: "t") == 17)
+    #expect(KeyCodes.modifier("cmd") == .maskCommand)
+    #expect(KeyCodes.code(for: "nokey") == nil)
+}
+
+@MainActor @Test func mcpHandshakeAndToolList() async throws {
+    let initResult = try await MCPServer.result(for: "initialize", params: ["protocolVersion": "2025-06-18"]).get()
+    #expect(initResult["protocolVersion"] as? String == "2025-06-18")
+    let list = try await MCPServer.result(for: "tools/list", params: [:]).get()
+    let names = (list["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
+    #expect(names.contains("confirm_action"))
+    #expect(names.contains("annotate"))
+    #expect(JSONSerialization.isValidJSONObject(list))
+}
+
+@MainActor @Test func agentStreamUpdatesReplyAndPhase() {
+    let session = Session.shared
+    session.phase = .thinking
+    Agent.shared.handle(["type": "assistant", "message": ["content": [["type": "text", "text": "Opening Safari"]]]])
+    #expect(session.reply == "Opening Safari")
+    Agent.shared.handle(["type": "assistant", "message": ["content": [], "usage": ["input_tokens": 3, "cache_read_input_tokens": 9000, "cache_creation_input_tokens": 200]]])
+    #expect(Agent.shared.contextTokens == 9203)
+    Agent.shared.handle(["type": "result", "total_cost_usd": 0.01, "usage": ["input_tokens": 10, "output_tokens": 5]])
+    #expect(session.phase == .idle)
+}
+
+/// Real round-trip through the user's claude CLI. Opt-in: FREEFALL_E2E=1 swift test --filter e2e
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["FREEFALL_E2E"] == "1"))
+func e2eClaudeCallsOurMCPTool() async throws {
+    try MCPServer.shared.start()
+    Session.shared.phase = .thinking
+    Agent.shared.send("Call the set_status tool with label 'E2E ok', then reply with the single word done.")
+    for _ in 0..<240 where Session.shared.phase != .idle { try await Task.sleep(for: .milliseconds(500)) }
+    #expect(Session.shared.transcript.contains { $0.contains("set_status") })
+    #expect(Session.shared.reply?.lowercased().contains("done") == true)
+    Agent.shared.interrupt()
+}
+
+@MainActor @Test func rememberAppendsAndCapsMemory() async {
+    let settings = AppSettings.shared
+    let saved = settings.memory
+    defer { settings.memory = saved }
+    settings.memory = String(repeating: "x", count: Tools.memoryLimit)
+    _ = await Tools.call("remember", ["note": "Uses Google Docs"])
+    #expect(settings.memory.hasSuffix("- Uses Google Docs\n"))
+    #expect(settings.memory.count == Tools.memoryLimit)
+}
+
+@MainActor @Test func barAnchorsToTopSpots() {
+    let vf = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    #expect(BarController.anchorX("left", in: vf) == 8)
+    #expect(BarController.anchorX("center", in: vf) == 720 - BarController.size.width / 2)
+    #expect(BarController.anchorX("right", in: vf) == 1440 - BarController.size.width - 8)
+}
+
+
+// MARK: Power-user tools
+
+@Test func appleScriptQuotingEscapesSpecials() {
+    #expect(BrowserScript.quote("plain") == "\"plain\"")
+    #expect(BrowserScript.quote(#"say "hi" \ bye"#) == #""say \"hi\" \\ bye""#)
+    #expect(BrowserScript.quote("a\nb\tc") == #""a\nb\tc""#)
+    // A hostile URL can't break out of the string literal.
+    let src = BrowserScript.navigate(.safari, url: #"https://x.com/" & do shell script "rm""#, newTab: false)
+    #expect(src.contains(#"{URL:"https://x.com/\" & do shell script \"rm\""}"#))
+}
+
+@Test func browserScriptsUseRightDictionary() {
+    #expect(BrowserScript.runJS(.safari, "1+1").contains("do JavaScript \"1+1\" in current tab of front window"))
+    #expect(BrowserScript.runJS(.chrome, "1+1").contains("execute active tab of front window javascript \"1+1\""))
+    #expect(BrowserScript.listTabs(.arc).contains("tell application id \"company.thebrowser.Browser\""))
+    #expect(BrowserScript.switchTab(.brave, window: 2, tab: 3).contains("set active tab index of window 2 to 3"))
+    #expect(BrowserScript.readPage(.safari).contains("text of t"))
+    #expect(BrowserScript.readPage(.edge).contains("innerText"))
+}
+
+@Test func picksBrowser() {
+    #expect(Browser.pick(requested: "chrome", frontmost: nil, running: []) == .chrome)
+    #expect(Browser.pick(requested: nil, frontmost: "com.brave.Browser", running: ["com.apple.Safari"]) == .brave)
+    #expect(Browser.pick(requested: nil, frontmost: "com.apple.finder", running: ["com.microsoft.edgemac"]) == .edge)
+    #expect(Browser.pick(requested: nil, frontmost: nil, running: []) == nil)
+    #expect(Browser.pick(requested: "netscape", frontmost: nil, running: []) == nil)
+}
+
+@Test func explainsScriptFailures() {
+    #expect(BrowserScript.explain("Not authorized to send Apple events to Safari.", number: -1743, browser: .safari).contains("Automation"))
+    let js = BrowserScript.explain("Executing JavaScript through AppleScript is turned off.", number: 12, browser: .chrome)
+    #expect(js.contains("fall back to keyboard/mouse"))
+    #expect(BrowserControl.truncate(String(repeating: "a", count: 9000)).hasSuffix("[truncated 1000 chars]"))
+}
+
+private struct FakeNode {
+    var role: String
+    var title = ""
+    var frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+    var enabled = true
+    var subrole: String?
+    var kids: [FakeNode] = []
+}
+
+private func fakeInfo(_ n: FakeNode, _ layer: String?) -> UIElementInfo {
+    UIElementInfo(role: n.role, name: UIElementInfo.clean([n.title]), value: "", frame: n.frame, enabled: n.enabled, layer: layer)
+}
+
+@Test func collectsAndOrdersUIElements() {
+    let tree = FakeNode(role: "AXWindow", title: "Doc", kids: [
+        FakeNode(role: "AXGroup", kids: [
+            FakeNode(role: "AXStaticText", title: "Hello", frame: CGRect(x: 0, y: 0, width: 50, height: 10)),
+            FakeNode(role: "AXButton", title: "Later", frame: CGRect(x: 0, y: 200, width: 10, height: 10)),
+            FakeNode(role: "AXButton", title: "Earlier", frame: CGRect(x: 0, y: 100, width: 10, height: 10)),
+            FakeNode(role: "AXButton", title: "Off", enabled: false),
+            FakeNode(role: "AXButton", title: "Invisible", frame: .zero),
+        ]),
+        FakeNode(role: "AXScrollBar", kids: [FakeNode(role: "AXButton", title: "pruned")]),
+        FakeNode(role: "AXWindow", subrole: "AXDialog", kids: [FakeNode(role: "AXButton", title: "OK", frame: CGRect(x: 0, y: 300, width: 10, height: 10))]),
+    ])
+    let all = UIElementCollector.collect(roots: [tree], children: { $0.kids }, info: fakeInfo, subrole: { $0.subrole })
+    #expect(Set(all.map(\.info.name)) == ["Hello", "Later", "Earlier", "Off", "OK"])   // window, group, zero-size, scrollbar skipped
+    let (kept, truncated) = UIElementOrdering.ordered(all)
+    #expect(!truncated)
+    #expect(kept.map(\.info.name) == ["OK", "Earlier", "Later", "Off", "Hello"])       // dialog, enabled (reading order), disabled, text
+    let text = UIElementOrdering.render(kept.map(\.info), truncated: false) { CGPoint(x: $0.x * 2, y: $0.y * 2) }
+    #expect(text.hasPrefix("#1 button \"OK\" (in open dialog) @10,610\n#2 button \"Earlier\" @10,210"))
+    #expect(text.contains("#4 button \"Off\" (disabled) @10,10"))
+
+    let capped = UIElementOrdering.ordered(all, limit: 2)
+    #expect(capped.truncated && capped.items.map(\.info.name) == ["OK", "Earlier"])
+    let wide = FakeNode(role: "AXList", kids: (0..<50).map { FakeNode(role: "AXCell", title: "c\($0)") })
+    #expect(UIElementCollector.collect(roots: [wide], children: { $0.kids }, info: fakeInfo, subrole: { _ in nil }, maxVisited: 11).count == 10)
+    #expect(UIElementCollector.collect(roots: [tree], children: { $0.kids }, info: fakeInfo, subrole: { $0.subrole }, maxDepth: 1).isEmpty)
+}
+
+@Test func detectsStaleElements() {
+    let then = UIElementInfo(role: "AXButton", name: "Save", value: "", frame: CGRect(x: 10, y: 10, width: 40, height: 20), enabled: true)
+    var now = then
+    now.frame = CGRect(x: 10.6, y: 9.5, width: 40, height: 20)
+    now.value = "typed"
+    #expect(UIElementCheck.changed(then, now) == nil)
+    #expect(UIElementCheck.changed(then, nil) == "element gone")
+    now.name = "Save As"
+    #expect(UIElementCheck.changed(then, now) == "label changed")
+    now.name = "Save"; now.frame = CGRect(x: 30, y: 10, width: 40, height: 20)
+    #expect(UIElementCheck.changed(then, now) == "moved or resized")
+}
+
+@Test func elementTextDedupesAndTrims() {
+    let s = UIElementInfo.clean(["OK", "OK", nil, String(repeating: "v", count: 200)])
+    #expect(s.hasPrefix("OK — vvv"))
+    #expect(s.count == UIElementInfo.textLimit + 1)
+}
+
+@Test func classifiesAppTargets() {
+    #expect(AppTarget.classify("Safari") == .name("Safari"))
+    #expect(AppTarget.classify("com.apple.Notes") == .bundleID("com.apple.Notes"))
+    #expect(AppTarget.classify("Visual Studio Code.app") == .name("Visual Studio Code.app"))
+    #expect(AppTarget.classify("/tmp/a.pdf") == .path("/tmp/a.pdf"))
+    #expect(AppTarget.classify("~/x.txt") == .path(NSHomeDirectory() + "/x.txt"))
+}
+
+@Test func tilesWindows() {
+    let vf = CGRect(x: 0, y: 25, width: 1440, height: 875)
+    #expect(WindowLayout.frame("tile_left", in: vf) == CGRect(x: 0, y: 25, width: 720, height: 875))
+    #expect(WindowLayout.frame("tile_right", in: vf) == CGRect(x: 720, y: 25, width: 720, height: 875))
+    #expect(WindowLayout.frame("nope", in: vf) == nil)
+    #expect(WindowLayout.topLeft(CGRect(x: 0, y: 0, width: 1440, height: 875), primaryHeight: 900) == CGRect(x: 0, y: 25, width: 1440, height: 875))
+}
+
+@MainActor @Test func parsesMenuPaths() throws {
+    #expect(try PowerTools.menuPath(["File", " New Window "]) == ["File", "New Window"])
+    #expect(try PowerTools.menuPath("View > Enter Full Screen") == ["View", "Enter Full Screen"])
+    #expect(throws: ToolError.self) { try PowerTools.menuPath([]) }
+}
+
+@MainActor @Test func toolListIncludesPowerTools() async throws {
+    let list = try await MCPServer.result(for: "tools/list", params: [:]).get()
+    let names = Set((list["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? [])
+    let expected = ["list_apps", "quit_app", "hide_app", "activate_app", "open_app", "list_windows", "window_action",
+                    "click_dock_item", "show_desktop", "mission_control", "switch_space", "spotlight", "menu_select",
+                    "ui_tree", "ui_press", "ui_set_value", "browser_tabs", "browser_navigate", "browser_switch_tab",
+                    "browser_close_tab", "browser_back", "browser_forward", "browser_reload", "browser_read", "browser_run_js"]
+    #expect(expected.allSatisfy(names.contains))
+    #expect(PowerTools.mutating.isSubset(of: names))
+    #expect(JSONSerialization.isValidJSONObject(list))
+}
+
+/// Compiles every generated browser script against installed browsers' dictionaries (no execution).
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["FREEFALL_E2E"] == "1"))
+func e2eBrowserScriptsCompile() {
+    for b in Browser.allCases where NSWorkspace.shared.urlForApplication(withBundleIdentifier: b.rawValue) != nil {
+        let sources = [BrowserScript.listTabs(b), BrowserScript.navigate(b, url: "https://example.com", newTab: true),
+                       BrowserScript.navigate(b, url: "https://example.com", newTab: false), BrowserScript.switchTab(b, window: 1, tab: 1),
+                       BrowserScript.closeTab(b, window: 1, tab: 2), BrowserScript.runJS(b, "1+1"), BrowserScript.readPage(b)]
+            + (b.isSafari ? [] : [BrowserScript.isLoading(b)])
+        for src in sources {
+            var err: NSDictionary?
+            let ok = NSAppleScript(source: src)?.compileAndReturnError(&err) ?? false
+            #expect(ok, "\(b.name) failed to compile: \(err ?? [:])\n\(src)")
+        }
+    }
+}
+
+@Test @MainActor func doStepsRejectsBadBatches() async {
+    let empty = await Tools.call("do_steps", ["steps": []])
+    #expect(empty.isError)
+    let nested = await Tools.call("do_steps", ["steps": [["tool": "ask_user", "args": ["question": "hi"]]]])
+    #expect(nested.isError && nested.text.contains("disallowed"))
+    let tooMany = await Tools.call("do_steps", ["steps": Array(repeating: ["tool": "wait"], count: Tools.maxSteps + 1)])
+    #expect(tooMany.isError)
+}
+
+@Test func plainTextStripsMarkdown() {
+    #expect("## **Done** — opened `Safari`".plainText == "Done — opened Safari")
+    #expect("- one\n* two\n1. three".plainText == "one\ntwo\nthree")
+    #expect("[Apple](https://apple.com) ☐ task".plainText == "Apple ☐ task")
+}
+
+@MainActor @Test func historyIsCappedAndTrimmed() {
+    Agent.clearHistory()
+    for i in 0..<(Agent.historyLimit + 5) { Agent.record("User: \(i) " + String(repeating: "x", count: 600)) }
+    #expect(Agent.history.count == Agent.historyLimit)
+    #expect(Agent.history.allSatisfy { $0.count <= 400 })
+    #expect(Agent.history.first?.hasPrefix("User: 5 ") == true)
+    Agent.clearHistory()
+}
+
+@MainActor @Test func userMessageCarriesTheScreen() throws {
+    func content(_ screen: ToolResult?) throws -> [[String: Any]] {
+        let line = try Agent.userMessage("hi", screen: screen)
+        #expect(line.last == 0x0A && !line.dropLast().contains(0x0A))
+        let obj = try #require(try JSONSerialization.jsonObject(with: line) as? [String: Any])
+        return try #require((obj["message"] as? [String: Any])?["content"] as? [[String: Any]])
+    }
+    #expect(try content(nil).map { $0["type"] as? String } == ["text"])
+    #expect(try content(ToolResult(text: "Screen unchanged")).map { $0["type"] as? String } == ["text", "text"])
+    let full = try content(ToolResult(text: "Screen", imageBase64: "QUJD"))
+    #expect((full.last?["source"] as? [String: Any])?["data"] as? String == "QUJD")
+}
+
+@MainActor @Test func waitUntilStopsEarlyOrTimesOut() async {
+    var polls = 0
+    let start = Date()
+    #expect(await AppControl.waitUntil(5) { polls += 1; return polls == 3 })
+    #expect(Date().timeIntervalSince(start) < 2)
+    #expect(await AppControl.waitUntil(0.05) { false } == false)
+}

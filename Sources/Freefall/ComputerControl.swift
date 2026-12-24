@@ -1,0 +1,187 @@
+import AppKit
+import CoreGraphics
+
+/// Synthesizes mouse/keyboard input. Every event we post is tagged so the
+/// takeover monitor can tell the agent's input apart from the human's.
+@MainActor
+final class ComputerControl {
+    static let shared = ComputerControl()
+    static let syntheticMarker: Int64 = 0x46_52_45_45   // "FREE"
+
+    /// Last time the human touched mouse/keyboard; the agent yields for `yieldWindow` after it.
+    private(set) var lastHumanInput = Date.distantPast
+    private let yieldWindow: TimeInterval = 1.5
+    private var monitors: [Any] = []
+    var onHumanInput: (() -> Void)?
+    var onDoubleEscape: (() -> Void)?
+    private var lastEscape = Date.distantPast
+
+    var humanIsActive: Bool { Date().timeIntervalSince(lastHumanInput) < yieldWindow }
+
+    func startMonitoring() {
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel, .leftMouseDragged]
+        let handler: (NSEvent) -> Void = { [weak self] event in
+            guard let self else { return }
+            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.syntheticMarker { return }
+            if event.type == .keyDown && event.keyCode == 53 { self.handleEscape() }
+            self.lastHumanInput = Date()
+            self.onHumanInput?()
+        }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: handler) { monitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { handler($0); return $0 }) { monitors.append(local) }
+    }
+
+    private func handleEscape() {
+        let now = Date()
+        if now.timeIntervalSince(lastEscape) < 1.0 { lastEscape = .distantPast; onDoubleEscape?() } else { lastEscape = now }
+    }
+
+    // MARK: Mouse
+
+    private func post(_ event: CGEvent?) {
+        guard let event else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticMarker)
+        event.post(tap: .cghidEventTap)
+    }
+
+    private var cursor: CGPoint { CGEvent(source: nil)?.location ?? .zero }
+
+    func move(to target: CGPoint) async {
+        let duration = AppSettings.shared.mouseMoveDuration
+        let start = cursor
+        let steps = max(1, Int(duration * 120))   // 120 Hz so the glide looks smooth on ProMotion displays
+        for i in 1...steps {
+            let t = Double(i) / Double(steps)
+            let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+            let p = CGPoint(x: start.x + (target.x - start.x) * eased, y: start.y + (target.y - start.y) * eased)
+            post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
+            if steps > 1 { try? await Task.sleep(for: .seconds(duration / Double(steps))) }
+        }
+    }
+
+    func click(at p: CGPoint, button: CGMouseButton = .left, count: Int = 1) async {
+        await move(to: p)
+        let (down, up): (CGEventType, CGEventType) = button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
+        for n in 1...count {
+            for type in [down, up] {
+                let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button)
+                e?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+                post(e)
+            }
+        }
+    }
+
+    func drag(from a: CGPoint, to b: CGPoint) async {
+        await move(to: a)
+        post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: a, mouseButton: .left))
+        let steps = 20
+        for i in 1...steps {
+            let t = Double(i) / Double(steps)
+            let p = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+            post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: p, mouseButton: .left))
+            try? await Task.sleep(for: .milliseconds(12))
+        }
+        post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: b, mouseButton: .left))
+    }
+
+    func scroll(at p: CGPoint, dx: Int, dy: Int) async {
+        await move(to: p)
+        // Positive dy scrolls content down (wheel moves toward the user).
+        post(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0))
+    }
+
+    // MARK: Keyboard
+
+    func type(_ text: String) async {
+        for chunk in text.chunked(16) {
+            let utf16 = Array(chunk.utf16)
+            for keyDown in [true, false] {
+                let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown)
+                e?.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+                post(e)
+            }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+    }
+
+    /// Presses a combo like "cmd+shift+t", "return", "escape", "f5".
+    func press(_ combo: String) throws {
+        let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let keyName = parts.last, let code = KeyCodes.code(for: keyName) else {
+            throw ToolError.invalid("Unknown key in '\(combo)'")
+        }
+        var flags: CGEventFlags = []
+        for mod in parts.dropLast() {
+            guard let f = KeyCodes.modifier(mod) else { throw ToolError.invalid("Unknown modifier '\(mod)'") }
+            flags.insert(f)
+        }
+        press(code: code, flags: flags)
+    }
+
+    /// A tap of the right ⌘ key on its own, which other apps use as a shortcut.
+    func tapRightCommand() {
+        let rightCommand = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10)   // NX_DEVICERCMDKEYMASK
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: 54, keyDown: down)
+            e?.type = .flagsChanged
+            e?.flags = down ? rightCommand : []
+            post(e)
+        }
+    }
+
+    /// Posts one key with explicit flags (e.g. arrows need .maskSecondaryFn/.maskNumericPad for Space switching).
+    func press(code: CGKeyCode, flags: CGEventFlags) {
+        for keyDown in [true, false] {
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: keyDown)
+            e?.flags = flags
+            post(e)
+        }
+    }
+}
+
+enum KeyCodes {
+    static func modifier(_ s: String) -> CGEventFlags? {
+        switch s {
+        case "cmd", "command", "super", "meta": .maskCommand
+        case "shift": .maskShift
+        case "alt", "option", "opt": .maskAlternate
+        case "ctrl", "control": .maskControl
+        case "fn": .maskSecondaryFn
+        default: nil
+        }
+    }
+
+    static func code(for key: String) -> CGKeyCode? {
+        if let c = named[key] { return c }
+        if key.count == 1, let c = chars[Character(key)] { return c }
+        return nil
+    }
+
+    private static let named: [String: CGKeyCode] = [
+        "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
+        "escape": 53, "esc": 53, "forwarddelete": 117, "home": 115, "end": 119,
+        "pageup": 116, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
+        "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+    ]
+
+    private static let chars: [Character: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+        "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
+        "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28,
+        "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38,
+        "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
+    ]
+}
+
+extension String {
+    func chunked(_ size: Int) -> [String] {
+        var out: [String] = [], cur = ""
+        for ch in self {
+            cur.append(ch)
+            if cur.count >= size { out.append(cur); cur = "" }
+        }
+        if !cur.isEmpty { out.append(cur) }
+        return out
+    }
+}
