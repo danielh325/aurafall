@@ -1,0 +1,80 @@
+<p align="center">
+  <img src="Assets/Logo.png" alt="Freefall logo" width="170">
+</p>
+
+<h1 align="center">Freefall</h1>
+
+<p align="center">
+  A small glass bar for macOS that sees your screen and does things for you,<br>
+  powered by your own Claude Code login. No API key needed.
+</p>
+
+<p align="center">
+  <img src="Assets/design.svg" alt="The Freefall bar when ready, working, and checking with you" width="100%">
+</p>
+<p align="center"><sub>Illustration of the interface</sub></p>
+
+## What it does
+
+- **Controls your Mac:** apps, windows, menus, the Dock and browser tabs.
+- **Runs simple commands instantly:** "open Safari" or "go to github.com" skip the AI entirely.
+- **Runs agents side by side:** up to four Claude Code or Codex jobs in the background.
+- **Listens:** talk instead of typing.
+- **Shows you how:** draws arrows and circles on screen when you ask for help.
+
+## Install
+
+You need macOS 26, Xcode 26 or newer, and [Claude Code](https://claude.com/claude-code), signed in.
+
+```bash
+git clone https://github.com/danielh325/freefall.git
+cd freefall
+./scripts/bundle.sh
+open build/Freefall.app
+```
+
+On first launch, grant **Screen Recording** and **Accessibility** by dragging the app icon from Freefall into System Settings. Microphone access is only needed for voice.
+
+> Rebuilding resets these permissions. To keep them, build with your own signing certificate: `FREEFALL_SIGN_ID="Your Certificate" ./scripts/bundle.sh`
+
+## Use it
+
+| To do this | Do this |
+|---|---|
+| Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd> |
+| Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic |
+| Stop everything | <kbd>Esc</kbd> <kbd>Esc</kbd> |
+| Approve a pending action now | <kbd>Tab</kbd> |
+| Take over | Move the mouse or type; Freefall waits for you |
+
+Things to try:
+
+- `Open Calculator, work out 48 × 17 and put the answer in a new note`
+- `Have Claude fix the tests in ~/code/app, and ask Codex to review ~/code/site`
+- `Circle the button that exports this file`
+- `Ask Sentient to plan my week` (experimental, needs the Sentient OS app)
+
+Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <kbd>,</kbd>). The default model is Haiku, the cheapest; Sonnet and Opus are one click away.
+
+## Safety and privacy
+
+- **Screenshots go to Claude.** Most requests include one, so close anything private first.
+- **It pauses before acting on your behalf.** Freefall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
+- **It can make mistakes.** Keep an eye on it, especially with anything important.
+- Memory and settings stay on your Mac. Usage counts toward your Claude plan, and toward your ChatGPT plan if you use Codex.
+
+## Optional extras
+
+- **Codex jobs** need the [Codex CLI](https://github.com/openai/codex), signed in.
+- **Voice** uses Apple's speech recognition. If the Orca app, its Parakeet model and Node are installed, Freefall uses those for a more accurate final transcript.
+
+## Development
+
+```bash
+swift test                                   # unit tests
+FREEFALL_E2E=1 swift test --filter e2e       # uses real Claude and Codex accounts
+```
+
+---
+
+<sub>Independent project inspired by OpenAI's Skydive. Not affiliated with OpenAI, Anthropic or Sentient OS.</sub>
