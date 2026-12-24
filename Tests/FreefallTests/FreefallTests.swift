@@ -272,3 +272,16 @@ func e2eBrowserScriptsCompile() {
     #expect(Date().timeIntervalSince(start) < 2)
     #expect(await AppControl.waitUntil(0.05) { false } == false)
 }
+
+@Test func permissionGuideSitsUnderSettings() {
+    let screen = CGRect(x: 0, y: 0, width: 1512, height: 944), size = PermissionGuide.size
+    let roomy = PermissionGuide.origin(below: CGRect(x: 400, y: 300, width: 700, height: 600), in: screen)
+    #expect(roomy == CGPoint(x: 750 - size.width / 2, y: 300 - size.height - 8))
+    let low = PermissionGuide.origin(below: CGRect(x: 1300, y: 10, width: 700, height: 900), in: screen)
+    #expect(low == CGPoint(x: screen.maxX - size.width, y: 8))   // stays on screen
+}
+
+@Test func perAppPermissionStatesAreExclusive() {
+    #expect(!(Permissions.accessibility && Permissions.someAppsOnly))
+    #expect(!Permissions.someAppsOnly || Permissions.perAppControl)
+}

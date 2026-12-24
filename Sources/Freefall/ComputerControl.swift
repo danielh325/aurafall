@@ -90,6 +90,18 @@ final class ComputerControl {
         post(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0))
     }
 
+    nonisolated static let pageScroll = 600, edgeScroll = 50_000   // pixels; the second is far enough to reach either end
+
+    /// Scrolls what the pointer is over in the front app, so it carries on wherever the last scroll was; else the window's middle.
+    func scrollHere(_ pixels: Int) async throws {
+        try AX.ensureTrusted()
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        guard let frame = AppControl.allWindows().first(where: { $0.pid == front && $0.onScreen })?.frame else { throw ToolError.failed("No window to scroll") }
+        let overBar = NSApp.windows.contains { $0.isVisible && !$0.ignoresMouseEvents && $0.frame.contains(NSEvent.mouseLocation) }
+        if overBar || !frame.contains(cursor) { await move(to: CGPoint(x: frame.midX, y: frame.midY)) }
+        post(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(-pixels), wheel2: 0, wheel3: 0))
+    }
+
     // MARK: Keyboard
 
     func type(_ text: String) async {

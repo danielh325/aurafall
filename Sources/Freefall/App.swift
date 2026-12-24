@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The access page opens on every launch until Screen Recording and Accessibility are granted.
     private static var needsSetup: Bool {
-        !AppSettings.shared.onboarded || !Permissions.screen || !Permissions.accessibility
+        !AppSettings.shared.onboarded || !Permissions.screen || !(Permissions.accessibility || Permissions.someAppsOnly)
     }
 
     /// Clicking the Dock icon opens the bar.
@@ -94,8 +94,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         onboardingWindow = window
-        // Ask macOS up front so the grant dialogs appear right next to the access page.
-        if !Permissions.accessibility { Permissions.promptAccessibility() }
-        if !Permissions.screen { CGRequestScreenCaptureAccess() }
     }
 }

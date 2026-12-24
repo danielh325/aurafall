@@ -19,7 +19,7 @@ enum PowerTools {
             "app": appArg, "force": prop("boolean", "force-quit; default false"),
         ], required: ["app"]),
         tool("list_windows", "List on-screen windows front to back: app, title, and bounds in screenshot pixels."),
-        tool("window_action", "Manage a window via Accessibility. Actions: focus, minimize, restore, close, zoom, fullscreen, tile_left, tile_right, tile_top, tile_bottom, maximize, move_resize (needs x,y,width,height in screenshot pixels).", [
+        tool("window_action", "Manage a window via Accessibility. Actions: focus, next_window (go to the app's other window, even on another Space), minimize, restore, close, zoom, fullscreen, tile_left, tile_right, tile_top, tile_bottom, maximize, move_resize (needs x,y,width,height in screenshot pixels).", [
             "action": prop("string", "see description"), "app": appArg,
             "title": prop("string", "part of the window title; default is the app's focused window"),
             "x": prop("number", "move_resize: left in screenshot pixels"), "y": prop("number", "move_resize: top"),
@@ -75,7 +75,7 @@ enum PowerTools {
             return ToolResult(text: AppControl.listApps())
         case "activate_app":
             let app = try AppControl.find(try Tools.string(a, "app"))
-            app.unhide(); app.activate()
+            guard await AppControl.bringForward(app) else { throw ToolError.failed("\(app.localizedName ?? "App") didn't come to the front") }
             return try await Tools.actionResult("Activated \(app.localizedName ?? "app").")
         case "hide_app":
             let app = try AppControl.find(try Tools.string(a, "app"))
@@ -148,6 +148,7 @@ enum PowerTools {
     private static func windowAction(_ a: [String: Any]) async throws -> ToolResult {
         let action = try Tools.string(a, "action").lowercased()
         let app = try AppControl.find(a["app"] as? String)
+        if action == "next_window" { return try await Tools.actionResult(try await AppControl.otherWindow(of: app)) }
         var frame: CGRect?
         if let x = Tools.double(a["x"]), let y = Tools.double(a["y"]), let w = Tools.double(a["width"]), let h = Tools.double(a["height"]) {
             let m = try await mapping()

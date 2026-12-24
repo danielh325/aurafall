@@ -28,6 +28,10 @@ final class Agent {
     - Act immediately. The user's message usually comes with a screenshot of the screen as they asked; use it \
     and don't call screenshot first unless it is missing. Take the fewest actions needed. \
     Action tools return a fresh screenshot; use it instead of calling screenshot again.
+    - Requests are often dictated: expect filler words, misheard names and half sentences. Take the most likely meaning from \
+    the screen, the open windows and the last request, and act on it; ask only if a wrong guess would do harm. \
+    A fragment ("or the other window") corrects or continues the last request. "It", "that" and "there" mean the thing last \
+    acted on. "I don't see it" or "no" means the last action did not visibly work: look, then do it another way.
     - Prefer keyboard shortcuts, open_app and open_url over hunting with the mouse.
     - Be fast. Every tool call is a round trip, so: plan the whole stretch up to the next thing you must see, and run it in ONE do_steps call. \
     Never send single key presses, or an open_app followed by typing, as separate calls. Patterns:
@@ -68,7 +72,7 @@ final class Agent {
     - Move between apps like a real user: open_app (name, bundle id or file path), activate_app, \
     press_keys cmd+tab, or click_dock_item. list_apps / list_windows tell you what is open before you guess.
     - Keep the workspace tidy: window_action to focus, tile_left/tile_right for side-by-side work, \
-    minimize or close stray windows you opened. Use switch_space, mission_control and show_desktop to find \
+    next_window for "the other window" of an app, minimize or close stray windows you opened. Use switch_space, mission_control and show_desktop to find \
     things; spotlight to find files and apps.
     - Web tasks: use browser_tabs, browser_navigate (new_tab for extra pages), browser_switch_tab, \
     browser_back/forward/reload, and browser_read to read the page instead of scrolling screenshots. \
@@ -91,7 +95,7 @@ final class Agent {
             Session.shared.log("You: \(text)")
             Self.record("User: \(text)")
             let target = stdin
-            let full = [text, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
+            let full = [takeNotes(), text, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             Task {
                 let screen = look ? await Self.currentScreen() : nil
                 guard let target, target === stdin else { return }   // stopped while capturing
@@ -104,6 +108,14 @@ final class Agent {
 
     private var turnActive = false
 
+    /// Things Freefall did itself since Claude's last message; without them "I don't see it" would refer to the wrong thing.
+    private var notes: [String] = []
+    func note(_ line: String) { notes = Array((notes + [line]).suffix(Self.historyLimit)) }
+    private func takeNotes() -> String? {
+        defer { notes = [] }
+        return notes.isEmpty ? nil : "[Already handled since your last message: \(notes.joined(separator: "; "))]"
+    }
+
     private func failToStart(_ error: Error) {
         turnActive = false
         Session.shared.phase = .error("Couldn't start Claude: \(error.localizedDescription)")
@@ -113,7 +125,7 @@ final class Agent {
     /// What the user is looking at as they ask; sending it along saves Claude a round trip to look.
     private static func currentScreen() async -> ToolResult? {
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
-        do { return try await Tools.screenshotResult("Current screen, frontmost app: \(front).", skipIfUnchanged: true) } catch {
+        do { return try await Tools.screenshotResult("Current screen, frontmost app: \(front). \(AppControl.describe(AppControl.allWindows()))", skipIfUnchanged: true) } catch {
             NSLog("Freefall: sending the request without a screenshot: \(error)")
             return nil
         }

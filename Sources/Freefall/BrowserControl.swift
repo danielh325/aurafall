@@ -168,6 +168,10 @@ enum BrowserControl {
 
     @discardableResult
     static func run(_ source: String, browser: Browser) throws -> String {
+        // AppleScript can't choose between two copies of a browser (say, one started by an automation tool) and may reach the wrong one.
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: browser.rawValue).count < 2 else {
+            throw ToolError.failed("Two copies of \(browser.name) are running, so browser_* tools could reach the wrong one. Use the keyboard (cmd+l then type a URL, cmd+t, ctrl+tab, cmd+1 to cmd+9), ui_tree and screenshots instead, and window_action next_window to change windows.")
+        }
         guard let script = NSAppleScript(source: source) else { throw ToolError.failed("Could not build AppleScript") }
         var err: NSDictionary?
         let result = script.executeAndReturnError(&err)
@@ -195,11 +199,8 @@ enum BrowserControl {
 
     /// Back/forward/reload use the standard shortcuts, which every supported browser honours without extra permissions.
     static func keyCommand(_ b: Browser, _ combo: String) async throws {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: b.rawValue).first else {
-            throw ToolError.failed("\(b.name) is not running")
-        }
-        app.activate()
-        await AppControl.waitUntil(0.5) { AppControl.isFront(app) }
+        let app = try AppControl.find(b.rawValue)
+        guard await AppControl.bringForward(app) else { throw ToolError.failed("\(b.name) didn't come to the front") }
         try ComputerControl.shared.press(combo)
     }
 }

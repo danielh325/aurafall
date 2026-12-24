@@ -89,9 +89,16 @@ final class Session: ObservableObject {
             return
         }
         reply = nil
-        if !isWorking, let quick = QuickRoute.parse(text, appNamed: AppControl.installedName) { return run(quick, text) }
+        if let quick = quickRoute(text) { return run(quick, text) }
         phase = .thinking
         Agent.shared.send(text)
+    }
+
+    /// What to do at once for this text, or nil if it needs Claude (or answers a question Claude asked).
+    func quickRoute(_ text: String) -> QuickRoute? {
+        guard askContinuation == nil, !isWorking else { return nil }
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        return QuickRoute.parse(text, inBrowser: Browser(rawValue: front) != nil, appNamed: AppControl.installedName)
     }
 
     private func run(_ quick: QuickRoute, _ text: String) {
@@ -102,6 +109,13 @@ final class Session: ObservableObject {
                 log("You: \(text)")
                 Agent.record("User: \(text)")
                 Agent.record("Freefall: \(reply ?? "")")
+                Agent.shared.note("\"\(text)\" → \(reply ?? "")")
+            } catch ToolError.failed(let why) where quick.claudeCanRetry {
+                guard case .acting = phase else { return }   // stopped meanwhile
+                Agent.shared.note("tried a shortcut for the next request, but: \(why)")
+                phase = .thinking
+                Agent.shared.send(text)
+                return
             } catch {
                 reply = (error as? ToolError)?.message ?? error.localizedDescription
             }

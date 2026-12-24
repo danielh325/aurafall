@@ -7,7 +7,14 @@ import Speech
 @MainActor
 final class Voice {
     static let shared = Voice()
-    private static let silenceToSend: TimeInterval = 0.7
+
+    /// How long a pause ends the request: short for a complete instant command, long when the sentence is clearly unfinished.
+    static func pause(after text: String, instant: Bool) -> TimeInterval {
+        if instant { return 0.35 }
+        let last = text.lowercased().split { !$0.isLetter && $0 != "'" }.last.map(String.init) ?? ""
+        return unfinishedEndings.contains(last) ? 1.8 : 0.7
+    }
+    private static let unfinishedEndings: Set<String> = ["um", "uh", "er", "hmm", "and", "or", "but", "then", "so", "because", "the", "a", "an", "my", "to", "for", "of", "from", "with"]
 
     private let engine = AVAudioEngine()
     private let tap = AudioTap()
@@ -76,17 +83,27 @@ final class Voice {
         }
         silenceTimer?.cancel()
         guard AppSettings.shared.voiceAutoSend else { return }
+        let instant = session.quickRoute(text) != nil
         silenceTimer = Task {
-            try? await Task.sleep(for: .seconds(Self.silenceToSend))
+            try? await Task.sleep(for: .seconds(Self.pause(after: text, instant: instant)))
             guard !Task.isCancelled, Session.shared.micOn else { return }
-            await self.endUtterance(lastPartial: text)
+            await self.endUtterance(lastPartial: text, instant: instant)
         }
     }
 
     /// Hands the finished utterance to Parakeet (falling back to Apple's final text) and starts listening afresh.
-    private func endUtterance(lastPartial: String) async {
+    /// An instant command is already understood, so it runs without the second transcription.
+    private func endUtterance(lastPartial: String, instant: Bool) async {
         let finished = partials
         let samples = tap.takeSamples()
+        if instant {
+            Session.shared.input = ""
+            Session.shared.submit(lastPartial)
+            partials = await makePartials()
+            tap.reset(sink: partials, keepSamples: true)
+            finished?.cancel()
+            return
+        }
         // Both transcripts run while the next recognizer starts, so none of them waits for another.
         let parakeet = Task { await Parakeet.shared.transcribe(samples) }
         let apple = Task { await finished?.finish() }

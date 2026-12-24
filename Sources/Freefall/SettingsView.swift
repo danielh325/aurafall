@@ -120,9 +120,11 @@ struct PermissionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             row("Screen Recording", "So Freefall can see your screen.", Permissions.screen,
-                request: { CGRequestScreenCaptureAccess() }, pane: "Privacy_ScreenCapture", draggable: true)
-            row("Accessibility", "So Freefall can click and type for you.", Permissions.accessibility,
-                request: { Permissions.promptAccessibility() }, pane: "Privacy_Accessibility", draggable: true)
+                request: { PermissionGuide.shared.start(.screen) }, pane: nil)
+            row(Permissions.perAppControl ? "System & App Protection Override" : "Accessibility",
+                Permissions.someAppsOnly ? "On for some apps only, so Freefall can't use the rest." : "So Freefall can click and type for you.",
+                Permissions.accessibility,
+                request: { PermissionGuide.shared.start(.accessibility) }, pane: nil)
             row("Microphone & Speech (optional)", "Only needed for voice.", Permissions.voice,
                 request: { Task { _ = await Voice.requestAuthorization() } }, pane: "Privacy_Microphone")
             row("Claude Code", "Your local `claude` CLI, signed in.", ClaudeLocator.find() != nil,
@@ -132,7 +134,7 @@ struct PermissionsView: View {
         .onReceive(timer) { _ in tick += 1 }
     }
 
-    private func row(_ title: String, _ detail: String, _ granted: Bool, request: (() -> Void)?, pane: String?, draggable: Bool = false) -> some View {
+    private func row(_ title: String, _ detail: String, _ granted: Bool, request: (() -> Void)?, pane: String?) -> some View {
         HStack(spacing: 12) {
             Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
                 .font(.title2).foregroundStyle(granted ? .green : .secondary)
@@ -141,7 +143,6 @@ struct PermissionsView: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if !granted, draggable { AppDragTile() }
             if !granted, let request {
                 Button("Grant") {
                     request()
@@ -157,25 +158,25 @@ struct PermissionsView: View {
     }
 }
 
-/// Like Skydive: drag the app icon straight into the System Settings list instead of hunting with ⌘⇧G.
-struct AppDragTile: View {
-    var body: some View {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-            .resizable().frame(width: 30, height: 30)
-            .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
-            .help("Drag Freefall into the list in System Settings")
-    }
-}
-
 enum Permissions {
     static var screen: Bool { CGPreflightScreenCaptureAccess() }
-    static var accessibility: Bool { AXIsProcessTrusted() }
+    /// Full control. On macOS 27.3+ plain AXIsProcessTrusted() is also true when only a few apps are allowed.
+    static var accessibility: Bool {
+        guard let bundleKey, let allApps else { return AXIsProcessTrusted() }
+        return AXIsProcessTrustedWithOptions([bundleKey: allApps, kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary)
+    }
+    static var someAppsOnly: Bool { perAppControl && !accessibility && AXIsProcessTrusted() }
+    /// macOS 27.3 replaced the Accessibility switch with "System & App Protection Override".
+    static var perAppControl: Bool { bundleKey != nil && allApps != nil }
+
+    // Looked up at run time so this still builds with SDKs older than 27.3.
+    private static let bundleKey = axConstant("kAXTrustedCheckOptionTargetBundleIdentifier")
+    private static let allApps = axConstant("kAXTrustedCheckTargetAllApplications")
+    private static func axConstant(_ name: String) -> String? {
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)?.assumingMemoryBound(to: CFString?.self).pointee as String?   // -2: RTLD_DEFAULT
+    }
     static var voice: Bool {
         AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && SFSpeechRecognizer.authorizationStatus() == .authorized
-    }
-    static func promptAccessibility() {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
     }
 }
 

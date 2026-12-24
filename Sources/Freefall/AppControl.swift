@@ -65,7 +65,8 @@ enum AppControl {
         }
         let q = query.lowercased().replacingOccurrences(of: ".app", with: "")
         let apps = regularApps()
-        if let exact = apps.first(where: { $0.localizedName?.lowercased() == q || $0.bundleIdentifier?.lowercased() == q }) { return exact }
+        let exact = apps.filter { $0.localizedName?.lowercased() == q || $0.bundleIdentifier?.lowercased() == q }
+        if let match = exact.first(where: \.isActive) ?? exact.first { return match }   // two copies can run: prefer the one in use
         if let partial = apps.first(where: { $0.localizedName?.lowercased().contains(q) == true }) { return partial }
         throw ToolError.invalid("'\(query)' is not running. Use list_apps to see running apps.")
     }
@@ -98,8 +99,8 @@ enum AppControl {
             app = try await ws.openApplication(at: url, configuration: config)
         case .name(let name):
             if let running = try? find(name) {
-                running.unhide(); running.activate()
-                app = running
+                guard await bringForward(running) else { throw ToolError.failed("\(name) is running but didn't come to the front") }
+                return
             } else {
                 app = try await ws.openApplication(at: try locate(name), configuration: config)
             }
@@ -107,6 +108,27 @@ enum AppControl {
         let launched = !before.contains(app.processIdentifier)
         let ready = await waitUntil(launched ? 2 : 0.6) { isFront(app) && hasWindow(app) }
         if launched, ready { try? await Task.sleep(for: .milliseconds(200)) }   // a brand-new window needs a beat to take keys
+    }
+
+    /// Brings a running app to the front with a window showing, and checks that it worked: macOS can ignore a plain activate().
+    static func bringForward(_ app: NSRunningApplication) async -> Bool {
+        app.unhide(); app.activate()
+        if await waitUntil(0.4, { isFront(app) && hasWindow(app) }) { return true }
+        AXUIElementSetAttributeValue(AX.app(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        if await waitUntil(0.3, { isFront(app) && hasWindow(app) }) { return true }
+        // Like clicking its Dock icon, which also reopens a closed window. Skipped when two copies run: it could pick the other one.
+        if instances(app).count == 1, let url = app.bundleURL {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
+        }
+        return await waitUntil(1) { isFront(app) }
+    }
+
+    /// Every running copy of this app.
+    static func instances(_ app: NSRunningApplication) -> [NSRunningApplication] {
+        guard let id = app.bundleIdentifier else { return [app] }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id)
     }
 
     /// Polls for a condition instead of sleeping a fixed time; false if it never came true.
@@ -182,6 +204,75 @@ enum AppControl {
             return "- \(owner): \"\(title)\" x=\(Int(a.x)) y=\(Int(a.y)) w=\(Int(z.x - a.x)) h=\(Int(z.y - a.y))\(onShot)"
         }
         return "On-screen windows, front to back (screenshot pixels):\n" + lines.joined(separator: "\n")
+    }
+
+    struct WindowInfo: Equatable {
+        let id: Int, pid: pid_t, app: String, title: String, frame: CGRect, onScreen: Bool
+    }
+
+    /// Real windows, front to back, including ones minimized or on other Spaces (`onScreen` false).
+    static func allWindows() -> [WindowInfo] {
+        func list(_ option: CGWindowListOption) -> [[String: Any]] {
+            CGWindowListCopyWindowInfo([option, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        }
+        // Only the on-screen list is documented as front to back, so it goes first.
+        let here = list(.optionOnScreenOnly), hereIDs = Set(here.compactMap { $0[kCGWindowNumber as String] as? Int })
+        let away = list(.optionAll).filter { !hereIDs.contains($0[kCGWindowNumber as String] as? Int ?? -1) }
+        return (here + away).compactMap { w in
+            guard w[kCGWindowLayer as String] as? Int == 0, let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
+                  let id = w[kCGWindowNumber as String] as? Int, let title = w[kCGWindowName as String] as? String, !title.isEmpty,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b),
+                  r.width > 200, r.height > 150 else { return nil }
+            return WindowInfo(id: id, pid: pid, app: w[kCGWindowOwnerName as String] as? String ?? "?", title: title, frame: r,
+                              onScreen: hereIDs.contains(id))
+        }
+    }
+
+    /// Lines telling Claude what is open, so "the other window" or "that app" makes sense without looking around.
+    static func describe(_ windows: [WindowInfo], limit: Int = 8) -> String {
+        func names(_ list: [WindowInfo]) -> String { list.prefix(limit).map { "\($0.app): \"\($0.title.prefix(60))\"" }.joined(separator: "; ") }
+        let here = windows.filter(\.onScreen), away = windows.filter { !$0.onScreen }
+        return [here.isEmpty ? nil : "Windows here, front to back: \(names(here)).",
+                away.isEmpty ? nil : "Minimized or on other Spaces: \(names(away))."].compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// The window after `current` in a stable order, wrapping round; nil when there is no other.
+    static func next(after current: Int?, in windows: [WindowInfo]) -> WindowInfo? {
+        let others = windows.filter { $0.id != current }.sorted { $0.id < $1.id }
+        return others.first { $0.id > (current ?? 0) } ?? others.first
+    }
+
+    /// Switches to another window of the app (every copy of it), wherever that window is.
+    static func otherWindow(of app: NSRunningApplication) async throws -> String {
+        let pids = Set(instances(app).map(\.processIdentifier))
+        let windows = allWindows().filter { pids.contains($0.pid) }
+        let name = app.localizedName ?? "App"
+        let current = pids.contains(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1) ? windows.first(where: \.onScreen)?.id : nil
+        guard let target = next(after: current, in: windows), let owner = NSRunningApplication(processIdentifier: target.pid) else {
+            throw ToolError.failed("\(name) has no other window")
+        }
+        try AX.ensureTrusted()
+        func same(_ title: String?) -> Bool {
+            guard let title, title.count > 2 else { return false }
+            return target.title.contains(title) || title.contains(target.title)
+        }
+        let appEl = AX.app(target.pid)
+        if let win = ((AX.attr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []).first(where: { same(AX.string($0, kAXTitleAttribute)) }) {
+            AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+            AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
+        } else if let bar = AX.element(appEl, kAXMenuBarAttribute),   // on another Space: only the Window menu lists it
+                  let menu = AX.children(bar).first(where: { AX.matches($0, "Window") }),
+                  let item = AX.children(menu).flatMap(AX.children).first(where: { same(AX.string($0, kAXTitleAttribute)) }) {
+            AX.press(item)
+        } else {
+            throw ToolError.failed("Couldn't reach \(name)'s other window")
+        }
+        _ = await bringForward(owner)
+        guard await waitUntil(1.2, { isFront(owner) && allWindows().first(where: { $0.pid == target.pid && $0.onScreen })?.id == target.id }) else {
+            throw ToolError.failed("\(name)'s other window didn't come to the front")
+        }
+        return "Switched to \(target.title.prefix(50))."
     }
 
     static func window(app: NSRunningApplication, title: String?) throws -> AXUIElement {

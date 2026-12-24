@@ -17,7 +17,7 @@
 ## What it does
 
 - **Controls your Mac:** apps, windows, menus, the Dock and browser tabs.
-- **Runs simple commands instantly:** "open Safari" or "go to github.com" skip the AI entirely.
+- **Runs simple commands instantly:** "can you go to Safari", "scroll down", "go to the other window" or "search Google for flights" skip the AI entirely.
 - **Runs agents side by side:** up to four Claude Code or Codex jobs in the background.
 - **Listens:** talk instead of typing.
 - **Shows you how:** draws arrows and circles on screen when you ask for help.
@@ -33,7 +33,10 @@ cd freefall
 open build/Freefall.app
 ```
 
-On first launch, grant **Screen Recording** and **Accessibility** by dragging the app icon from Freefall into System Settings. Microphone access is only needed for voice.
+On first launch, click **Grant** next to Accessibility and Screen Recording. A small bar under System Settings shows the steps.
+
+- **macOS 27.3 or newer:** Accessibility is now called *System & App Protection Override*. Click **+**, choose Freefall, pick **Override System Protections**, review and OK each item, then **Allow**. This gives Freefall full control of your Mac, so only do it if you trust it. *Choose Apps* limits it to the apps you pick.
+- **Earlier versions, and Screen Recording:** switch Freefall on in the list. Microphone access is only needed for voice.
 
 > Rebuilding resets these permissions. To keep them, build with your own signing certificate: `FREEFALL_SIGN_ID="Your Certificate" ./scripts/bundle.sh`
 

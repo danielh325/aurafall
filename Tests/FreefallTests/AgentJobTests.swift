@@ -111,3 +111,42 @@ func e2eAgentsCodeAndChatTogether() async throws {
     #expect(page.contains("<button") && page.contains("dark"))
     Agent.shared.interrupt()
 }
+
+@Test func everydaySpokenCommandsAreInstant() {
+    let apps = ["chrome": "Google Chrome", "orca": "Orca", "notes": "Notes", "google chrome": "Google Chrome"]
+    func route(_ s: String, inBrowser: Bool = true) -> QuickRoute? { QuickRoute.parse(s, inBrowser: inBrowser) { apps[$0.lowercased()] } }
+    let page = ComputerControl.pageScroll, edge = ComputerControl.edgeScroll
+    let expected: [(String, QuickRoute)] = [
+        ("Can you go to Chrome?", .openApp("Google Chrome")), ("Um, could you please open Notes for me?", .openApp("Notes")),
+        ("Okay, go back to Orca.", .openApp("Orca")), ("I want you to pull up Notes now.", .openApp("Notes")),
+        ("Scroll down.", .scroll(page)), ("can you scroll up a little bit", .scroll(-page)), ("Go to the bottom.", .scroll(edge)),
+        ("scroll all the way up to the top", .scroll(-edge)), ("Go to the other tab.", .press("ctrl+tab", done: "Next tab.")),
+        ("go back", .press("cmd+[", done: "Went back.")), ("Go to the other window for Chrome", .otherWindow(app: "Google Chrome")),
+        ("switch to the other Chrome window", .otherWindow(app: "Google Chrome")), ("Go to the other window", .otherWindow(app: nil)),
+        ("Open YouTube", .openURL(URL(string: "https://www.youtube.com")!)),
+        ("search google for cats & dogs", .openURL(URL(string: "https://www.google.com/search?q=cats%20%26%20dogs")!)),
+    ]
+    for (text, want) in expected { #expect(route(text) == want, "\(text)") }
+    for text in ["Scroll down the tabs.", "or other window for um", "I don't see it.", "Go to Chrome and open a new tab", "go to the other window for Foo",
+                 "search google for cats and open the first one", "scroll down until you see the price", "close this tab", "can you", "open the third link"] {
+        #expect(route(text) == nil, "\(text)")
+    }
+    #expect(route("go back", inBrowser: false) == nil)   // ⌘[ changes indentation in editors
+}
+
+@MainActor @Test func pausesFitTheSentence() {
+    #expect(Voice.pause(after: "Go to Chrome", instant: true) < 0.5)
+    #expect(Voice.pause(after: "summarize this page.", instant: false) == 0.7)
+    for text in ["or other window for um", "open Notes and", "write an email to..."] { #expect(Voice.pause(after: text, instant: false) > 1.5) }
+}
+
+@MainActor @Test func otherWindowCyclesAndIsDescribed() {
+    func window(_ id: Int, _ title: String, _ onScreen: Bool = true) -> AppControl.WindowInfo {
+        .init(id: id, pid: 1, app: "Chrome", title: title, frame: .zero, onScreen: onScreen)
+    }
+    let windows = [window(5, "A"), window(9, "B", false)]
+    #expect(AppControl.next(after: 5, in: windows)?.id == 9)
+    #expect(AppControl.next(after: 9, in: windows)?.id == 5)
+    #expect(AppControl.next(after: 5, in: [window(5, "A")]) == nil)
+    #expect(AppControl.describe(windows) == "Windows here, front to back: Chrome: \"A\". Minimized or on other Spaces: Chrome: \"B\".")
+}
