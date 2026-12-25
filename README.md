@@ -25,10 +25,13 @@ Ask for something in plain language, and Aurafall clicks, types and scrolls to g
 
 - **Controls your Mac:** apps, windows, menus, the Dock and browser tabs.
 - **Talks back:** reads a short summary of what it did aloud in a natural voice that runs on your Mac. The voice downloads once, on first launch (about 150 MB).
-- **Runs simple commands instantly:** "can you go to Safari", "scroll down", "a little more", "press command T", "type hello" or "search Google for flights" skip the AI entirely.
+- **Runs simple commands instantly:** "can you go to Safari", "scroll down", "a little more", "press command T", "type hello" or "search Google for flights" skip the AI entirely, and so do chains of them, like "open Cursor and Terminal, then go to localhost 3000".
+- **Starts before the plan is finished:** the first app you name opens at once, and steps run while Claude is still writing the rest. In a terminal it carries on the moment a command is done.
+- **Answers as soon as it's done:** Claude writes its reply along with the steps, so you hear it when they finish. It still checks the screen afterwards and corrects itself if something is off.
+- **Repeats without Claude:** ask for the same fixed thing again, like "put Cursor on the left and Chrome on the right", and it runs at once. If a step no longer works, Claude takes over. Commands that commit, push or delete are never repeated this way. Reset it in **Settings › General › Memory**.
 - **Leaves password apps alone:** 1Password, Bitwarden, Apple Passwords and similar are hidden from its screenshots.
 - **Runs agents side by side:** up to four Claude Code or Codex jobs in the background.
-- **Listens:** talk instead of typing.
+- **Listens:** talk instead of typing. Your speech is turned into text on your Mac, in about a tenth of a second.
 - **Shows you how:** draws arrows and circles on screen when you ask for help.
 
 ## Getting started
@@ -79,18 +82,19 @@ Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <k
 
 - **Codex jobs** need the [Codex CLI](https://github.com/openai/codex), signed in.
 - **Spoken replies** use [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) through [FluidAudio](https://github.com/FluidInference/FluidAudio) (both Apache-2.0). Change the voice or turn it off in Settings › General.
-- **Voice** uses Apple's speech recognition. If the Orca app, its Parakeet model and Node are installed, Aurafall uses those for a more accurate final transcript. It then also sends your words to Claude as soon as you pause, so it can answer sooner; nothing is done until you have finished.
+- **Voice** shows your words live with Apple's speech recognition, then gets the final text from [NVIDIA Parakeet](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml) (English, CC BY 4.0) on the Neural Engine, also through FluidAudio. It downloads once, the first time you use the mic (about 465 MB); until then Apple's text is used. Your words go to Claude as soon as you pause, so it can answer sooner; nothing is done until you have finished.
 
 ## Development
 
 ```bash
 swift test                                   # unit tests
 AURAFALL_E2E=1 swift test --filter e2e       # uses real Claude and Codex accounts
+AURAFALL_E2E=1 swift test --filter e2eVibeCoding   # 15 developer chains: real Claude, pretend Mac, with timings
 ```
 
 ## Tech stack
 
-Swift · SwiftUI · Swift Package Manager · Claude Code · FluidAudio (Kokoro) · Codex CLI (optional)
+Swift · SwiftUI · Swift Package Manager · Claude Code · FluidAudio (Kokoro, Parakeet) · Codex CLI (optional)
 
 ## Project structure
 

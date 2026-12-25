@@ -18,6 +18,7 @@ enum QuickRoute: Equatable {
     private static let sites = [
         "youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "google": "https://www.google.com",
         "github": "https://github.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai",
+        "vercel": "https://vercel.com/dashboard", "supabase": "https://supabase.com/dashboard", "stack overflow": "https://stackoverflow.com", "npm": "https://www.npmjs.com",
         "google docs": "https://docs.google.com", "google drive": "https://drive.google.com", "google calendar": "https://calendar.google.com",
     ]
 
@@ -26,9 +27,51 @@ enum QuickRoute: Equatable {
         let whole = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let task = capture(#"^(?:(?:please|hey|ok)\s+)?(?:ask|tell|have|get|use)\s+"# + sentientName + #"\s+(?:to\s+)?(\S.*)$"#, whole)
             ?? capture("^" + sentientName + #"\s*[,:]\s*(\S.*)$"#, whole) { return .askSentient(task) }
-        let s = whole.replacingOccurrences(of: lead, with: "", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: trail, with: "", options: [.regularExpression, .caseInsensitive])
+        let s = core(whole)
         return move(s, inBrowser: inBrowser, appNamed: appNamed) ?? input(s, lastScroll: lastScroll) ?? open(s, appNamed: appNamed)
+    }
+
+    /// The request without the "hey, can you" and "please" around it.
+    static func core(_ text: String) -> String {
+        text.replacingOccurrences(of: lead, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: trail, with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    private static let joints = #"\s*[,.;]?\s+(?:(?:and\s+then|and\s+after\s+that|after\s+that|then|and)[\s,]+)|\s*[,;]\s+"#
+    private static func parts(_ text: String) -> [String] {
+        text.replacingOccurrences(of: lead, with: "", options: [.regularExpression, .caseInsensitive]).replacingOccurrences(of: joints, with: "\u{1}", options: [.regularExpression, .caseInsensitive])
+            .split(separator: "\u{1}").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// Everything asked for, in order, if each part is simple enough; else nil and Claude does all of it.
+    static func chain(_ text: String, inBrowser: Bool = false, lastScroll: Int? = nil, appNamed: (String) -> String?) -> [QuickRoute]? {
+        if let one = parse(text, inBrowser: inBrowser, lastScroll: lastScroll, appNamed: appNamed) { return [one] }
+        let parts = parts(text)
+        guard parts.count > 1 else { return nil }
+        var routes: [QuickRoute] = [], inBrowser = inBrowser
+        for part in parts {
+            var route = parse(part, inBrowser: inBrowser, appNamed: appNamed)
+            if route == nil, case .openApp = routes.last { route = parse("open " + part, appNamed: appNamed) }   // "open Cursor and Terminal"
+            switch route {
+            case nil, .askSentient: return nil
+            case .openURL: inBrowser = true
+            case .openApp(let name): inBrowser = Browser.allCases.contains { $0.name == name }
+            default: break
+            }
+            routes.append(route!)
+        }
+        return routes
+    }
+
+    private static let doing = "run|start|stop|restart|install|commit|push|pull|type|write|make|create|add|search|find|open|ask|close|check|build"
+    /// The app to open straight away in a longer request, like Cursor in "open Cursor and ask the chat to…" or "in Cursor, open…".
+    static func firstApp(in text: String, appNamed: (String) -> String?) -> String? {
+        let parts = parts(text)
+        guard let first = parts.first else { return nil }
+        if parts.count > 1, case .openApp(let app) = parse(first, appNamed: appNamed) { return app }
+        if parts.count > 1, let app = capture(#"^in\s+(?:the\s+)?(.+)$"#, first).flatMap(appNamed) { return app }
+        return (capture(#"^in\s+(?:the\s+)?(\S+(?:\s+\S+){0,2}?)\s+(?:"# + doing + #")\b"#, first)
+            ?? capture("^(?:" + doing + #")\b.*\sin\s+(?:the\s+)?(.+)$"#, first)).flatMap(appNamed)
     }
 
     /// Keys, clicks and short typing, only when the whole request is that and nothing is left to work out.
@@ -101,6 +144,9 @@ enum QuickRoute: Equatable {
         guard let raw = capture(#"^(?:open(?:\s+up)?|launch|start|show\s+me|bring\s+up|pull\s+up|take\s+me\s+to|(?:go|switch)(?:\s+back)?(?:\s+over)?\s+to)\s+(?:the\s+)?(.+?)(?:\s+app)?$"#, s) else { return nil }
         if matches("^" + sentientName + "$", raw) { return .openApp(Sentient.appName) }
         if let app = appNamed(raw) { return .openApp(app) }
+        if let port = capture(#"^local\s?host(?:\s*:\s*|\s+(?:port\s+)?)?(\d{2,5})?$"#, raw, orEmpty: true) {
+            return URL(string: "http://localhost" + (port.isEmpty ? "" : ":" + port)).map(QuickRoute.openURL)
+        }
         if let site = sites[raw.lowercased()] { return URL(string: site).map(QuickRoute.openURL) }
         guard matches(#"^(?:https?://)?(?:[a-z0-9-]+\.)+(?:"# + webEndings + #")(?:/\S*)?$"#, raw) else { return nil }
         return URL(string: raw.contains("://") ? raw : "https://" + raw).map(QuickRoute.openURL)
@@ -110,15 +156,16 @@ enum QuickRoute: Equatable {
         s.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    private static func capture(_ pattern: String, _ s: String) -> String? {
+    /// `orEmpty`: a match whose group is missing counts as "".
+    private static func capture(_ pattern: String, _ s: String, orEmpty: Bool = false) -> String? {
         guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
-              let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
-              let r = Range(m.range(at: 1), in: s) else { return nil }
-        return String(s[r])
+              let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { return nil }
+        return Range(m.range(at: 1), in: s).map { String(s[$0]) } ?? (orEmpty ? "" : nil)
     }
 
     /// Does it and returns the line to show the user.
     @MainActor func run() async throws -> String {
+        if let standIn = Tools.standIn { return await standIn("quick", ["route": "\(self)"]).text }
         switch self {
         case .openApp(let name):
             try await AppControl.open(name)

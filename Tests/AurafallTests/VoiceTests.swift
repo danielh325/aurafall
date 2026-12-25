@@ -15,18 +15,6 @@ import Testing
     #expect(samples.map(abs).max()! > 0.3)   // signal survives the downmix
 }
 
-@Test func framesParakeetRequestsAsJSONLines() throws {
-    let samples: [Float] = [0, 0.5, -1, 0.25]
-    let line = try #require(Parakeet.requestLine(id: 7, samples: samples))
-    #expect(line.last == 0x0A)
-    #expect(!line.dropLast().contains(0x0A))
-    let obj = try #require(try JSONSerialization.jsonObject(with: line) as? [String: Any])
-    #expect(obj["id"] as? Int == 7)
-    let pcm = try #require(Data(base64Encoded: obj["pcm"] as! String))
-    let decoded = pcm.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-    #expect(decoded == samples)
-}
-
 @Test func transcribesOnlyTheVoice() {
     func sound(_ seconds: Double, _ level: Float) -> [Float] { (0..<Int(seconds * 16_000)).map { sin(Float($0) * 0.1) * level } }
     let trimmed = Parakeet.trimSilence(sound(5, 0.001) + sound(1, 0.3) + sound(0.5, 0) + sound(1, 0.3) + sound(3, 0.001))
@@ -39,21 +27,48 @@ import Testing
     #expect(!Voice.isStopCommand("stop the music"))
 }
 
-/// Real Parakeet run on synthesized speech. Opt-in: AURAFALL_E2E=1 swift test --filter e2eParakeet
+/// Real Parakeet on synthesized speech: what it hears and how long it takes. Opt-in: AURAFALL_E2E=1 swift test --filter e2eParakeet
 @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eParakeetTranscribesSpeech() async throws {
-    let path = "/tmp/ff.aiff"
+    let sentences: [(say: String, words: [String])] = [
+        ("stop", ["stop"]), ("undo that", ["undo"]), ("scroll down", ["scroll", "down"]), ("open notes", ["open", "notes"]),
+        ("open safari and go to apple dot com", ["safari", "apple.com"]),
+        ("open cursor, then go to local host three thousand and scroll down", ["cursor", "host", "scroll"]),
+        ("in the terminal commit everything with the message fix checkout total, push it, and then open the repo on GitHub", ["terminal", "commit", "checkout", "push", "github"]),
+        ("tell the dev channel on Slack that the checkout fix is live, and then go back to Cursor", ["channel", "slack", "checkout", "live", "cursor"]),
+        ("find the email from Maya about the budget and tell me what she wants me to do by Friday, and if it is urgent write a short reply that says I will look at it tonight, and then put a reminder in my calendar for tomorrow morning at nine",
+         ["maya", "budget", "friday", "urgent", "reply", "tonight", "reminder", "calendar", "tomorrow"]),
+    ]
+    #expect(await Parakeet.shared.load())
+    var missed = 0, times: [Double] = []
+    for voice in ["Samantha", "Daniel", "Karen"] {
+        for noise in [Float(0), 0.02] {
+            for (say, words) in sentences {
+                let samples = try spoken(say, by: voice).map { $0 + Float.random(in: -1...1) * noise }
+                let start = Date(), text = await Parakeet.shared.transcribe(samples)?.lowercased() ?? ""
+                times.append(Date().timeIntervalSince(start))
+                let gone = words.filter { !text.contains($0) }
+                missed += gone.count
+                print(String(format: "HEARD %.3f s for %.1f s", times.last!, Double(samples.count) / 16_000), voice, noise, gone.isEmpty ? "ok" : "MISSED \(gone)", text)
+            }
+        }
+    }
+    print(String(format: "HEARD total: missed %d words, median %.3f s, slowest %.3f s", missed, times.sorted()[times.count / 2], times.max()!))
+    #expect(missed <= 3)
+}
+
+/// 16 kHz samples of a Mac voice saying something.
+private func spoken(_ text: String, by voice: String) throws -> [Float] {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("aurafall-\(UUID().uuidString).aiff")
+    defer { try? FileManager.default.removeItem(at: url) }
     let say = Process()
     say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-    say.arguments = ["-o", path, "open safari and go to apple dot com"]
+    say.arguments = ["-v", voice, "-o", url.path, text]
     try say.run(); say.waitUntilExit()
-    let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+    let file = try AVAudioFile(forReading: url)
     let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
     try file.read(into: buffer)
-    let text = await Parakeet.shared.transcribe(Parakeet.resample(buffer))
-    print("Parakeet transcript: \(text ?? "nil")")
-    #expect(text?.lowercased().contains("safari") == true)
-    #expect(text?.lowercased().contains("apple.com") == true)
+    return Parakeet.resample(buffer)
 }
 
 @Test func bestVoiceWins() {
@@ -93,6 +108,7 @@ func e2eParakeetTranscribesSpeech() async throws {
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eKokoroSpeaksClearly() async throws {
     let clock = ContinuousClock()
+    await Parakeet.shared.load()
     print("Kokoro load: \(await clock.measure { await NaturalVoice.shared.load() })")
     #expect(NaturalVoice.shared.state == .ready)
     for (text, voice) in [("I replied to Sam and moved the meeting to 3:30.", "af_heart"), ("Done.", "af_bella"),
@@ -168,7 +184,7 @@ func e2eLiveSpeechKeepsUp(_ sentence: String) async throws {
         try await Task.sleep(for: .seconds(max(0, Double(n) / 47 - Date().timeIntervalSince(began))))
     }
     let clock = ContinuousClock()
-    _ = await Parakeet.shared.transcribe(tap.samplesSoFar())
+    await Parakeet.shared.load()
     var final: String?
     let took = await clock.measure { final = await Parakeet.shared.transcribe(tap.samplesSoFar()) }
     print("LIVE \"\(sentence)\" voice \(voiceEnds) s, longest quiet inside \(longestQuiet)\nLIVE   texts \(texts.all.map { String(format: "%+.2f", $0.0) + " " + $0.1.suffix(24) })\nLIVE   transcript \(took) \(final ?? "nil")")
@@ -197,25 +213,6 @@ func e2eSpokenRequestActsAtOnce() async throws {
     session.micOn = true
     defer { voice.stop(); Agent.shared.interrupt() }
 
-    /// Spoken parts with the silences between them, at 24 kHz.
-    func audio(_ parts: [(String, silence: Double)]) throws -> (samples: [Float], voiceEnd: Double) {
-        var samples: [Float] = [], voiceEnd = 0.0
-        for (i, part) in parts.enumerated() {
-            let path = "/tmp/af-part\(i).wav", say = Process()
-            say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-            say.arguments = ["-o", path, "--data-format=LEF32@24000", part.0]
-            try say.run(); say.waitUntilExit()
-            let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
-            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
-            try file.read(into: buffer)
-            let voice = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
-            let spoken = voice[...(voice.lastIndex { abs($0) > 0.02 } ?? 0)]
-            samples += spoken
-            voiceEnd = Double(samples.count) / 24_000
-            samples += [Float](repeating: 0, count: Int(part.silence * 24_000))
-        }
-        return (samples, voiceEnd)
-    }
     let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
     try await Task.sleep(for: .seconds(8))
     for parts in [[("set the status label to banana", silence: 7.0)],
@@ -245,4 +242,54 @@ func e2eSpokenRequestActsAtOnce() async throws {
         print("SPOKEN \(parts.map(\.0)) -> \(Array(requests))\nSPOKEN   \(events)")
         #expect(requests.count == 1 && events.filter { $0.contains("did:") }.count == 1)
     }
+}
+
+/// Spoken parts with the silences between them, at 24 kHz.
+private func audio(_ parts: [(String, silence: Double)]) throws -> (samples: [Float], voiceEnd: Double) {
+    var samples: [Float] = [], voiceEnd = 0.0
+    for (i, part) in parts.enumerated() {
+        let path = "/tmp/af-part\(i).wav", say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-o", path, "--data-format=LEF32@24000", part.0]
+        try say.run(); say.waitUntilExit()
+        let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: buffer)
+        let voice = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+        let spoken = voice[...(voice.lastIndex { abs($0) > 0.02 } ?? 0)]
+        samples += spoken
+        voiceEnd = Double(samples.count) / 24_000
+        samples += [Float](repeating: 0, count: Int(part.silence * 24_000))
+    }
+    return (samples, voiceEnd)
+}
+
+/// A developer's chain, spoken: real voice pipeline and Claude, pretend Mac. Opt-in: AURAFALL_E2E=1 swift test --filter e2eSpokenChain
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+func e2eSpokenChainIsDoneQuickly() async throws {
+    AppSettings.shared.speakReplies = false
+    let mac = PretendMac(), session = Session.shared, voice = Voice.shared
+    Tools.standIn = { await mac.run($0, $1) }
+    try MCPServer.shared.start()
+    session.phase = .idle
+    Agent.clearHistory()
+    Agent.shared.prewarm()
+    #expect(await voice.prepare())
+    session.micOn = true
+    defer { voice.stop(); Agent.shared.interrupt(); Agent.clearHistory(); Tools.standIn = nil; AppSettings.shared.speakReplies = true }
+    try await Task.sleep(for: .seconds(8))
+    let (samples, voiceEnd) = try audio([("open the terminal, run npm run dev, and then open local host three thousand in Chrome", silence: 14)])
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512, began = Date()
+    var n = 0
+    while n * frames < samples.count {
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for i in 0..<frames { buffer.floatChannelData![0][i] = n * frames + i < samples.count ? samples[n * frames + i] : 0 }
+        voice.tap.ingest(buffer)
+        n += 1
+        try await Task.sleep(for: .seconds(max(0.001, Double(n * frames) / 24_000 - Date().timeIntervalSince(began))))
+    }
+    print("SPOKENCHAIN heard \(session.transcript.filter { $0.hasPrefix("You:") })\nSPOKENCHAIN after the voice ended:",
+          mac.log.map { String(format: "%+.2f ", $0.at.timeIntervalSince(began) - voiceEnd) + $0.name + " " + $0.detail.prefix(24) }, session.reply ?? "nil")
+    #expect(mac.shell.isServing && mac.page.contains("localhost:3000"))
 }

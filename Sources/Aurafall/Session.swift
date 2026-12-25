@@ -84,6 +84,7 @@ final class Session: ObservableObject {
 
     func submit(_ text: String) {
         Speaker.shared.stop()
+        ComputerControl.shared.requestWasSent()
         if isOpen { BarController.shared.releaseFocus() }   // typed or spoken, what follows must reach the user's app
         if let c = askContinuation {
             askContinuation = nil
@@ -92,9 +93,17 @@ final class Session: ObservableObject {
             return
         }
         reply = nil
-        if let quick = quickRoute(text) {
+        if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
+        lastRoutine = nil
+        if let quick = quickRoutes(text) {
             Agent.shared.cancelEarly()
+            Agent.shared.dropCheck()
             return run(quick, text)
+        }
+        if let routine = Routine.find(text), !isWorking {
+            Agent.shared.cancelEarly()
+            Agent.shared.dropCheck()
+            return run(routine, text)
         }
         phase = .thinking
         Agent.shared.send(text)
@@ -102,35 +111,81 @@ final class Session: ObservableObject {
 
     /// Gives Claude a head start on what the user has probably finished saying.
     func startEarly(_ text: String) {
-        guard askContinuation == nil, !isWorking, quickRoute(text) == nil, !Voice.isStopCommand(text) else { return }
+        guard askContinuation == nil, !isWorking, !isInstant(text), !Voice.isStopCommand(text) else { return }
         Agent.shared.startEarly(text)
     }
 
     /// What to do at once for this text, or nil if it needs Claude (or answers a question Claude asked).
-    func quickRoute(_ text: String) -> QuickRoute? {
+    func quickRoutes(_ text: String) -> [QuickRoute]? {
         guard askContinuation == nil, !isWorking else { return nil }
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-        return QuickRoute.parse(text, inBrowser: Browser(rawValue: front) != nil, lastScroll: recentScroll, appNamed: AppControl.installedName)
+        return QuickRoute.chain(text, inBrowser: Browser(rawValue: front) != nil, lastScroll: recentScroll, appNamed: AppControl.installedName)
+    }
+
+    /// Whether this can be done without Claude.
+    func isInstant(_ text: String) -> Bool { quickRoutes(text) != nil || (askContinuation == nil && !isWorking && Routine.find(text) != nil) }
+
+    private var lastRoutine: (request: String, at: Date)?
+    static func isComplaint(_ text: String) -> Bool {
+        text.range(of: #"^\W*(?:no|nope|wrong|not|undo|that'?s\s+(?:not|wrong)|that\s+(?:is\s+(?:not|wrong)|didn'?t))\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Does again what Claude did for the same words before. If a step fails, Claude takes over.
+    private func run(_ routine: Routine, _ text: String) {
+        phase = .acting("Working")
+        let agent = Agent.shared
+        agent.openFirstApp(of: text)
+        let turn = agent.turn
+        Task {
+            let steps = StepRun()
+            await Tools.$turn.withValue(turn) {
+                steps.add(routine.steps)
+                await steps.finish()
+            }
+            guard turn == agent.turn else { return }   // stopped meanwhile
+            if steps.failed {
+                Routine.forget(text)
+                agent.note("ran the usual steps for the next request, but one failed:\n\(steps.log.joined(separator: "\n"))")
+                phase = .thinking
+                agent.send(text)
+                return
+            }
+            lastRoutine = (text, Date())
+            finish(text, routine.say)
+            phase = .idle
+        }
+    }
+
+    /// Shows, speaks and remembers the outcome of something done without Claude.
+    private func finish(_ text: String, _ outcome: String, spoken: Bool = true) {
+        reply = outcome
+        log("You: \(text)")
+        Agent.record("User: \(text)")
+        Agent.record("Aurafall: \(outcome)")
+        Agent.shared.note("\"\(text)\" → \(outcome)")
+        if spoken { Speaker.shared.say(outcome) }
     }
 
     /// For "again" and "a little more", which only make sense just after a scroll.
     private var lastScroll: (pixels: Int, at: Date)?
     private var recentScroll: Int? { lastScroll.flatMap { Date().timeIntervalSince($0.at) < 15 ? $0.pixels : nil } }
 
-    private func run(_ quick: QuickRoute, _ text: String) {
-        phase = .acting(quick.label)
-        if case .scroll(let pixels) = quick { lastScroll = (pixels, Date()) } else { lastScroll = nil }
+    private func run(_ steps: [QuickRoute], _ text: String) {
+        if case .scroll(let pixels) = steps.last { lastScroll = (pixels, Date()) } else { lastScroll = nil }
+        phase = .acting(steps[0].label)
         Task {
+            var done: [String] = []
             do {
-                reply = try await quick.run()
-                log("You: \(text)")
-                Agent.record("User: \(text)")
-                Agent.record("Aurafall: \(reply ?? "")")
-                Agent.shared.note("\"\(text)\" → \(reply ?? "")")
-                if quick.isSpoken { Speaker.shared.say(reply) }
-            } catch ToolError.failed(let why) where quick.claudeCanRetry {
+                for step in steps {
+                    guard case .acting = phase else { return }   // stopped meanwhile
+                    phase = .acting(step.label)
+                    done.append(try await step.run())
+                    if case .openURL = step, step != steps.last { await AppControl.waitUntil(1.5) { Browser.isFront } }
+                }
+                finish(text, done.joined(separator: " "), spoken: steps.contains(where: \.isSpoken))
+            } catch ToolError.failed(let why) where steps[done.count].claudeCanRetry {
                 guard case .acting = phase else { return }   // stopped meanwhile
-                Agent.shared.note("tried a shortcut for the next request, but: \(why)")
+                Agent.shared.note("tried shortcuts for the next request. Done: \(done.isEmpty ? "nothing" : done.joined(separator: " ")) Then: \(why)")
                 phase = .thinking
                 Agent.shared.send(text)
                 return

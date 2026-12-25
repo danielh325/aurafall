@@ -63,7 +63,7 @@ final class Voice {
     /// Everything but the microphone itself.
     func prepare() async -> Bool {
         guard let recognizer = await makePartials() else { return false }
-        Task { await Parakeet.shared.warmUp() }
+        Task { await Parakeet.shared.load() }
         partials = recognizer
         tap.reset(sink: recognizer)
         return true
@@ -138,7 +138,7 @@ final class Voice {
                 if let text, Self.pause(after: text, instant: false) < Self.unfinishedPause { Session.shared.startEarly(text) }
             }
             // Without Parakeet the live text may still be missing the last words, so it never counts as an instant command.
-            let instant = transcript.map { Session.shared.quickRoute($0) != nil } ?? false
+            let instant = transcript.map(Session.shared.isInstant) ?? false
             if tap.quietTime >= Self.pause(after: transcript ?? liveText, instant: instant) { return await endRequest(transcript) }
         }
     }

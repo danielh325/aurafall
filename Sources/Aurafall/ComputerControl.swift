@@ -18,6 +18,9 @@ final class ComputerControl {
 
     var humanIsActive: Bool { Date().timeIntervalSince(lastHumanInput) < yieldWindow }
 
+    /// Typing or clicking to send a request isn't taking over, so it mustn't hold that request up.
+    func requestWasSent() { lastHumanInput = .distantPast }
+
     func startMonitoring() {
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel, .leftMouseDragged]
         let handler: (NSEvent) -> Void = { [weak self] event in

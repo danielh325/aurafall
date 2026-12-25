@@ -49,8 +49,11 @@ struct GeneralSettings: View {
             Section("Memory") {
                 Text(settings.memory.isEmpty ? "Nothing remembered yet." : settings.memory)
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                Button("Reset Aurafall's memory", role: .destructive) { settings.memory = "" }
-                    .disabled(settings.memory.isEmpty)
+                if Routine.count > 0 {
+                    Text("Requests it can repeat instantly: \(Routine.count)").font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Reset Aurafall's memory", role: .destructive) { settings.memory = ""; Routine.forgetAll() }
+                    .disabled(settings.memory.isEmpty && Routine.count == 0)
                 Button("Forget recent conversation") { Agent.clearHistory(); Agent.shared.interrupt(); Agent.shared.prewarm() }
             }
             Section("Claude Code") {

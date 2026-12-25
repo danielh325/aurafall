@@ -142,6 +142,14 @@ enum AXTree {
         return Found(app: app.localizedName ?? "app", title: title, items: kept, truncated: truncated || Date() >= deadline)
     }
 
+    /// The text of an app's window (nil = the front app), including all of a terminal's; empty when it can't be read.
+    static func text(of bundleID: String?) -> String {
+        guard let app = try? AppControl.find(bundleID), let found = try? find(app: app, maxNodes: 300, until: Date() + 0.15) else { return "" }
+        let focused = AX.element(AX.app(app.processIdentifier, timeout: AX.messagingTimeout), kAXFocusedUIElementAttribute)
+        let typing = focused.flatMap { AX.string($0, kAXRoleAttribute) == kAXTextAreaRole ? AX.string($0, kAXValueAttribute) : nil } ?? ""
+        return (found.items.map { "\($0.info.name) \($0.info.value)" } + [typing]).joined(separator: "\n")
+    }
+
     static func describe(_ found: Found, mapping: ScreenMapping) -> String {
         let body = UIElementOrdering.render(found.items.map(\.info), from: book.add(found.items), truncated: found.truncated, toImage: mapping.toImage)
         return "Elements of \(found.app)\(found.title) (#index role \"name\" = \"value\" @center in screenshot pixels). "

@@ -10,7 +10,6 @@ cp "$BIN" "$APP/Contents/MacOS/Aurafall"
 
 ICONSET=$(mktemp -d)/Aurafall.iconset && mkdir -p "$ICONSET"
 cp Assets/Logo.png "$APP/Contents/Resources/Logo.png"
-cp scripts/stt.mjs "$APP/Contents/Resources/stt.mjs"   # Parakeet helper used by Voice
 cp Assets/Logo.png "$ICONSET/base.png"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$ICONSET/base.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null

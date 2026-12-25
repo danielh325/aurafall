@@ -20,6 +20,8 @@ enum Browser: String, CaseIterable {
 
     var isSafari: Bool { self == .safari }
 
+    static var isFront: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier.flatMap(Browser.init(rawValue:)) != nil }
+
     /// Picks the browser to drive: an explicit name wins, then the frontmost app, then the first running one.
     static func pick(requested: String?, frontmost: String?, running: [String]) -> Browser? {
         if let requested, !requested.isEmpty {

@@ -42,22 +42,6 @@ import Testing
     #expect(JSONSerialization.isValidJSONObject(list))
 }
 
-@MainActor @Test func agentStreamUpdatesReplyAndPhase() {
-    AppSettings.shared.speakReplies = false   // keep the test run silent
-    defer { AppSettings.shared.speakReplies = true }
-    let session = Session.shared
-    session.phase = .thinking
-    Agent.shared.handle(["type": "assistant", "message": ["content": [["type": "text", "text": "Opening Safari"]]]])
-    #expect(session.reply == "Opening Safari")
-    Agent.shared.handle(["type": "assistant", "message": ["content": [], "usage": ["input_tokens": 3, "cache_read_input_tokens": 9000, "cache_creation_input_tokens": 200]]])
-    #expect(Agent.shared.contextTokens == 9203)
-    Agent.shared.handle(["type": "result", "total_cost_usd": 0.01, "usage": ["input_tokens": 10, "output_tokens": 5]])
-    #expect(session.phase == .idle)
-    let before = AppSettings.shared.usageWeekCost
-    Agent.shared.handle(["type": "result", "total_cost_usd": 0.03])   // a running total: 0.02 more than last time
-    #expect(abs(AppSettings.shared.usageWeekCost - before - 0.02) < 0.0001)
-}
-
 /// Real round-trip through the user's claude CLI. Opt-in: AURAFALL_E2E=1 swift test --filter e2e
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eClaudeCallsOurMCPTool() async throws {
@@ -71,23 +55,12 @@ func e2eClaudeCallsOurMCPTool() async throws {
     Agent.shared.interrupt()
 }
 
-@MainActor @Test func rememberAppendsAndCapsMemory() async {
-    let settings = AppSettings.shared
-    let saved = settings.memory
-    defer { settings.memory = saved }
-    settings.memory = String(repeating: "x", count: Tools.memoryLimit)
-    _ = await Tools.call("remember", ["note": "Uses Google Docs"])
-    #expect(settings.memory.hasSuffix("- Uses Google Docs\n"))
-    #expect(settings.memory.count == Tools.memoryLimit)
-}
-
 @MainActor @Test func barAnchorsToTopSpots() {
     let vf = CGRect(x: 0, y: 0, width: 1440, height: 900)
     #expect(BarController.anchorX("left", in: vf) == 8)
     #expect(BarController.anchorX("center", in: vf) == 720 - BarController.size.width / 2)
     #expect(BarController.anchorX("right", in: vf) == 1440 - BarController.size.width - 8)
 }
-
 
 // MARK: Power-user tools
 
@@ -234,15 +207,6 @@ func e2eBrowserScriptsCompile() {
     }
 }
 
-@Test @MainActor func doStepsRejectsBadBatches() async {
-    let empty = await Tools.call("do_steps", ["steps": []])
-    #expect(empty.isError)
-    let nested = await Tools.call("do_steps", ["steps": [["tool": "ask_user", "args": ["question": "hi"]]]])
-    #expect(nested.isError && nested.text.contains("disallowed"))
-    let tooMany = await Tools.call("do_steps", ["steps": Array(repeating: ["tool": "wait"], count: Tools.maxSteps + 1)])
-    #expect(tooMany.isError)
-}
-
 @Test func plainTextStripsMarkdown() {
     #expect("## **Done** — opened `Safari`".plainText == "Done — opened Safari")
     #expect("- one\n* two\n1. three".plainText == "one\ntwo\nthree")
@@ -373,11 +337,147 @@ func e2eEarlyStartWaitsForTheUser() async throws {
     agent.interrupt()
 }
 
-@MainActor @Test func stopEndsTheRestOfABatch() async {
-    let turn = Agent.shared.turn
-    Agent.shared.interrupt()
-    let result = await Tools.$turn.withValue(turn) {
-        await Tools.call("do_steps", ["look": false, "steps": [["tool": "clear_annotations"], ["tool": "move_mouse", "args": ["x": 1, "y": 1]]]])
+/// These share the one agent and its tools, so they run one at a time.
+@Suite(.serialized) struct SharedAgentTests {
+    @MainActor @Test func agentStreamUpdatesReplyAndPhase() {
+        AppSettings.shared.speakReplies = false   // keep the test run silent
+        defer { AppSettings.shared.speakReplies = true }
+        let session = Session.shared
+        session.phase = .thinking
+        Agent.shared.handle(["type": "assistant", "message": ["content": [["type": "text", "text": "Opening Safari"]]]])
+        #expect(session.reply == "Opening Safari")
+        Agent.shared.handle(["type": "assistant", "message": ["content": [], "usage": ["input_tokens": 3, "cache_read_input_tokens": 9000, "cache_creation_input_tokens": 200]]])
+        #expect(Agent.shared.contextTokens == 9203)
+        Agent.shared.handle(["type": "result", "total_cost_usd": 0.01, "usage": ["input_tokens": 10, "output_tokens": 5]])
+        #expect(session.phase == .idle)
+        let before = AppSettings.shared.usageWeekCost
+        Agent.shared.handle(["type": "result", "total_cost_usd": 0.03])   // a running total: 0.02 more than last time
+        #expect(abs(AppSettings.shared.usageWeekCost - before - 0.02) < 0.0001)
     }
-    #expect(result.isError && result.text.contains("step 2") && result.text.contains("stopped this request"))
+
+    @MainActor @Test func rememberAppendsAndCapsMemory() async {
+        let settings = AppSettings.shared
+        let saved = settings.memory
+        defer { settings.memory = saved }
+        settings.memory = String(repeating: "x", count: Tools.memoryLimit)
+        _ = await Tools.call("remember", ["note": "Uses Google Docs"])
+        #expect(settings.memory.hasSuffix("- Uses Google Docs\n"))
+        #expect(settings.memory.count == Tools.memoryLimit)
+    }
+
+    @Test @MainActor func doStepsRejectsBadBatches() async {
+        let empty = await Tools.call("do_steps", ["steps": []])
+        #expect(empty.isError)
+        let nested = await Tools.call("do_steps", ["steps": [["tool": "ask_user", "args": ["question": "hi"]]]])
+        #expect(nested.isError && nested.text.contains("disallowed"))
+        let tooMany = await Tools.call("do_steps", ["steps": Array(repeating: ["tool": "clear_annotations"], count: Tools.maxSteps + 1)])
+        #expect(tooMany.isError && tooMany.text.contains("Send the rest"))
+    }
+
+    @MainActor @Test func stopEndsTheRestOfABatch() async {
+        let turn = Agent.shared.turn
+        Agent.shared.interrupt()
+        let result = await Tools.$turn.withValue(turn) {
+            await Tools.call("do_steps", ["look": false, "steps": [["tool": "clear_annotations"], ["tool": "move_mouse", "args": ["x": 1, "y": 1]]]])
+        }
+        #expect(result.isError && result.text.contains("step 2") && result.text.contains("stopped this request"))
+    }
+
+    /// Claude's steps run as they arrive, once each, and a reply that breaks off doesn't cause repeats.
+    @MainActor @Test func stepsStartBeforeTheListIsComplete() async throws {
+        let mac = PretendMac(), agent = Agent.shared
+        Tools.standIn = { await mac.run($0, $1) }
+        defer { Tools.standIn = nil; agent.interrupt() }
+        func stream(_ event: [String: Any]) { agent.handle(["type": "stream_event", "event": event]) }
+        func begin(_ id: String, _ json: String) {
+            stream(["type": "message_start"])
+            stream(["type": "content_block_start", "content_block": ["type": "tool_use", "id": id, "name": "mcp__aurafall__do_steps"]])
+            stream(["type": "content_block_delta", "delta": ["type": "input_json_delta", "partial_json": json]])
+        }
+        let note: [String: Any] = ["tool": "open_app", "args": ["name": "Notes"]], type: [String: Any] = ["tool": "type_text", "args": ["text": "hi"]]
+        begin("a", #"{"look":false,"steps":[{"tool":"open_app","args":{"name":"Notes"}},{"tool":"type_"#)
+        #expect(await AppControl.waitUntil(3) { mac.front == "Notes" })
+        #expect(agent.cutOffSteps(before: "a") == nil)
+        let result = await Tools.call("do_steps", ["look": false, "steps": [note, type]])
+        #expect(!result.isError && mac.actions.map(\.name) == ["open_app", "type_text"] && mac.notes == ["hi"])
+
+        begin("b", #"{"steps":[{"tool":"type_text","args":{"text":"!"}},"#)
+        #expect(await AppControl.waitUntil(3) { mac.notes == ["hi!"] })
+        #expect(agent.cutOffSteps(before: "c")?.contains("type_text") == true)   // "b" never arrived; "c" is the new attempt
+        #expect(agent.cutOffSteps(before: "d") == nil)
+    }
+
+    /// A command that opens the browser is still finished when the terminal says so, and nothing more is typed into the browser.
+    @MainActor @Test func waitsForTheTerminalBehindTheBrowser() async {
+        let mac = PretendMac()
+        Tools.standIn = { await mac.run($0, $1) }
+        defer { Tools.standIn = nil }
+        func step(_ tool: String, _ args: [String: Any]) -> [String: Any] { ["tool": tool, "args": args] }
+        let view = [step("open_app", ["name": "Terminal"]), step("type_text", ["text": "gh repo view --web"]), step("press_keys", ["keys": "return"]), step("wait", ["until": "prompt", "seconds": 20])]
+        let start = Date(), done = await Tools.call("do_steps", ["steps": view])
+        #expect(!done.isError && mac.front == "Google Chrome" && Date().timeIntervalSince(start) < 8)
+        let more = await Tools.call("do_steps", ["steps": view + [step("type_text", ["text": "npm test"])]])
+        #expect(more.isError && more.text.contains("brought another app") && !mac.shell.ran.contains("npm test"))
+        let back = await Tools.call("do_steps", ["steps": view + [step("open_app", ["name": "Terminal"]), step("type_text", ["text": "npm test\n"])]])
+        #expect(!back.isError && mac.shell.ran.contains("npm test"))
+    }
+
+    /// The reply written along with the steps is given at once, Claude's check can still correct it, and the same words later need no Claude.
+    @MainActor @Test func replyComesBeforeTheCheck() async throws {
+        let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared, path = settings.claudePath
+        let silentClaude = FileManager.default.temporaryDirectory.appendingPathComponent("silent-claude-\(UUID().uuidString)")
+        try "#!/bin/sh\nexec cat > /dev/null\n".write(to: silentClaude, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: silentClaude.path)
+        var mac = PretendMac()
+        Tools.standIn = { await mac.run($0, $1) }
+        (settings.claudePath, settings.speakReplies) = (silentClaude.path, false)
+        agent.interrupt(); Routine.forgetAll()
+        defer {
+            agent.interrupt(); Routine.forgetAll(); Agent.clearHistory()
+            (Tools.standIn, settings.claudePath, settings.speakReplies, session.phase) = (nil, path, true, .idle)
+            try? FileManager.default.removeItem(at: silentClaude)
+        }
+        func claude(_ block: [String: Any]) { agent.handle(["type": "assistant", "message": ["content": [block]]]) }
+        func ask(_ text: String) async -> ToolResult {
+            session.phase = .thinking
+            agent.send(text)
+            claude(["type": "tool_use", "id": "a", "name": "mcp__aurafall__do_steps"])
+            return await Tools.call("do_steps", ["steps": [["tool": "press_keys", "args": ["keys": "cmd+n"]], ["tool": "type_text", "args": ["text": "hi"]]], "say": "I wrote it.", "again": true])
+        }
+
+        let told = await ask("In Notes, write hi")
+        #expect(told.text.contains("has just been told") && session.reply == "I wrote it." && session.phase == .idle && agent.isChecking)
+        claude(["type": "text", "text": "Ok."])
+        #expect(session.reply == "I wrote it." && Routine.find("In Notes, write hi") == nil)   // not learned before the check is over
+        agent.handle(["type": "result"])
+        #expect(!agent.isChecking && Routine.find("please in Notes write hi") != nil)
+
+        mac = PretendMac(); session.reply = nil
+        session.submit("In Notes, write hi.")
+        #expect(await AppControl.waitUntil(5) { !session.isWorking })
+        #expect(mac.notes == ["hi"] && session.reply == "I wrote it.")
+        session.submit("No, that's wrong")
+        #expect(Routine.count == 0)
+        agent.interrupt()
+
+        _ = await ask("In Notes, write hi")
+        claude(["type": "text", "text": "It didn't work: Notes is full."])
+        agent.handle(["type": "result"])
+        #expect(session.reply == "It didn't work: Notes is full." && !agent.isChecking && Routine.count == 0)
+
+        _ = await ask("In Notes, write hi")
+        claude(["type": "tool_use", "id": "b", "name": "mcp__aurafall__press_keys"])   // putting something right
+        #expect(session.isWorking && !agent.isChecking)
+    }
+
+    /// A pipe whose other end has gone must not keep calling back; that once kept a CPU core busy after every restart of Claude.
+    @MainActor @Test func closedPipesFallSilent() async throws {
+        let pipe = Pipe()
+        var got = Data()
+        Agent.follow(pipe) { got.append($0) }
+        try pipe.fileHandleForWriting.write(contentsOf: Data("hello".utf8))
+        #expect(await AppControl.waitUntil(3) { got == Data("hello".utf8) })
+        try pipe.fileHandleForWriting.close()
+        #expect(await AppControl.waitUntil(3) { pipe.fileHandleForReading.readabilityHandler == nil })
+    }
 }

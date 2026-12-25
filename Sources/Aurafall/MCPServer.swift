@@ -87,6 +87,8 @@ final class MCPServer {
             guard await Agent.shared.mayAct() else {
                 return .success(ToolResult(text: "Not done: the user changed or stopped this request.", isError: true).json)
             }
+            let id = (params["_meta"] as? [String: Any])?["claudecode/toolUseId"] as? String
+            if let problem = Agent.shared.cutOffSteps(before: id) { return .success(ToolResult(text: problem, isError: true).json) }
             let result = await Tools.$turn.withValue(Agent.shared.turn) { await Tools.call(name, params["arguments"] as? [String: Any] ?? [:]) }
             return .success(result.json)
         default:

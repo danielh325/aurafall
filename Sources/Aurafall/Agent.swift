@@ -35,21 +35,36 @@ final class Agent {
     A fragment ("or the other window") corrects or continues the last request. "It", "that" and "there" mean the thing last \
     acted on. "I don't see it" or "no" means the last action did not visibly work: look, then do it another way.
     - Prefer keyboard shortcuts, open_app and open_url over hunting with the mouse.
-    - Be fast. Every tool call is a round trip, so: plan the whole stretch up to the next thing you must see, and run it in ONE do_steps call. \
+    - Be fast. Every tool call is a round trip, so: plan the whole request, across apps, and run it in ONE do_steps call; stop early only where \
+    the next step depends on something you have yet to read. \
     Never send single key presses, or an open_app followed by typing, as separate calls. Patterns:
+      run a command: open_app Terminal, type_text "npm test", press_keys return, wait {until:"prompt", seconds:90}. The output comes back as text
+      start a server and see it: open_app Terminal, type_text "npm run dev", press_keys return, wait {until:"ready|localhost:", seconds:30}, browser_navigate; \
+    with say "Your server is running and open in Chrome." and again true
+      several commands: type and wait for each in the same batch; ctrl+c stops a server
+      Cursor or VS Code: cmd+p, type_text a file name, press_keys return; cmd+l for the AI chat, type_text, press_keys return
+      Slack: cmd+k, type_text the channel or person, press_keys return, type_text the message; confirm_action; press_keys return
       write something: open_app, press_keys cmd+n, type_text with ALL the text including line breaks
       fill a form: click the first field, type_text, press_keys tab, type_text, press_keys tab, type_text
       gather facts: browser_navigate, browser_read, browser_navigate, browser_read (look:false; the text comes back)
       arithmetic in Calculator: open_app, type_text "12*30="
     Also don't take a screenshot you don't need (action tools already return one); go straight to URLs, app names, \
-    menu_select, ui_press and shortcuts instead of looking around; keep thinking and replies brief.
-    - Coding work and questions for other AIs go to start_agents, not to a terminal or chat window: they run at \
-    the same time in the background. Give each a complete, self-contained task. Start independent jobs together in one call. \
-    If the user only wants them started, reply at once and don't wait. If you need the answers (compare, combine, write them \
-    somewhere), do your other work first, then call agent_results.
+    menu_select, ui_press and shortcuts instead of looking around. Start writing the steps at once instead of planning them first, and keep replies brief.
+    - When a do_steps or start_agents call should finish the request, give it `say`: your final reply, written as if it all worked. \
+    The user gets it the moment the steps have worked, while you check the result. If a command in it can fail, wait for its success text \
+    (after git push: until "-> |up-to-date"), not for the prompt. Give it also when the reply is about something you have already read; \
+    leave it out only if these steps still have to find it out, such as test results.
+    - Along with say, set again to true when the same request tomorrow would need exactly these steps, whatever is on the screen by then \
+    (opening and arranging apps, files and pages, starting a server or running a fixed command). Aurafall then repeats them at once when asked. \
+    Leave it out if you wrote or chose anything from what you saw.
+    - Never guess a wait: use wait with until, and don't check again what its output already showed. Told to commit or push, do it in one go. What the user tells you to do in an app they name, do in that app.
+    - Run commands (tests, git, servers, installs) yourself in the terminal. If the request hangs on a result ("if it fails"), get that result first.
+    - Writing or fixing code and questions for other AIs go to start_agents, not to a terminal or chat window, unless the user names one: they run at \
+    the same time in the background. Pass on what you have found out, such as the error. Give each a complete, self-contained task. Start independent jobs together in one call. \
+    They can take minutes and the user hears when they finish, so reply as soon as they have started. Call agent_results only if the user \
+    asked for something more that needs the answers (compare, combine, write them somewhere), after your other work.
     - Use ask_sentient only when the user asks for Sentient (Sentient OS, sometimes heard as "sentinel").
-    - Keep the status label current with set_status (2–4 words, e.g. "Writing an email"), put it inside do_steps \
-    with the actions rather than calling it alone; skip it for one-step tasks.
+    - The bar already shows what each action does. Use set_status (2–4 words), inside do_steps, only for a long wait or a long task.
     - Reply in plain text only: no markdown, bullets, headings, bold or code. Your final text message is \
     shown under the bar and read aloud, so write it the way a person would say it: what you did and how it turned out, \
     in one short sentence, e.g. "I emailed Sam and moved the meeting to three." Use two sentences (under 30 words) only if the task had several parts. \
@@ -62,7 +77,8 @@ final class Agent {
     purchase or payment, or permanently deleting files/data. If it returns cancelled, don't do it.
     - If an action reports the user is using the mouse/keyboard, stop and let them drive; they come first.
     - If the user asks to change reply colors, call set_reply_style; for bigger text pass size to show_text.
-    - When the user states a lasting preference, save it with remember.
+    - When the user states a lasting preference, or you learn a project's folder, dev command or deploy page, save it with remember \
+    (inside do_steps) and use it next time instead of looking around.
     - Never enter passwords or bypass security prompts; ask the user to do it.
 
     Work like a professional Mac power user:
@@ -93,6 +109,7 @@ final class Agent {
         do {
             if isRunning, launchedConfig != currentConfig { interrupt() }   // tier or instructions changed
             if !isRunning { try launch() }
+            openFirstApp(of: text)
             deliver(text)
             logRequest(text)
         } catch {
@@ -106,15 +123,24 @@ final class Agent {
     }
 
     private func deliver(_ text: String) {
+        dropCheck()
         turnStart = Date()
+        (request, callsInTurn, routine) = (text, 0, nil)
+        Tools.lastTyped?.isLeft = true   // from now on it only counts if its window is in front
         // Mid-turn, a new capture could remap the coordinates Claude is already using, so only look when idle.
         let look = !turnActive
         turnActive = true
         if warming { warming = false; stopReply() }   // the user is quicker than the warm-up
         let past = historyOwed ? Self.pastConversation : nil
         let id = turn, target = stdin
-        let screenTask = look ? glance ?? Task { await Self.currentScreen() } : nil
+        let first = QuickRoute.firstApp(in: text, appNamed: AppControl.installedName), before = glance
         glance = nil
+        let screenTask: Task<ToolResult?, Never>? = !look ? nil : opening == nil ? before ?? Task { await Self.currentScreen() } : Task {
+            // Better a picture of the app Aurafall is opening than of the one being left, if it's there soon.
+            if await before?.value != nil { Tools.lastImageHash = nil }
+            await AppControl.waitUntil(Self.openingWait) { self.opening?.isOver != false }
+            return await Self.currentScreen()
+        }
         Task {
             let screen = await screenTask?.value
             guard let target, id == turn else {   // stopped while capturing, so Claude never sees this image
@@ -122,7 +148,8 @@ final class Agent {
                 return
             }
             let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
-            let full = [past, cutOff, takeNotes(), text, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
+            let begun = first.map { "[Aurafall itself is bringing \($0) to the front, so don't open it again.\(early != nil ? " The picture was taken just before that." : "")]" }
+            let full = [past, cutOff, takeNotes(), text, begun, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
                 try target.write(contentsOf: Self.userMessage(full, screen: screen))
                 historyOwed = false
@@ -133,6 +160,46 @@ final class Agent {
     }
 
     private var turnActive = false
+
+    // MARK: Replying before the check
+
+    /// The reply the user already has, while Claude still checks the result of the steps it came with.
+    private var told: String?
+    var isChecking: Bool { told != nil }
+    /// Things Claude may do during that check without it meaning that something went wrong.
+    private static let checks: Set<String> = ["remember", "screenshot", "wait", "ui_tree", "browser_read", "browser_tabs", "list_windows"]
+    private var request = "", callsInTurn = 0
+    private var routine: Routine?
+
+    /// Gives the user the reply Claude wrote along with steps that have now worked. Returns what to tell Claude about it.
+    func tell(_ say: Any?, steps: [[String: Any]]? = nil) -> String {
+        guard turnActive, early == nil, let say = say as? String, !say.isEmpty else { return "" }
+        told = say
+        routine = steps.flatMap { Routine(request: request, steps: $0, say: say) }
+        Self.record("Aurafall: \(say)")
+        Session.shared.log("Aurafall: \(say)")
+        Session.shared.reply = say
+        Session.shared.phase = .idle
+        Speaker.shared.say(say)
+        return "\nThe user has just been told: \"\(say)\" Look at the result. If that was right, your whole reply must be the word ok, as anything else is read aloud. If not, put it right or tell them what went wrong."
+    }
+
+    /// The user has moved on, so the check of the last request no longer matters.
+    func dropCheck() {
+        guard told != nil else { return }
+        told = nil
+        turn += 1
+        turnActive = false
+        beforeReply = true
+        unseenReplies += 1
+        Tools.lastImageHash = nil   // Claude may never see the picture it was about to check
+        stopReply()
+    }
+
+    private static func isOK(_ text: String) -> Bool {
+        ["ok", "okay"].contains(text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)))
+    }
+
     /// Changes whenever a turn is thrown away, so work still under way for it can tell.
     private(set) var turn = 0
 
@@ -162,7 +229,7 @@ final class Agent {
     }
 
     func startEarly(_ text: String) {
-        guard early == nil, isRunning, !turnActive, launchedConfig == currentConfig else { return }
+        guard early == nil, isRunning, !turnActive || isChecking, launchedConfig == currentConfig else { return }
         early = Early(text: text)
         deliver(text)
     }
@@ -192,6 +259,7 @@ final class Agent {
         guard let ready = early else { return false }
         guard ready.text == text else { cancelEarly(); return false }
         early = nil
+        openFirstApp(of: text)
         logRequest(text)
         ready.events.forEach(handle)
         ready.calls.forEach { $0.resume(returning: true) }
@@ -203,6 +271,68 @@ final class Agent {
         guard unseenReplies == 0, !beforeReply else { return false }
         guard early != nil else { return true }
         return await withCheckedContinuation { early?.calls.append($0) }
+    }
+
+    // MARK: Acting while Claude is still writing
+
+    private struct HeadStart {
+        let id: String, run: StepRun
+        var reader = StepReader(), isComplete = false
+    }
+    /// A do_steps list Claude is writing; its finished steps are already being done.
+    private var headStart: HeadStart?
+    private var toolsInReply = 0
+
+    private func followSteps(_ event: [String: Any]) {
+        switch event["type"] as? String {
+        case "message_start":
+            toolsInReply = 0
+        case "content_block_start":
+            guard let block = event["content_block"] as? [String: Any], block["type"] as? String == "tool_use" else { return }
+            toolsInReply += 1
+            // Only the first tool of a reply: a later one has to wait for those before it.
+            guard toolsInReply == 1, headStart == nil, block["name"] as? String == "mcp__aurafall__do_steps", let id = block["id"] as? String else { return }
+            headStart = HeadStart(id: id, run: StepRun())
+        case "content_block_delta":
+            guard toolsInReply == 1, let piece = (event["delta"] as? [String: Any])?["partial_json"] as? String, let steps = headStart?.reader.read(piece) else { return }
+            Tools.$turn.withValue(turn) { headStart?.run.add(steps) }
+        default: break
+        }
+    }
+
+    /// The steps already under way for the do_steps call that just arrived.
+    func takeHeadStart() -> StepRun? { defer { headStart = nil }; return headStart?.run }
+
+    /// If Claude's reply broke off after some of its steps had run, its new attempt must not repeat them.
+    func cutOffSteps(before id: String?) -> String? {
+        guard let started = headStart, let id, id != started.id, !started.isComplete else { return nil }
+        headStart = nil
+        guard started.run.handedOver > 0 else { return nil }
+        return "Not done yet: your previous reply was cut off after these steps had already run:\n\(started.run.log.joined(separator: "\n"))\nTake a screenshot and send only what is left."
+    }
+
+    /// The app a longer request starts with, opened at once while Claude plans the rest.
+    private var opening: (app: String, problem: Task<String?, Never>, isOver: Bool)?
+    private static let openingWait: TimeInterval = 0.5
+
+    func openFirstApp(of text: String) {
+        opening = QuickRoute.firstApp(in: text, appNamed: AppControl.installedName).map { app in
+            (app, Task {
+                defer { opening?.isOver = true }
+                do {
+                    if let standIn = Tools.standIn { _ = await standIn("open_app", ["name": app]) } else { try await AppControl.open(app) }
+                    return nil
+                } catch { return (error as? ToolError)?.message ?? error.localizedDescription }
+            }, false)
+        }
+    }
+
+    /// Claude's first action waits here, so it can't type into the wrong app.
+    func finishOpening() async throws {
+        guard let current = opening else { return }
+        let problem = await current.problem.value
+        opening = nil
+        if let problem { throw ToolError.failed("Aurafall couldn't open \(current.app) (\(problem)). Start with that.") }
     }
 
     /// Asks Claude to end its current reply; it still sends that reply's result.
@@ -231,6 +361,7 @@ final class Agent {
     /// What the user is looking at as they ask; sending it along saves Claude a round trip to look.
     private static func currentScreen() async -> ToolResult? {
         guard sharesScreen else { return nil }
+        if Tools.standIn != nil { return try? await Tools.screenshotResult("Current screen.") }
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
         do { return try await Tools.screenshotResult("Current screen, frontmost app: \(front). \(AppControl.describe(AppControl.allWindows()))", skipIfUnchanged: true) } catch {
             NSLog("Aurafall: sending the request without a screenshot: \(error)")
@@ -254,7 +385,7 @@ final class Agent {
 
     private static let cacheLife: TimeInterval = 55 * 60   // Claude keeps a conversation ready for an hour
     private var lastReply = Date.distantPast
-    private var warming = false
+    private(set) var warming = false
     private var historyOwed = true
 
     /// Starts Claude ahead of the first request and has it read its instructions, so the first request is as quick as later ones.
@@ -273,6 +404,7 @@ final class Agent {
 
     /// Ends whatever Claude is doing and gets ready for the next request.
     func stop() {
+        turn += 1   // also ends a routine, which runs without Claude
         if turnActive || contextTokens > Self.idleRecycleTokens { interrupt() }
         prewarm()
     }
@@ -307,6 +439,7 @@ final class Agent {
     private func forgetTurn() {
         early?.calls.forEach { $0.resume(returning: false) }
         early = nil
+        told = nil
         turn += 1
         contextTokens = 0
         countedCost = 0
@@ -315,6 +448,8 @@ final class Agent {
         unseenReplies = 0
         beforeReply = true
         droppedEarly = false
+        headStart = nil
+        opening = nil
         historyOwed = true
         Tools.lastImageHash = nil
     }
@@ -363,14 +498,8 @@ final class Agent {
 
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         p.standardInput = inPipe; p.standardOutput = outPipe; p.standardError = errPipe
-        outPipe.fileHandleForReading.readabilityHandler = { h in
-            let d = h.availableData
-            Task { @MainActor in Agent.shared.consume(d) }
-        }
-        errPipe.fileHandleForReading.readabilityHandler = { h in
-            let s = String(data: h.availableData, encoding: .utf8) ?? ""
-            Task { @MainActor in Agent.shared.stderrTail = String((Agent.shared.stderrTail + s).suffix(2000)) }
-        }
+        Self.follow(outPipe) { [weak p] in if let p, p === Agent.shared.process { Agent.shared.consume($0) } }   // not what a replaced Claude still had to say
+        Self.follow(errPipe) { Agent.shared.stderrTail = String((Agent.shared.stderrTail + String(decoding: $0, as: UTF8.self)).suffix(2000)) }
         p.terminationHandler = { proc in
             Task { @MainActor in Agent.shared.didExit(proc) }
         }
@@ -379,6 +508,14 @@ final class Agent {
         stdin = inPipe.fileHandleForWriting
         lineBuffer = Data()
         stderrTail = ""
+    }
+
+    /// Passes on what a pipe delivers until it closes. A closed pipe left in place would call its handler nonstop and keep a CPU core busy.
+    static func follow(_ pipe: Pipe, _ use: @escaping @MainActor (Data) -> Void) {
+        pipe.fileHandleForReading.readabilityHandler = { h in
+            let data = h.availableData
+            if data.isEmpty { h.readabilityHandler = nil } else { Task { @MainActor in use(data) } }
+        }
     }
 
     /// Apps opened from Finder get a bare PATH; the CLIs need the usual install folders.
@@ -446,10 +583,11 @@ final class Agent {
         switch e["type"] as? String {
         case "stream_event":
             guard let ev = e["event"] as? [String: Any] else { return }
+            followSteps(ev)
             if ev["type"] as? String == "message_start" { streamingText = "" }
             if let delta = ev["delta"] as? [String: Any], delta["type"] as? String == "text_delta", let t = delta["text"] as? String {
                 streamingText += t
-                session.reply = streamingText
+                if told == nil { session.reply = streamingText }
             }
         case "assistant":
             if let u = (e["message"] as? [String: Any])?["usage"] as? [String: Any] {
@@ -459,17 +597,29 @@ final class Agent {
             let content = (e["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
             for block in content {
                 if block["type"] as? String == "text", let t = block["text"] as? String, !t.isEmpty {
+                    if told != nil, Self.isOK(t) { continue }
+                    told = nil
                     session.reply = t
                     session.log("Aurafall: \(t)")
                 } else if block["type"] as? String == "tool_use", let name = block["name"] as? String {
+                    if let id = block["id"] as? String, id == headStart?.id { headStart?.isComplete = true }
                     let short = name.replacingOccurrences(of: "mcp__aurafall__", with: "")
                     session.log("→ \(short)")
+                    if short != "remember" { callsInTurn += 1 }
+                    if told != nil, !Self.checks.contains(short) { told = nil; session.phase = .thinking }   // Claude is putting something right
                     if session.phase == .thinking { session.phase = .acting(Self.label(for: short)) }
                 }
             }
         case "result":
             turnActive = false
+            headStart = nil
             recordUsage(e, seconds: Date().timeIntervalSince(turnStart))
+            if told != nil {   // checked, and right
+                told = nil
+                if callsInTurn == 1, e["is_error"] as? Bool != true, let routine { Routine.learn(routine) }
+                recycleIfLarge()
+                return
+            }
             if e["is_error"] as? Bool == true {
                 session.phase = .error(e["result"] as? String ?? "error")
                 session.reply = (e["result"] as? String) ?? "Something went wrong."
