@@ -1,20 +1,27 @@
-<p align="center">
-  <img src="Assets/Logo.png" alt="Aurafall logo" width="170">
-</p>
+<div align="center">
 
-<h1 align="center">Aurafall</h1>
+<img src="Assets/Logo.png" alt="Aurafall logo" width="150">
 
-<p align="center">
-  A small glass bar for macOS that sees your screen and does things for you,<br>
-  powered by your own Claude Code login. No API key needed.
-</p>
+# Aurafall
 
-<p align="center">
-  <img src="Assets/design.svg" alt="The Aurafall bar when ready, working, and checking with you" width="100%">
-</p>
-<p align="center"><sub>Illustration of the interface</sub></p>
+**A small glass bar for macOS that sees your screen and does things for you**
 
-## What it does
+<img alt="Swift" src="https://img.shields.io/badge/Swift-F05138?style=flat-square&logo=swift&logoColor=white">
+<img alt="macOS" src="https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white">
+
+[Get started](#getting-started) · [Safety and privacy](#safety-and-privacy) · [Portfolio](https://danielh325.github.io/eunchan/)
+
+<img src="Assets/design.svg" alt="The Aurafall bar when ready, working, and checking with you" width="100%">
+
+<sub>Illustration of the interface</sub>
+
+</div>
+
+## Overview
+
+Ask for something in plain language, and Aurafall clicks, types and scrolls to get it done. It runs on your own Claude Code login, so you do not need an API key.
+
+## Highlights
 
 - **Controls your Mac:** apps, windows, menus, the Dock and browser tabs.
 - **Runs simple commands instantly:** "can you go to Safari", "scroll down", "go to the other window" or "search Google for flights" skip the AI entirely.
@@ -22,7 +29,7 @@
 - **Listens:** talk instead of typing.
 - **Shows you how:** draws arrows and circles on screen when you ask for help.
 
-## Install
+## Getting started
 
 You need macOS 26, Xcode 26 or newer, and [Claude Code](https://claude.com/claude-code), signed in.
 
@@ -78,6 +85,27 @@ swift test                                   # unit tests
 AURAFALL_E2E=1 swift test --filter e2e       # uses real Claude and Codex accounts
 ```
 
----
+## Tech stack
+
+Swift · SwiftUI · Swift Package Manager · Claude Code · Codex CLI (optional)
+
+## Project structure
+
+```
+Sources/Aurafall/     the app: bar, screen reading, control, agents and voice
+Tests/AurafallTests/  unit and end-to-end tests
+scripts/bundle.sh     builds and signs Aurafall.app
+Assets/               logo and illustration
+```
 
 <sub>Independent project inspired by OpenAI's Skydive. Not affiliated with OpenAI, Anthropic or Sentient OS.</sub>
+
+---
+
+<div align="center">
+
+**Eunchan (Daniel) Hwang** · BME + CS at Duke
+
+[Portfolio](https://danielh325.github.io/eunchan/) · [GitHub](https://github.com/danielh325) · [LinkedIn](https://www.linkedin.com/in/eunchan-hwang) · [Google Scholar](https://scholar.google.com/citations?user=YrZVmdQAAAAJ) · [Email](mailto:eunchan.hwang@duke.edu)
+
+</div>
