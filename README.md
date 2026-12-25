@@ -9,7 +9,7 @@
 <img alt="Swift" src="https://img.shields.io/badge/Swift-F05138?style=flat-square&logo=swift&logoColor=white">
 <img alt="macOS" src="https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white">
 
-[Get started](#getting-started) · [Safety and privacy](#safety-and-privacy) · [Portfolio](https://danielh325.github.io/eunchan/)
+[Get started](#getting-started) · [Safety and privacy](#safety-and-privacy) · [Portfolio](https://eunchan.dev)
 
 <img src="Assets/design.svg" alt="The Aurafall bar when ready, working, and checking with you" width="100%">
 
@@ -103,12 +103,16 @@ Assets/               logo and illustration
 
 <sub>Independent project inspired by OpenAI's Skydive. Not affiliated with OpenAI, Anthropic or Sentient OS.</sub>
 
+## License
+
+Released under the [MIT License](LICENSE).
+
 ---
 
 <div align="center">
 
 **Eunchan (Daniel) Hwang** · BME + CS at Duke
 
-[Portfolio](https://danielh325.github.io/eunchan/) · [GitHub](https://github.com/danielh325) · [LinkedIn](https://www.linkedin.com/in/eunchan-hwang) · [Google Scholar](https://scholar.google.com/citations?user=YrZVmdQAAAAJ) · [Email](mailto:eunchan.hwang@duke.edu)
+[Portfolio](https://eunchan.dev) · [GitHub](https://github.com/danielh325) · [LinkedIn](https://www.linkedin.com/in/eunchan-hwang) · [Google Scholar](https://scholar.google.com/citations?user=YrZVmdQAAAAJ) · [Email](mailto:eunchan.hwang@duke.edu)
 
 </div>
