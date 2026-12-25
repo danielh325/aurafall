@@ -127,6 +127,7 @@ enum Tools {
             let text = try string(a, "text")
             session.phase = .acting("Typing")
             await control.type(text)
+            if batching { return ToolResult(text: "Done.") }   // later keys queue up behind the typing, so there is nothing to wait for
         case "press_keys":
             try control.press(try string(a, "keys"))
         case "open_app":
@@ -189,12 +190,18 @@ enum Tools {
         return try await actionResult("Done.")
     }
 
+    /// The request this work belongs to, so Stop also ends the rest of a batch.
+    @TaskLocal static var turn: Int?
+
     /// The human always wins: wait while they're using mouse/keyboard, then report.
     static func yieldToHuman() async throws {
         let control = ComputerControl.shared
+        func checkNotStopped() throws { if let turn, turn != Agent.shared.turn { throw ToolError.failed("The user stopped this request.") } }
+        try checkNotStopped()
         guard control.humanIsActive else { return }
         Session.shared.phase = .paused
         await AppControl.waitUntil(10) { !control.humanIsActive }
+        try checkNotStopped()
         if control.humanIsActive {
             throw ToolError.failed("The user is using the mouse/keyboard, so the action was not performed. Take a fresh screenshot; the screen may have changed. Ask the user if unsure.")
         }
@@ -241,7 +248,11 @@ enum Tools {
     @MainActor static var lastImageHash: Int?
 
     static func screenshotResult(_ prefix: String, skipIfUnchanged: Bool = false) async throws -> ToolResult {
-        let shot = try await ScreenCapture.shared.capture()
+        // Listing the front window's elements while the capture runs saves Claude a separate ui_tree call.
+        let capture = Task { try await ScreenCapture.shared.capture() }
+        await Task.yield()
+        let found = await MainActor.run { frontElements() }
+        let shot = try await capture.value
         let size = shot.mapping.imageSize
         let hash = shot.jpegBase64.hashValue
         let unchanged = await MainActor.run { () -> Bool in
@@ -249,7 +260,18 @@ enum Tools {
             return skipIfUnchanged && lastImageHash == hash
         }
         if unchanged { return ToolResult(text: "\(prefix) Screen unchanged since your last screenshot.") }
-        return ToolResult(text: "\(prefix) Screen is \(Int(size.width))x\(Int(size.height)) px.", imageBase64: shot.jpegBase64)
+        var text = "\(prefix) Screen is \(Int(size.width))x\(Int(size.height)) px."
+        if shot.hidPasswords { text += " A password app is open but hidden from you, so don't click where it might be; the user handles it." }
+        if let found, !found.items.isEmpty { text += "\n" + (await MainActor.run { AXTree.describe(found, mapping: shot.mapping) }) }
+        return ToolResult(text: text, imageBase64: shot.jpegBase64)
+    }
+
+    private static let listedElements = 60, listingTime: TimeInterval = 0.12
+
+    /// nil when there is nothing to list, such as no Accessibility access or a password app in front.
+    private static func frontElements() -> AXTree.Found? {
+        guard let app = try? AppControl.find(nil) else { return nil }
+        return try? AXTree.find(app: app, maxNodes: listedElements, until: Date() + listingTime)
     }
 
     static let memoryLimit = 4000

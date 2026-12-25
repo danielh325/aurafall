@@ -41,7 +41,8 @@ actor Parakeet {
     func warmUp() { _ = launchIfNeeded() }
 
     /// 16 kHz mono float samples in, text out. nil means use the fallback transcript.
-    func transcribe(_ samples: [Float]) async -> String? {
+    func transcribe(_ recording: [Float]) async -> String? {
+        let samples = Self.trimSilence(recording)
         guard !samples.isEmpty, launchIfNeeded() else { return nil }
         if !isReady {
             guard await withCheckedContinuation({ ready.append($0) }) else { return nil }
@@ -118,6 +119,16 @@ actor Parakeet {
         guard var data = try? JSONSerialization.data(withJSONObject: ["id": id, "pcm": pcm]) else { return nil }
         data.append(0x0A)
         return data
+    }
+
+    /// Only the part with a voice in it: Parakeet takes about 0.1 s for every second, silent or not.
+    static func trimSilence(_ samples: [Float]) -> [Float] {
+        let window = Int(sampleRate / 50), margin = 15   // 20 ms and 0.3 s
+        let levels = stride(from: 0, to: samples.count, by: window).map { start in
+            samples[start..<min(start + window, samples.count)].reduce(0) { max($0, abs($1)) }
+        }
+        guard let peak = levels.max(), let first = levels.firstIndex(where: { $0 > peak * 0.05 }), let last = levels.lastIndex(where: { $0 > peak * 0.05 }) else { return samples }
+        return Array(samples[max(0, first - margin) * window..<min((last + margin) * window, samples.count)])
     }
 
     /// Resamples any PCM buffer to 16 kHz mono float32 samples for the model.

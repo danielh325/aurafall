@@ -24,7 +24,7 @@ struct GeneralSettings: View {
                 ForEach(ShortcutPreset.allCases) { Text($0.rawValue).tag($0.rawValue) }
             }
             .onChange(of: settings.shortcutRaw) { _, _ in Hotkey.shared.register(settings.shortcut) }
-            Picker("Speed", selection: $settings.speedTierRaw) {
+            Picker("Model", selection: $settings.speedTierRaw) {
                 ForEach(SpeedTier.allCases) { Text("\($0.rawValue) (\($0.model))").tag($0.rawValue) }
             }
             Picker("Action speed", selection: $settings.actionSpeedRaw) {
@@ -38,6 +38,7 @@ struct GeneralSettings: View {
                 Stepper("\(Int(settings.confirmSeconds)) s before sending or deleting", value: $settings.confirmSeconds, in: 2...15)
             }
             Toggle("Send voice requests automatically when I pause", isOn: $settings.voiceAutoSend)
+            SpeechSettings()
             Section("Custom instructions") {
                 TextEditor(text: $settings.customInstructions)
                     .font(.system(size: 12))
@@ -59,6 +60,38 @@ struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+struct SpeechSettings: View {
+    @EnvironmentObject var settings: AppSettings
+    @ObservedObject private var natural = NaturalVoice.shared
+    @State private var voices = Speaker.voices()
+
+    var body: some View {
+        Section("Spoken replies") {
+            Toggle("Read replies aloud", isOn: $settings.speakReplies)
+            Picker("Voice", selection: $settings.voiceID) {
+                ForEach(NaturalVoice.voices, id: \.id) { Text("\($0.name) (natural)").tag($0.id == NaturalVoice.voices[0].id ? "" : $0.id) }
+                Divider()
+                ForEach(voices, id: \.identifier) { Text(Speaker.label($0)).tag($0.identifier) }
+            }
+            .disabled(!settings.speakReplies)
+            Button("Hear a sample") { Speaker.shared.say("I replied to Sam and moved the meeting to three thirty.") }
+                .disabled(!settings.speakReplies)
+            if natural.state == .loading {
+                Text("Getting the natural voice ready. The first time downloads about 150 MB; until then replies use the Mac's voice.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if natural.state == .failed {
+                HStack {
+                    Text("Couldn't get the natural voice, so replies use the Mac's voice.").font(.caption).foregroundStyle(.secondary)
+                    Button("Try again") { Speaker.shared.warmUp() }
+                }
+            }
+        }
+        .onChange(of: settings.speakReplies) { Speaker.shared.warmUp() }
+        .onChange(of: settings.voiceID) { Speaker.shared.warmUp() }
+        .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in voices = Speaker.voices() }
     }
 }
 

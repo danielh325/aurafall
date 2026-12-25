@@ -84,7 +84,10 @@ final class MCPServer {
             return .success(["tools": Tools.definitions])
         case "tools/call":
             guard let name = params["name"] as? String else { return .failure(.invalid("missing tool name")) }
-            let result = await Tools.call(name, params["arguments"] as? [String: Any] ?? [:])
+            guard await Agent.shared.mayAct() else {
+                return .success(ToolResult(text: "Not done: the user changed or stopped this request.", isError: true).json)
+            }
+            let result = await Tools.$turn.withValue(Agent.shared.turn) { await Tools.call(name, params["arguments"] as? [String: Any] ?? [:]) }
             return .success(result.json)
         default:
             return .failure(.invalid("Method not found: \(method)"))

@@ -51,8 +51,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkey.shared.tabAction = { Session.shared.resolveConfirm(true) }
         Hotkey.shared.register(AppSettings.shared.shortcut)
 
-        if Self.needsSetup { showOnboarding() } else { BarController.shared.show() }
         Agent.shared.prewarm()
+        if Self.needsSetup { showOnboarding() } else { BarController.shared.show() }
+        Speaker.shared.warmUp()
     }
 
     /// The access page opens on every launch until Screen Recording and Accessibility are granted.

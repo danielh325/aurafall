@@ -8,6 +8,8 @@ import Testing
     #expect(route("Open Safari.") == .openApp("Safari"))
     #expect(route("please switch to the notes app") == .openApp("Notes"))
     #expect(route("launch Visual Studio Code") == .openApp("Visual Studio Code"))
+    #expect(route("Hey Aura Fall, open Safari") == .openApp("Safari"))
+    #expect(route("aurafall open Safari") == .openApp("Safari"))
     #expect(route("go to github.com/openai") == .openURL(URL(string: "https://github.com/openai")!))
     for s in ["open notes and write a list", "open report.pdf", "open the second link", "how do I open Safari?", "don't open Safari"] {
         #expect(route(s) == nil, "\(s)")
@@ -77,6 +79,7 @@ func e2eAgentsCodeAndChatTogether() async throws {
     let savedConfirm = settings.confirmSeconds
     settings.confirmSeconds = 0.1
     defer { settings.confirmSeconds = savedConfirm }
+    Agent.sharesScreen = false
     try MCPServer.shared.start()
     Agent.shared.prewarm()
     try await Task.sleep(for: .seconds(4))
@@ -119,7 +122,7 @@ func e2eAgentsCodeAndChatTogether() async throws {
     let expected: [(String, QuickRoute)] = [
         ("Can you go to Chrome?", .openApp("Google Chrome")), ("Um, could you please open Notes for me?", .openApp("Notes")),
         ("Okay, go back to Orca.", .openApp("Orca")), ("I want you to pull up Notes now.", .openApp("Notes")),
-        ("Scroll down.", .scroll(page)), ("can you scroll up a little bit", .scroll(-page)), ("Go to the bottom.", .scroll(edge)),
+        ("Scroll down.", .scroll(page)), ("can you scroll up a little bit", .scroll(-page / 2)), ("scroll down a bit", .scroll(page / 2)), ("page down", .scroll(page)), ("Go to the bottom.", .scroll(edge)),
         ("scroll all the way up to the top", .scroll(-edge)), ("Go to the other tab.", .press("ctrl+tab", done: "Next tab.")),
         ("go back", .press("cmd+[", done: "Went back.")), ("Go to the other window for Chrome", .otherWindow(app: "Google Chrome")),
         ("switch to the other Chrome window", .otherWindow(app: "Google Chrome")), ("Go to the other window", .otherWindow(app: nil)),
@@ -127,6 +130,20 @@ func e2eAgentsCodeAndChatTogether() async throws {
         ("search google for cats & dogs", .openURL(URL(string: "https://www.google.com/search?q=cats%20%26%20dogs")!)),
     ]
     for (text, want) in expected { #expect(route(text) == want, "\(text)") }
+    let inputs: [(String, QuickRoute)] = [
+        ("zoom in", .press("cmd+=", done: "Zoomed in.")), ("Undo that.", .press("cmd+z", done: "Undid that.")),
+        ("Press Command Shift T", .press("command+shift+t", done: "Pressed command+shift+t.")), ("hit enter", .press("enter", done: "Pressed enter.")),
+        ("press cmd+l please", .press("cmd+l", done: "Pressed cmd+l.")), ("double click", .clickHere(.left, count: 2)),
+        ("Right-click here.", .clickHere(.right, count: 1)), ("click", .clickHere(.left, count: 1)),
+        ("type hello world", .type("hello world")), ("type \"see you at 5, ok\"", .type("see you at 5, ok")), ("find on this page", .press("cmd+f", done: "Opened find.")),
+    ]
+    for (text, want) in inputs { #expect(route(text) == want, "\(text)") }
+    for text in ["press play", "press s", "press the blue button", "click the blue button", "type a reply to Anna", "type hello in the search box",
+                 "type my address", "find the cheapest flight", "again", "a little more", "undo the last three changes"] {
+        #expect(route(text) == nil, "\(text)")
+    }
+    func after(_ s: String) -> QuickRoute? { QuickRoute.parse(s, lastScroll: -page) { _ in nil } }
+    #expect(after("again") == .scroll(-page) && after("a little more") == .scroll(-page / 2) && after("more tea") == nil)
     for text in ["Scroll down the tabs.", "or other window for um", "I don't see it.", "Go to Chrome and open a new tab", "go to the other window for Foo",
                  "search google for cats and open the first one", "scroll down until you see the price", "close this tab", "can you", "open the third link"] {
         #expect(route(text) == nil, "\(text)")

@@ -10,6 +10,7 @@ const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
 try {
   const { TranscribeModel } = await import(pathToFileURL(join(libDir, "dist", "index.js")).href);
   const model = await TranscribeModel.load(modelPath);
+  await model.transcribe(new Float32Array(16000));   // the first run is much slower than the rest
   send({ ready: true });
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of lines) {

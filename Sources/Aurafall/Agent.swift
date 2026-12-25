@@ -16,6 +16,8 @@ final class Agent {
     private(set) var contextTokens = 0
     /// Past this, the next task starts in a fresh Claude so old screenshots stop being re-sent.
     static let contextRecycleTokens = 120_000   // Claude's window is 200k; recycle well before auto-compaction
+    /// Closing the bar is a free moment to restart, so there a smaller history is enough reason.
+    private static let idleRecycleTokens = 40_000
     static let historyKey = "recentTurns"
     static let historyLimit = 16
 
@@ -27,7 +29,7 @@ final class Agent {
     How to work:
     - Act immediately. The user's message usually comes with a screenshot of the screen as they asked; use it \
     and don't call screenshot first unless it is missing. Take the fewest actions needed. \
-    Action tools return a fresh screenshot; use it instead of calling screenshot again.
+    Action tools return a fresh screenshot and the front window's elements; use those instead of calling screenshot or ui_tree again.
     - Requests are often dictated: expect filler words, misheard names and half sentences. Take the most likely meaning from \
     the screen, the open windows and the last request, and act on it; ask only if a wrong guess would do harm. \
     A fragment ("or the other window") corrects or continues the last request. "It", "that" and "there" mean the thing last \
@@ -49,7 +51,9 @@ final class Agent {
     - Keep the status label current with set_status (2–4 words, e.g. "Writing an email"), put it inside do_steps \
     with the actions rather than calling it alone; skip it for one-step tasks.
     - Reply in plain text only: no markdown, bullets, headings, bold or code. Your final text message is \
-    shown under the bar; make it one short sentence (under 15 words), e.g. "Done — email sent." Never explain steps. \
+    shown under the bar and read aloud, so write it the way a person would say it: what you did and how it turned out, \
+    in one short sentence, e.g. "I emailed Sam and moved the meeting to three." Use two sentences (under 30 words) only if the task had several parts. \
+    No URLs, file paths or symbols, and don't list the clicks you made. \
     Say it is done only if the latest result shows it; if something is still wrong, fix it or say so.
     - When teaching or pointing something out, use annotate (circle/arrow + label) and show_text \
     next to the element instead of clicking for the user. Clear old drawings when they're stale.
@@ -85,28 +89,129 @@ final class Agent {
     var isRunning: Bool { process?.isRunning == true }
 
     func send(_ text: String) {
+        if confirmEarly(text) { return }
         do {
             if isRunning, launchedConfig != currentConfig { interrupt() }   // tier or instructions changed
             if !isRunning { try launch() }
-            turnStart = Date()
-            // Mid-turn, a new capture could remap the coordinates Claude is already using, so only look when idle.
-            let look = !turnActive
-            turnActive = true
-            Session.shared.log("You: \(text)")
-            Self.record("User: \(text)")
-            let target = stdin
-            let full = [takeNotes(), text, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
-            Task {
-                let screen = look ? await Self.currentScreen() : nil
-                guard let target, target === stdin else { return }   // stopped while capturing
-                do { try target.write(contentsOf: Self.userMessage(full, screen: screen)) } catch { failToStart(error) }
-            }
+            deliver(text)
+            logRequest(text)
         } catch {
             failToStart(error)
         }
     }
 
+    private func logRequest(_ text: String) {
+        Session.shared.log("You: \(text)")
+        Self.record("User: \(text)")
+    }
+
+    private func deliver(_ text: String) {
+        turnStart = Date()
+        // Mid-turn, a new capture could remap the coordinates Claude is already using, so only look when idle.
+        let look = !turnActive
+        turnActive = true
+        if warming { warming = false; stopReply() }   // the user is quicker than the warm-up
+        let past = historyOwed ? Self.pastConversation : nil
+        let id = turn, target = stdin
+        let screenTask = look ? glance ?? Task { await Self.currentScreen() } : nil
+        glance = nil
+        Task {
+            let screen = await screenTask?.value
+            guard let target, id == turn else {   // stopped while capturing, so Claude never sees this image
+                Tools.lastImageHash = nil
+                return
+            }
+            let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
+            let full = [past, cutOff, takeNotes(), text, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
+            do {
+                try target.write(contentsOf: Self.userMessage(full, screen: screen))
+                historyOwed = false
+                droppedEarly = false
+                early?.isSent = true
+            } catch { failToStart(error) }
+        }
+    }
+
     private var turnActive = false
+    /// Changes whenever a turn is thrown away, so work still under way for it can tell.
+    private(set) var turn = 0
+
+    // MARK: Early start
+
+    /// A request sent during the pause that may end it. Claude's words and actions for it wait here until the user has finished.
+    private struct Early {
+        let text: String
+        var isSent = false
+        var events: [[String: Any]] = []
+        var calls: [CheckedContinuation<Bool, Never>] = []
+    }
+    private var early: Early? {
+        didSet { if Session.shared.startedEarly != (early != nil) { Session.shared.startedEarly = early != nil } }
+    }
+    private var droppedEarly = false
+    /// Replies nobody will see (the warm-up, dropped early starts) that Claude has yet to finish.
+    private var unseenReplies = 0
+    /// True until Claude starts on the current request; tool calls arriving before that belong to an old one.
+    private var beforeReply = true
+
+    /// The screen, already being captured while the user's words are transcribed.
+    private var glance: Task<ToolResult?, Never>?
+    func glanceAhead() {
+        guard glance == nil, !turnActive else { return }
+        glance = Task { await Self.currentScreen() }
+    }
+
+    func startEarly(_ text: String) {
+        guard early == nil, isRunning, !turnActive, launchedConfig == currentConfig else { return }
+        early = Early(text: text)
+        deliver(text)
+    }
+
+    /// The user went on talking: forget the head start.
+    func cancelEarly() {
+        if let unused = glance {
+            glance = nil
+            Task { _ = await unused.value; Tools.lastImageHash = nil }   // Claude never saw it, so the next look can't be "unchanged"
+        }
+        guard let gone = early else { return }
+        early = nil
+        turn += 1
+        turnActive = false
+        beforeReply = true
+        gone.calls.forEach { $0.resume(returning: false) }
+        guard gone.isSent else { return }
+        droppedEarly = true
+        if !gone.events.contains(where: { $0["type"] as? String == "result" }) {
+            unseenReplies += 1
+            stopReply()
+        }
+    }
+
+    /// True if Claude is already working on exactly this; its held-back words and actions are let through.
+    private func confirmEarly(_ text: String) -> Bool {
+        guard let ready = early else { return false }
+        guard ready.text == text else { cancelEarly(); return false }
+        early = nil
+        logRequest(text)
+        ready.events.forEach(handle)
+        ready.calls.forEach { $0.resume(returning: true) }
+        return true
+    }
+
+    /// Whether a tool call may go ahead: waits while the user might still be talking, and refuses calls from dropped requests.
+    func mayAct() async -> Bool {
+        guard unseenReplies == 0, !beforeReply else { return false }
+        guard early != nil else { return true }
+        return await withCheckedContinuation { early?.calls.append($0) }
+    }
+
+    /// Asks Claude to end its current reply; it still sends that reply's result.
+    private func stopReply() {
+        let request: [String: Any] = ["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "interrupt"]]
+        do {
+            try stdin?.write(contentsOf: JSONSerialization.data(withJSONObject: request) + [0x0A])
+        } catch { NSLog("Aurafall: couldn't cancel a reply: \(error)") }
+    }
 
     /// Things Aurafall did itself since Claude's last message; without them "I don't see it" would refer to the wrong thing.
     private var notes: [String] = []
@@ -122,8 +227,10 @@ final class Agent {
         Session.shared.reply = "Couldn't start Claude Code. Check Settings › General › Claude CLI path."
     }
 
+    static var sharesScreen = true   // tests turn this off
     /// What the user is looking at as they ask; sending it along saves Claude a round trip to look.
     private static func currentScreen() async -> ToolResult? {
+        guard sharesScreen else { return nil }
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
         do { return try await Tools.screenshotResult("Current screen, frontmost app: \(front). \(AppControl.describe(AppControl.allWindows()))", skipIfUnchanged: true) } catch {
             NSLog("Aurafall: sending the request without a screenshot: \(error)")
@@ -145,10 +252,29 @@ final class Agent {
         return data
     }
 
-    /// Starts Claude ahead of the first request so asking doesn't wait for the CLI to boot.
+    private static let cacheLife: TimeInterval = 55 * 60   // Claude keeps a conversation ready for an hour
+    private var lastReply = Date.distantPast
+    private var warming = false
+    private var historyOwed = true
+
+    /// Starts Claude ahead of the first request and has it read its instructions, so the first request is as quick as later ones.
     func prewarm() {
+        if isRunning, !turnActive, !warming, Date().timeIntervalSince(lastReply) > Self.cacheLife { interrupt() }
         guard !isRunning else { return }
-        do { try launch() } catch { NSLog("Aurafall prewarm failed: \(error)") }
+        do {
+            try launch()
+            let hello = [Self.pastConversation, "Aurafall is starting up; this is not a request. Reply with just: ok"].compactMap { $0 }.joined(separator: "\n\n")
+            try stdin?.write(contentsOf: Self.userMessage(hello, screen: nil))
+            warming = true
+            unseenReplies = 1
+            historyOwed = false
+        } catch { NSLog("Aurafall prewarm failed: \(error)") }
+    }
+
+    /// Ends whatever Claude is doing and gets ready for the next request.
+    func stop() {
+        if turnActive || contextTokens > Self.idleRecycleTokens { interrupt() }
+        prewarm()
     }
 
     /// Starts a fresh Claude (prewarmed) once history is large; facts worth keeping go through `remember`.
@@ -163,17 +289,34 @@ final class Agent {
     static func record(_ turn: String) {
         UserDefaults.standard.set(Array((history + [String(turn.prefix(400))]).suffix(historyLimit)), forKey: historyKey)
     }
+    private static var pastConversation: String? {
+        history.isEmpty ? nil : "[Recent conversation, oldest first. It is context; follow-ups like \"do it again\" refer to it.\n\(history.joined(separator: "\n"))]"
+    }
     static func clearHistory() { UserDefaults.standard.removeObject(forKey: historyKey) }
 
     func interrupt() {
-        contextTokens = 0
-        turnActive = false
-        Tools.lastImageHash = nil   // a fresh Claude has seen no screenshots
+        forgetTurn()
         guard let process else { return }
         process.terminationHandler = nil
         if process.isRunning { process.terminate() }
         self.process = nil
         stdin = nil
+    }
+
+    /// A fresh Claude has no turn under way and has seen no screenshots.
+    private func forgetTurn() {
+        early?.calls.forEach { $0.resume(returning: false) }
+        early = nil
+        turn += 1
+        contextTokens = 0
+        countedCost = 0
+        turnActive = false
+        warming = false
+        unseenReplies = 0
+        beforeReply = true
+        droppedEarly = false
+        historyOwed = true
+        Tools.lastImageHash = nil
     }
 
     private var launchedConfig = ""
@@ -194,10 +337,6 @@ final class Agent {
         var prompt = Self.systemPrompt
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
-        }
-        if !Self.history.isEmpty {
-            prompt += "\n\nRecent conversation (oldest first). Treat it as context; follow-ups like \"do it again\" refer to it:\n"
-                + Self.history.joined(separator: "\n")
         }
         if !settings.memory.isEmpty {
             prompt += "\n\nWhat you remembered about the user in earlier sessions:\n\(settings.memory)"
@@ -249,8 +388,7 @@ final class Agent {
     }
 
     static var workDir: URL {
-        // Old name on purpose: existing installs keep their data here.
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Freefall")
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Aurafall")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -259,8 +397,7 @@ final class Agent {
         guard proc === process else { return }
         process = nil
         stdin = nil
-        turnActive = false
-        Tools.lastImageHash = nil
+        forgetTurn()
         if proc.terminationStatus != 0 {
             let detail = stderrTail.split(separator: "\n").last.map(String.init) ?? "exit \(proc.terminationStatus)"
             Session.shared.phase = .error(detail)
@@ -275,8 +412,33 @@ final class Agent {
         while let nl = lineBuffer.firstIndex(of: 0x0A) {
             let line = lineBuffer[lineBuffer.startIndex..<nl]
             lineBuffer.removeSubrange(lineBuffer.startIndex...nl)
-            if let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] { handle(obj) }
+            if let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] { receive(obj) }
         }
+    }
+
+    /// Skips replies nobody will see and holds back an early start's until it is confirmed.
+    private func receive(_ e: [String: Any]) {
+        let type = e["type"] as? String
+        if type == "result" { lastReply = Date() }
+        if unseenReplies > 0 {
+            guard type == "result" else { return }
+            unseenReplies -= 1
+            warming = false
+            recordUsage(e, seconds: 0)
+            return
+        }
+        if type == "stream_event", (e["event"] as? [String: Any])?["type"] as? String == "message_start" { beforeReply = false }
+        if early != nil { early?.events.append(e) } else { handle(e) }
+    }
+
+    private var countedCost = 0.0   // Claude reports the running total of its session, not the price of one reply
+    private func recordUsage(_ e: [String: Any], seconds: TimeInterval) {
+        let usage = e["usage"] as? [String: Any] ?? [:]
+        let tokens = ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+            .compactMap { (usage[$0] as? NSNumber)?.intValue }.reduce(0, +)
+        let total = e["total_cost_usd"] as? Double ?? countedCost
+        AppSettings.shared.recordUsage(seconds: seconds, cost: max(0, total - countedCost), tokens: tokens)
+        countedCost = total
     }
 
     func handle(_ e: [String: Any]) {
@@ -307,11 +469,7 @@ final class Agent {
             }
         case "result":
             turnActive = false
-            let cost = e["total_cost_usd"] as? Double ?? 0
-            let usage = e["usage"] as? [String: Any] ?? [:]
-            let tokens = ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
-                .compactMap { (usage[$0] as? NSNumber)?.intValue }.reduce(0, +)
-            AppSettings.shared.recordUsage(seconds: Date().timeIntervalSince(turnStart), cost: cost, tokens: tokens)
+            recordUsage(e, seconds: Date().timeIntervalSince(turnStart))
             if e["is_error"] as? Bool == true {
                 session.phase = .error(e["result"] as? String ?? "error")
                 session.reply = (e["result"] as? String) ?? "Something went wrong."
@@ -319,6 +477,7 @@ final class Agent {
                 session.phase = .idle
             }
             if let r = session.reply, !r.isEmpty { Self.record("Aurafall: \(r)") }
+            Speaker.shared.say(session.reply)
             recycleIfLarge()
         default:
             break

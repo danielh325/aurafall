@@ -97,9 +97,19 @@ final class ComputerControl {
         try AX.ensureTrusted()
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         guard let frame = AppControl.allWindows().first(where: { $0.pid == front && $0.onScreen })?.frame else { throw ToolError.failed("No window to scroll") }
-        let overBar = NSApp.windows.contains { $0.isVisible && !$0.ignoresMouseEvents && $0.frame.contains(NSEvent.mouseLocation) }
-        if overBar || !frame.contains(cursor) { await move(to: CGPoint(x: frame.midX, y: frame.midY)) }
+        if pointerIsOverBar || !frame.contains(cursor) { await move(to: CGPoint(x: frame.midX, y: frame.midY)) }
         post(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(-pixels), wheel2: 0, wheel3: 0))
+    }
+
+    private var pointerIsOverBar: Bool {
+        NSApp.windows.contains { $0.isVisible && !$0.ignoresMouseEvents && $0.frame.contains(NSEvent.mouseLocation) }
+    }
+
+    /// Clicks where the user is pointing.
+    func clickHere(_ button: CGMouseButton, count: Int) async throws {
+        try AX.ensureTrusted()
+        guard !pointerIsOverBar else { throw ToolError.failed("The pointer is over Aurafall's own bar") }
+        await click(at: cursor, button: button, count: count)
     }
 
     // MARK: Keyboard

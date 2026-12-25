@@ -29,6 +29,7 @@ final class BarController {
         panel.orderFrontRegardless()
         OverlayController.shared.refresh()
         focusInput()
+        Agent.shared.prewarm()
     }
 
     func hide() {
@@ -52,7 +53,11 @@ final class BarController {
 
     /// Hands the keyboard back to the user's app so synthesized keystrokes land there.
     func releaseFocus() {
-        previousApp?.activate()
+        // Only a window that leaves the screen gives up the keyboard; it is back before the next frame.
+        if let panel, panel.isKeyWindow { panel.orderOut(nil); panel.orderFrontRegardless() }
+        // The bar never becomes the front app, so the front app is where the user is now, not where they opened the bar.
+        let front = NSWorkspace.shared.frontmostApplication
+        (front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? previousApp : front)?.activate()
     }
 
     private func makePanel() -> KeyablePanel {
@@ -157,14 +162,13 @@ struct BarView: View {
 
     private var bar: some View {
         HStack(spacing: 6) {
-            LogoMark(size: 15, animating: session.isWorking)
+            LogoMark(size: 15, animating: session.isWorking || session.startedEarly)
             TextField(placeholder, text: $session.input, axis: .horizontal)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .focused($inputFocused)
                 .onSubmit {
                     session.submit()
-                    BarController.shared.releaseFocus()
                 }
                 // Like Skydive: Esc in the prompt clears a draft first; otherwise it stops.
                 .onKeyPress(.escape) {
@@ -182,7 +186,7 @@ struct BarView: View {
             .keyboardShortcut("d", modifiers: .command)
             .help(session.micOn ? "Stop listening (⌘D)" : "Speak (⌘D)")
             if !session.input.isEmpty {
-                Button { session.submit(); BarController.shared.releaseFocus() } label: {
+                Button { session.submit() } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 15)).foregroundStyle(Brand.coral)
                 }
                 .buttonStyle(.plain)

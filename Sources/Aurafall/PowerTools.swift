@@ -41,8 +41,8 @@ enum PowerTools {
         tool("ui_tree", "List the UI elements of the app's focused window as `#N role \"name\" = \"value\" (disabled) @x,y` (center in screenshot pixels). Open menus, sheets, popovers and dialogs come first, then enabled controls, disabled controls, and text, in reading order. Act on them with ui_press / ui_set_value by #N; prefer this over coordinates.", [
             "app": appArg, "max_nodes": prop("integer", "default 150, max 400"),
         ]),
-        tool("ui_press", "Press element #N from the last ui_tree (buttons, checkboxes, links, menu items, rows). Fails with stale_target if it moved or changed; then call ui_tree again. Falls back to clicking its center.", ["index": prop("integer", "the #N from ui_tree")], required: ["index"]),
-        tool("ui_set_value", "Set the text of element #N from the last ui_tree (text fields, search fields, combo boxes) and verify it took. Use click + type_text if it refuses. Never for password fields.", [
+        tool("ui_press", "Press element #N from the latest element list (buttons, checkboxes, links, menu items, rows). Fails with stale_target if it moved or changed; then call ui_tree again. Falls back to clicking its center.", ["index": prop("integer", "the #N from ui_tree")], required: ["index"]),
+        tool("ui_set_value", "Set the text of element #N from the latest element list (text fields, search fields, combo boxes) and verify it took. Use click + type_text if it refuses. Never for password fields.", [
             "index": prop("integer", "the #N from ui_tree"), "text": prop("string", ""),
         ], required: ["index", "text"]),
         tool("browser_tabs", "List browser windows and tabs ('*' = active) as window.tab, title, URL.", ["browser": browserArg]),

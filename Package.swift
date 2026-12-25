@@ -4,9 +4,13 @@ import PackageDescription
 let package = Package(
     name: "Aurafall",
     platforms: [.macOS(.v26)],
+    dependencies: [
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8"),
+    ],
     targets: [
         .executableTarget(
             name: "Aurafall",
+            dependencies: [.product(name: "FluidAudio", package: "FluidAudio")],
             path: "Sources/Aurafall",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

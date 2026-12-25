@@ -60,11 +60,11 @@ enum UIElementRules {
 /// Pre-order walk collecting listable elements, tracking which open layer each one is in.
 enum UIElementCollector {
     static func collect<E>(roots: [E], children: (E) -> [E], info: (E, String?) -> UIElementInfo, subrole: (E) -> String?,
-                           maxDepth: Int = 40, maxVisited: Int = 4000) -> [(info: UIElementInfo, element: E)] {
+                           maxDepth: Int = 40, maxVisited: Int = 4000, until deadline: Date = .distantFuture) -> [(info: UIElementInfo, element: E)] {
         var out: [(info: UIElementInfo, element: E)] = []
         var stack: [(E, Int, String?)] = roots.reversed().map { ($0, 0, nil) }
         var visited = 0
-        while let (el, depth, inherited) = stack.popLast(), visited < maxVisited {
+        while let (el, depth, inherited) = stack.popLast(), visited < maxVisited, Date() < deadline {
             visited += 1
             var i = info(el, inherited)
             if UIElementRules.prunedRoles.contains(i.role) { continue }
@@ -96,11 +96,11 @@ enum UIElementOrdering {
         return (Array(sorted.prefix(max(0, limit))), sorted.count > limit)
     }
 
-    /// `#N role "name" = "value" (disabled) (in open menu) @x,y` with the center in screenshot pixels; N is 1-based.
-    static func render(_ infos: [UIElementInfo], truncated: Bool, toImage: (CGPoint) -> CGPoint) -> String {
+    /// `#N role "name" = "value" (disabled) (in open menu) @x,y` with the center in screenshot pixels; N counts up from `first`.
+    static func render(_ infos: [UIElementInfo], from first: Int = 1, truncated: Bool, toImage: (CGPoint) -> CGPoint) -> String {
         var lines = infos.enumerated().map { n, i -> String in
             let role = i.role.hasPrefix("AX") ? String(i.role.dropFirst(2)).lowercased() : i.role
-            var line = "#\(n + 1) \(role)"
+            var line = "#\(n + first) \(role)"
             if !i.name.isEmpty { line += " \"\(i.name)\"" }
             if !i.value.isEmpty, i.value != i.name { line += " = \"\(i.value)\"" }
             if !i.enabled { line += " (disabled)" }
@@ -113,6 +113,28 @@ enum UIElementOrdering {
         }
         if truncated { lines.append("…(list capped; act on what is listed, close menus/dialogs, or take a screenshot)") }
         return lines.joined(separator: "\n")
+    }
+}
+
+/// Elements Claude has been shown, under numbers that are never reused: it often plans several presses from one
+/// list, and a newer list must not make "#5" mean something else before they run.
+struct ElementBook<E> {
+    static var keep: Int { 1000 }
+    private var items: [(info: UIElementInfo, element: E)] = []
+    private var first = 1   // the number of items[0]
+
+    /// Returns the number given to the first new element.
+    mutating func add(_ new: [(info: UIElementInfo, element: E)]) -> Int {
+        let start = first + items.count
+        items += new
+        let old = max(0, items.count - Self.keep)
+        items.removeFirst(old)
+        first += old
+        return start
+    }
+
+    subscript(number: Int) -> (info: UIElementInfo, element: E)? {
+        items.indices.contains(number - first) ? items[number - first] : nil
     }
 }
 

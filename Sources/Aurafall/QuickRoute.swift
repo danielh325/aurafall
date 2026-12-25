@@ -6,11 +6,13 @@ enum QuickRoute: Equatable {
     case openApp(String), openURL(URL), askSentient(String)
     case scroll(Int)                          // pixels, positive is down
     case press(String, done: String)
+    case type(String)
+    case clickHere(CGMouseButton, count: Int) // wherever the pointer is
     case otherWindow(app: String?)            // nil = the front app
 
     private static let sentientName = #"(?:os\s+)?senti(?:ent|ant|nel|nal)(?:\s+os)?"#
     private static let webEndings = "com|org|net|io|ai|dev|app|edu|gov|co|me|tv"
-    private static let lead = #"^(?:(?:um+|uh+|ok(?:ay)?|hey|aurafall|now|so|please|just|(?:can|could|would|will)\s+you|i\s+want(?:\s+you)?\s+to|i\s+need\s+you\s+to|let'?s)[\s,]+)+"#
+    private static let lead = #"^(?:(?:um+|uh+|ok(?:ay)?|hey|aura\s?fall|now|so|please|just|(?:can|could|would|will)\s+you|i\s+want(?:\s+you)?\s+to|i\s+need\s+you\s+to|let'?s)[\s,]+)+"#
     private static let trail = #"(?:[\s,]+(?:please|for\s+me|now|thanks|thank\s+you))*[\s.!?]*$"#
     private static let go = #"(?:go|switch|change|move|jump)(?:\s+over)?\s+to\s+"#
     private static let sites = [
@@ -20,17 +22,51 @@ enum QuickRoute: Equatable {
     ]
 
     /// `appNamed` returns the installed app's name for an exact, case-insensitive match.
-    static func parse(_ text: String, inBrowser: Bool = false, appNamed: (String) -> String?) -> QuickRoute? {
+    static func parse(_ text: String, inBrowser: Bool = false, lastScroll: Int? = nil, appNamed: (String) -> String?) -> QuickRoute? {
         let whole = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let task = capture(#"^(?:(?:please|hey|ok)\s+)?(?:ask|tell|have|get|use)\s+"# + sentientName + #"\s+(?:to\s+)?(\S.*)$"#, whole)
             ?? capture("^" + sentientName + #"\s*[,:]\s*(\S.*)$"#, whole) { return .askSentient(task) }
         let s = whole.replacingOccurrences(of: lead, with: "", options: [.regularExpression, .caseInsensitive])
             .replacingOccurrences(of: trail, with: "", options: [.regularExpression, .caseInsensitive])
-        return move(s, inBrowser: inBrowser, appNamed: appNamed) ?? open(s, appNamed: appNamed)
+        return move(s, inBrowser: inBrowser, appNamed: appNamed) ?? input(s, lastScroll: lastScroll) ?? open(s, appNamed: appNamed)
+    }
+
+    /// Keys, clicks and short typing, only when the whole request is that and nothing is left to work out.
+    private static func input(_ s: String, lastScroll: Int?) -> QuickRoute? {
+        if let last = lastScroll {
+            if matches(#"^(?:again|more|once\s+more|keep\s+(?:going|scrolling)|scroll\s+more|another\s+page)$"#, s) { return .scroll(last) }
+            if matches(#"^(?:just\s+)?(?:a\s+)?(?:little|bit|tiny)(?:\s+bit)?\s+more$"#, s) { return .scroll(last / 2) }
+        }
+        for (pattern, keys, done) in [
+            (#"zoom\s+in"#, "cmd+=", "Zoomed in."), (#"zoom\s+out"#, "cmd+-", "Zoomed out."),
+            (#"undo(?:\s+(?:that|it|this))?"#, "cmd+z", "Undid that."), (#"redo(?:\s+(?:that|it|this))?"#, "cmd+shift+z", "Redid that."),
+        ] where matches("^(?:\(pattern))$", s) { return .press(keys, done: done) }
+        if let said = capture(#"^(?:press|hit)\s+(?:the\s+)?(.+?)(?:\s+key)?$"#, s), let keys = keyCombo(said) { return .press(keys, done: "Pressed \(keys).") }
+        if let kind = capture(#"^((?:(?:double|right|left)[\s-]+)?click)(?:\s+(?:here|there|it|that|this))?$"#, s)?.lowercased() {
+            return .clickHere(kind.hasPrefix("right") ? .right : .left, count: kind.hasPrefix("double") ? 2 : 1)
+        }
+        if let quoted = capture(#"^type\s+["“](.+)["”]$"#, s) { return .type(quoted) }
+        // "type a reply to Anna" or "type hello in the search box" need Claude to work out what or where.
+        if let words = capture(#"^type\s+(.+)$"#, s), !matches(#"^(?:an?|the|my|some|this|that|out|up)\b|\b(?:and|then|in|into|on|to|with|for|from|at|about|after|before)\b|[,;:\n"“”]"#, words) {
+            return .type(words)
+        }
+        return nil
+    }
+
+    /// "command shift T" or "cmd+t" as "cmd+shift+t"; nil unless every part is a key. A lone letter is too easily misheard.
+    private static func keyCombo(_ said: String) -> String? {
+        let parts = said.lowercased().components(separatedBy: CharacterSet(charactersIn: "+ -")).filter { !$0.isEmpty && $0 != "plus" }
+        guard let key = parts.last, KeyCodes.code(for: key) != nil, parts.dropLast().allSatisfy({ KeyCodes.modifier($0) != nil }),
+              parts.count > 1 || key.count > 1 else { return nil }
+        return parts.joined(separator: "+")
     }
 
     /// Scrolling, tabs and windows. Tab and page shortcuts mean other things outside browsers, so there they go to Claude.
     private static func move(_ s: String, inBrowser: Bool, appNamed: (String) -> String?) -> QuickRoute? {
+        if let way = capture(#"^(?:scroll\s+)?(up|down)\s+a\s+(?:little(?:\s+bit)?|bit)(?:\s+more)?$"#, s)?.lowercased() {
+            return .scroll((way == "up" ? -1 : 1) * ComputerControl.pageScroll / 2)
+        }
+        if let way = capture(#"^(?:page\s+|scroll\s+(?:one|a)\s+page\s+)(up|down)$"#, s)?.lowercased() { return .scroll(way == "up" ? -ComputerControl.pageScroll : ComputerControl.pageScroll) }
         if let way = capture(#"^(?:keep\s+)?scroll(?:ing)?\s+(up|down)(?:\s+(?:more|again|a\s+(?:little\s+bit|bit|little)(?:\s+more)?))?$"#, s)?.lowercased() {
             return .scroll(way == "up" ? -ComputerControl.pageScroll : ComputerControl.pageScroll)
         }
@@ -46,6 +82,7 @@ enum QuickRoute: Equatable {
         for (pattern, keys, done) in [
             ("(?:" + go + #")?(?:the\s+)?(?:other|next)\s+tab|switch\s+tabs?"#, "ctrl+tab", "Next tab."),
             ("(?:" + go + #")?(?:the\s+)?(?:previous|last)\s+tab"#, "ctrl+shift+tab", "Previous tab."),
+            (#"find(?:\s+(?:on|in)\s+(?:this|the)\s+page)?|(?:open|show)\s+(?:the\s+)?find(?:\s+bar)?"#, "cmd+f", "Opened find."),
             (#"(?:open\s+)?(?:a\s+)?new\s+tab"#, "cmd+t", "New tab."),
             (#"go\s+back(?:\s+a\s+page)?|previous\s+page"#, "cmd+[", "Went back."),
             (#"go\s+forward(?:\s+a\s+page)?"#, "cmd+]", "Went forward."),
@@ -99,6 +136,13 @@ enum QuickRoute: Equatable {
             try AX.ensureTrusted()
             try ComputerControl.shared.press(keys)
             return done
+        case .type(let text):
+            try AX.ensureTrusted()
+            await ComputerControl.shared.type(text)
+            return "Typed it."
+        case .clickHere(let button, let count):
+            try await ComputerControl.shared.clickHere(button, count: count)
+            return "Clicked."
         case .otherWindow(let app):
             return try await AppControl.otherWindow(of: try AppControl.find(app))
         }
@@ -107,6 +151,9 @@ enum QuickRoute: Equatable {
     /// Sentient requests could be typed twice if Claude tried again; the rest are safe to repeat.
     var claudeCanRetry: Bool { if case .askSentient = self { false } else { true } }
 
+    /// Scrolling and tabs show their own result; announcing each one would only slow down the next command.
+    var isSpoken: Bool { switch self { case .scroll, .press, .type, .clickHere, .otherWindow: false; default: true } }
+
     var label: String {
         switch self {
         case .openApp(let name): "Opening \(name)"
@@ -114,6 +161,8 @@ enum QuickRoute: Equatable {
         case .askSentient: "Asking Sentient"
         case .scroll: "Scrolling"
         case .press: "Pressing keys"
+        case .type: "Typing"
+        case .clickHere: "Clicking"
         case .otherWindow: "Switching window"
         }
     }

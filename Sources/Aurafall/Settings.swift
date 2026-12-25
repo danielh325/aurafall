@@ -9,16 +9,16 @@ enum ActionSpeed: String, CaseIterable, Identifiable {
     }
 }
 
-/// Model tier. "Default" balances speed and cost; "Fastest" trades depth for latency.
+/// Model tier. "Default" is quick and accurate; "Smartest" thinks harder.
 enum SpeedTier: String, CaseIterable, Identifiable {
-    case standard = "Default", fastest = "Fastest", smartest = "Smartest"
+    case standard = "Default", smartest = "Smartest"
     var id: String { rawValue }
     var model: String {
-        switch self { case .standard: "sonnet"; case .fastest: "haiku"; case .smartest: "opus" }
+        switch self { case .standard: "sonnet"; case .smartest: "opus" }
     }
     /// Less hidden reasoning per step is the biggest latency win for UI driving.
     var effort: String {
-        switch self { case .standard, .fastest: "low"; case .smartest: "medium" }
+        switch self { case .standard: "low"; case .smartest: "medium" }
     }
 }
 
@@ -29,12 +29,14 @@ final class AppSettings: ObservableObject {
 
     @AppStorage("mouseSpeed") var mouseSpeed: Double = 0.85          // 0 = slow, 1 = instant
     @AppStorage("actionSpeed") var actionSpeedRaw = ActionSpeed.fast.rawValue
-    @AppStorage("speedTier") var speedTierRaw = SpeedTier.fastest.rawValue
+    @AppStorage("speedTier") var speedTierRaw = SpeedTier.standard.rawValue
     @AppStorage("customInstructions") var customInstructions = ""
     @AppStorage("confirmSeconds") var confirmSeconds: Double = 4
     @AppStorage("replyBackground") var replyBackgroundHex = ""      // empty = glass
     @AppStorage("replyText") var replyTextHex = ""                  // empty = primary
     @AppStorage("voiceAutoSend") var voiceAutoSend = true
+    @AppStorage("speakReplies") var speakReplies = true
+    @AppStorage("voiceID") var voiceID = ""                          // empty = best installed voice
     @AppStorage("onboarded") var onboarded = false
     @AppStorage("claudePath") var claudePath = ""
     @AppStorage("memory") var memory = ""                            // notes the agent saved via `remember`
@@ -46,7 +48,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("usageWeekTokens") var usageWeekTokens: Int = 0
 
     var actionSpeed: ActionSpeed { ActionSpeed(rawValue: actionSpeedRaw) ?? .fast }
-    var speedTier: SpeedTier { SpeedTier(rawValue: speedTierRaw) ?? .fastest }
+    var speedTier: SpeedTier { SpeedTier(rawValue: speedTierRaw) ?? .standard }
     var shortcut: ShortcutPreset { ShortcutPreset(rawValue: shortcutRaw) ?? .controlSpace }
 
     /// Seconds an animated cursor move takes for the current mouse-speed slider.

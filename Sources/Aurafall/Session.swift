@@ -49,6 +49,7 @@ final class Session: ObservableObject {
     @Published var floatingTexts: [FloatingText] = []
     @Published var confirmRemaining: Double = 0
     @Published var micOn = false
+    @Published var startedEarly = false             // Claude has a head start, but the user may still be talking
     @Published var hoveredOverlayItem: UUID?        // annotation/floating text showing its × button
 
     private var askContinuation: CheckedContinuation<String, Never>?
@@ -57,7 +58,7 @@ final class Session: ObservableObject {
 
     var statusLabel: String {
         switch phase {
-        case .idle: micOn ? "Listening" : "Ready"
+        case .idle: startedEarly ? "Thinking" : micOn ? "Listening" : "Ready"
         case .listening: "Listening"
         case .thinking: "Thinking"
         case .acting(let what): what
@@ -82,6 +83,8 @@ final class Session: ObservableObject {
     }
 
     func submit(_ text: String) {
+        Speaker.shared.stop()
+        if isOpen { BarController.shared.releaseFocus() }   // typed or spoken, what follows must reach the user's app
         if let c = askContinuation {
             askContinuation = nil
             phase = .thinking
@@ -89,20 +92,34 @@ final class Session: ObservableObject {
             return
         }
         reply = nil
-        if let quick = quickRoute(text) { return run(quick, text) }
+        if let quick = quickRoute(text) {
+            Agent.shared.cancelEarly()
+            return run(quick, text)
+        }
         phase = .thinking
         Agent.shared.send(text)
+    }
+
+    /// Gives Claude a head start on what the user has probably finished saying.
+    func startEarly(_ text: String) {
+        guard askContinuation == nil, !isWorking, quickRoute(text) == nil, !Voice.isStopCommand(text) else { return }
+        Agent.shared.startEarly(text)
     }
 
     /// What to do at once for this text, or nil if it needs Claude (or answers a question Claude asked).
     func quickRoute(_ text: String) -> QuickRoute? {
         guard askContinuation == nil, !isWorking else { return nil }
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-        return QuickRoute.parse(text, inBrowser: Browser(rawValue: front) != nil, appNamed: AppControl.installedName)
+        return QuickRoute.parse(text, inBrowser: Browser(rawValue: front) != nil, lastScroll: recentScroll, appNamed: AppControl.installedName)
     }
+
+    /// For "again" and "a little more", which only make sense just after a scroll.
+    private var lastScroll: (pixels: Int, at: Date)?
+    private var recentScroll: Int? { lastScroll.flatMap { Date().timeIntervalSince($0.at) < 15 ? $0.pixels : nil } }
 
     private func run(_ quick: QuickRoute, _ text: String) {
         phase = .acting(quick.label)
+        if case .scroll(let pixels) = quick { lastScroll = (pixels, Date()) } else { lastScroll = nil }
         Task {
             do {
                 reply = try await quick.run()
@@ -110,6 +127,7 @@ final class Session: ObservableObject {
                 Agent.record("User: \(text)")
                 Agent.record("Aurafall: \(reply ?? "")")
                 Agent.shared.note("\"\(text)\" → \(reply ?? "")")
+                if quick.isSpoken { Speaker.shared.say(reply) }
             } catch ToolError.failed(let why) where quick.claudeCanRetry {
                 guard case .acting = phase else { return }   // stopped meanwhile
                 Agent.shared.note("tried a shortcut for the next request, but: \(why)")
@@ -118,6 +136,7 @@ final class Session: ObservableObject {
                 return
             } catch {
                 reply = (error as? ToolError)?.message ?? error.localizedDescription
+                Speaker.shared.say(reply)
             }
             if case .acting = phase { phase = .idle }
         }
@@ -126,9 +145,9 @@ final class Session: ObservableObject {
     /// Stops everything immediately: agent, pending prompts, overlays.
     func stop() {
         if isWorking { AgentJobs.shared.cancelAll() }   // stopping mid-task means everything; just closing the bar doesn't
-        Agent.shared.interrupt()
-        Agent.shared.prewarm()   // fresh, already-booted Claude for the next request
+        Agent.shared.stop()
         Voice.shared.stop()
+        Speaker.shared.stop()
         resolveConfirm(false)
         if let c = askContinuation { askContinuation = nil; c.resume(returning: "[The user stopped the session.]") }
         annotations = []
@@ -143,6 +162,7 @@ final class Session: ObservableObject {
     func ask(_ question: String) async -> String {
         reply = question
         phase = .asking(question)
+        Speaker.shared.say(question)
         BarController.shared.focusInput()
         return await withCheckedContinuation { askContinuation = $0 }
     }

@@ -17,8 +17,19 @@ struct ScreenMapping: Equatable {
     }
 }
 
+/// Apps whose windows are never captured or read.
+enum PasswordApps {
+    private static let ids: Set<String> = [
+        "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "org.keepassxc.keepassxc",
+        "com.dashlane.dashlanephonefinal", "com.dashlane.dashlane", "com.lastpass.lastpass", "me.proton.pass.electron",
+        "com.apple.keychainaccess", "com.apple.passwords", "com.apple.securityagent",
+    ]
+    static func matches(_ bundleID: String?) -> Bool { bundleID.map { ids.contains($0.lowercased()) } ?? false }
+}
+
 struct Screenshot {
     let jpegBase64: String
+    let hidPasswords: Bool
     let mapping: ScreenMapping
 }
 
@@ -41,7 +52,9 @@ final class ScreenCapture {
         }
         // Hide our own bar/overlay so the model sees the user's real screen.
         let mine = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-        let filter = SCContentFilter(display: display, excludingApplications: mine, exceptingWindows: [])
+        let passwords = content.applications.filter { PasswordApps.matches($0.bundleIdentifier) }
+        let hidPasswords = content.windows.contains { w in w.isOnScreen && w.windowLayer == 0 && passwords.contains { $0.processID == w.owningApplication?.processID } }
+        let filter = SCContentFilter(display: display, excludingApplications: mine + passwords, exceptingWindows: [])
         let bounds = CGDisplayBounds(display.displayID)
         let scale = min(1, Self.maxWidth / bounds.width)
         let config = SCStreamConfiguration()
@@ -55,7 +68,7 @@ final class ScreenCapture {
         }
         let map = ScreenMapping(displayBounds: bounds, imageSize: CGSize(width: image.width, height: image.height))
         mapping = map
-        return Screenshot(jpegBase64: data.base64EncodedString(), mapping: map)
+        return Screenshot(jpegBase64: data.base64EncodedString(), hidPasswords: hidPasswords, mapping: map)
     }
 
     // Querying shareable content costs tens of ms per screenshot; displays and our own app rarely change.
@@ -63,7 +76,9 @@ final class ScreenCapture {
     private static let contentTTL: TimeInterval = 5
 
     private func shareableContent() async throws -> SCShareableContent {
-        if let cached = cachedContent, Date().timeIntervalSince(cached.at) < Self.contentTTL { return cached.content }
+        // A password window that opened since the last look must not slip through the cache.
+        let passwordsRunning = NSWorkspace.shared.runningApplications.contains { PasswordApps.matches($0.bundleIdentifier) }
+        if !passwordsRunning, let cached = cachedContent, Date().timeIntervalSince(cached.at) < Self.contentTTL { return cached.content }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         cachedContent = (content, Date())
         return content

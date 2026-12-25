@@ -24,7 +24,9 @@ Ask for something in plain language, and Aurafall clicks, types and scrolls to g
 ## Highlights
 
 - **Controls your Mac:** apps, windows, menus, the Dock and browser tabs.
-- **Runs simple commands instantly:** "can you go to Safari", "scroll down", "go to the other window" or "search Google for flights" skip the AI entirely.
+- **Talks back:** reads a short summary of what it did aloud in a natural voice that runs on your Mac. The voice downloads once, on first launch (about 150 MB).
+- **Runs simple commands instantly:** "can you go to Safari", "scroll down", "a little more", "press command T", "type hello" or "search Google for flights" skip the AI entirely.
+- **Leaves password apps alone:** 1Password, Bitwarden, Apple Passwords and similar are hidden from its screenshots.
 - **Runs agents side by side:** up to four Claude Code or Codex jobs in the background.
 - **Listens:** talk instead of typing.
 - **Shows you how:** draws arrows and circles on screen when you ask for help.
@@ -64,7 +66,7 @@ Things to try:
 - `Circle the button that exports this file`
 - `Ask Sentient to plan my week` (experimental, needs the Sentient OS app)
 
-Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <kbd>,</kbd>). The default model is Haiku, the cheapest; Sonnet and Opus are one click away.
+Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <kbd>,</kbd>). The default model is Sonnet; Opus is one click away.
 
 ## Safety and privacy
 
@@ -76,7 +78,8 @@ Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <k
 ## Optional extras
 
 - **Codex jobs** need the [Codex CLI](https://github.com/openai/codex), signed in.
-- **Voice** uses Apple's speech recognition. If the Orca app, its Parakeet model and Node are installed, Aurafall uses those for a more accurate final transcript.
+- **Spoken replies** use [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) through [FluidAudio](https://github.com/FluidInference/FluidAudio) (both Apache-2.0). Change the voice or turn it off in Settings › General.
+- **Voice** uses Apple's speech recognition. If the Orca app, its Parakeet model and Node are installed, Aurafall uses those for a more accurate final transcript. It then also sends your words to Claude as soon as you pause, so it can answer sooner; nothing is done until you have finished.
 
 ## Development
 
@@ -87,7 +90,7 @@ AURAFALL_E2E=1 swift test --filter e2e       # uses real Claude and Codex accoun
 
 ## Tech stack
 
-Swift · SwiftUI · Swift Package Manager · Claude Code · Codex CLI (optional)
+Swift · SwiftUI · Swift Package Manager · Claude Code · FluidAudio (Kokoro) · Codex CLI (optional)
 
 ## Project structure
 

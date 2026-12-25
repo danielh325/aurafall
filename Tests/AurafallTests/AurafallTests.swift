@@ -43,6 +43,8 @@ import Testing
 }
 
 @MainActor @Test func agentStreamUpdatesReplyAndPhase() {
+    AppSettings.shared.speakReplies = false   // keep the test run silent
+    defer { AppSettings.shared.speakReplies = true }
     let session = Session.shared
     session.phase = .thinking
     Agent.shared.handle(["type": "assistant", "message": ["content": [["type": "text", "text": "Opening Safari"]]]])
@@ -51,11 +53,15 @@ import Testing
     #expect(Agent.shared.contextTokens == 9203)
     Agent.shared.handle(["type": "result", "total_cost_usd": 0.01, "usage": ["input_tokens": 10, "output_tokens": 5]])
     #expect(session.phase == .idle)
+    let before = AppSettings.shared.usageWeekCost
+    Agent.shared.handle(["type": "result", "total_cost_usd": 0.03])   // a running total: 0.02 more than last time
+    #expect(abs(AppSettings.shared.usageWeekCost - before - 0.02) < 0.0001)
 }
 
 /// Real round-trip through the user's claude CLI. Opt-in: AURAFALL_E2E=1 swift test --filter e2e
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eClaudeCallsOurMCPTool() async throws {
+    Agent.sharesScreen = false
     try MCPServer.shared.start()
     Session.shared.phase = .thinking
     Agent.shared.send("Call the set_status tool with label 'E2E ok', then reply with the single word done.")
@@ -284,4 +290,94 @@ func e2eBrowserScriptsCompile() {
 @Test func perAppPermissionStatesAreExclusive() {
     #expect(!(Permissions.accessibility && Permissions.someAppsOnly))
     #expect(!Permissions.someAppsOnly || Permissions.perAppControl)
+}
+
+@Test func elementNumbersAreNeverReused() {
+    func item(_ name: String) -> (info: UIElementInfo, element: String) {
+        (UIElementInfo(role: "AXButton", name: name, value: "", frame: nil, enabled: true, layer: nil), name)
+    }
+    var book = ElementBook<String>()
+    #expect(book.add([item("Save"), item("Cancel")]) == 1)
+    #expect(book.add([item("Delete")]) == 3)
+    #expect(book[2]?.element == "Cancel" && book[3]?.element == "Delete")   // a press planned from the first list still means Cancel
+    #expect(book[0] == nil && book[4] == nil)
+    _ = book.add((0..<ElementBook<String>.keep).map { item("\($0)") })
+    #expect(book[3] == nil && book[4]?.element == "0")
+    #expect(UIElementOrdering.render([item("Ok").info], from: 7, truncated: false) { $0 } == "#7 button \"Ok\"")
+}
+
+@Test func elementReadingStopsAtItsDeadline() {
+    let found = UIElementCollector.collect(roots: [0], children: { [$0 + 1] }, info: { _, _ in
+        UIElementInfo(role: "AXButton", name: "x", value: "", frame: CGRect(x: 0, y: 0, width: 9, height: 9), enabled: true, layer: nil)
+    }, subrole: { _ in nil }, until: .distantPast)
+    #expect(found.isEmpty)
+}
+
+@Test func passwordAppsAreRecognised() {
+    #expect(PasswordApps.matches("com.1password.1password") && PasswordApps.matches("com.apple.Passwords"))
+    #expect(!PasswordApps.matches("com.apple.Safari") && !PasswordApps.matches(nil))
+}
+
+/// A head start stays invisible and harmless until confirmed. Opt-in: AURAFALL_E2E=1 swift test --filter e2eEarlyStart
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+func e2eEarlyStartWaitsForTheUser() async throws {
+    AppSettings.shared.speakReplies = false
+    defer { AppSettings.shared.speakReplies = true }
+    Agent.sharesScreen = false
+    try MCPServer.shared.start()
+    let session = Session.shared, agent = Agent.shared
+    var labels: [String] = []
+    func watch(_ seconds: Double, until done: () -> Bool) async throws -> Double {
+        let start = Date()
+        while !done(), Date().timeIntervalSince(start) < seconds {
+            if case .acting(let label) = session.phase, label != "Working", labels.last != label { labels.append(label) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return Date().timeIntervalSince(start)
+    }
+    func ask(_ label: String) -> String { "Call set_status with the label '\(label)', then reply with only the word \(label)." }
+    let clock = Date()
+    func at() -> String { String(format: "%.2f", Date().timeIntervalSince(clock)) }
+    session.phase = .idle; session.reply = nil
+    agent.prewarm()
+    try await Task.sleep(for: .seconds(8))
+
+    // Held back while the user might still be talking.
+    agent.startEarly(ask("Apple"))
+    _ = try await watch(4) { false }
+    #expect(session.startedEarly && session.reply == nil && labels.isEmpty)
+    session.phase = .thinking
+    agent.send(ask("Apple"))
+    print("EARLY confirmed: action after \(try await watch(20) { labels.contains("Apple") }) s, finished after \(try await watch(20) { session.phase == .idle }) s, reply \(session.reply ?? "nil")")
+    #expect(labels == ["Apple"] && session.reply?.contains("Apple") == true)
+
+    // The user went on talking: only the full request counts, whether the cut-off one had just been sent or was ready to act.
+    for (wait, first, second) in [(0.4, "Banana", "Cherry"), (2.5, "Mango", "Peach")] {
+        labels = []; session.reply = nil; session.phase = .idle
+        agent.startEarly(ask(first))
+        _ = try await watch(wait) { false }
+        session.phase = .thinking
+        agent.send(ask(second))
+        let action = try await watch(20) { labels.contains(second) }
+        _ = try await watch(20) { session.phase == .idle }
+        print("EARLY replaced after \(wait) s: action after \(action) s, labels \(labels), reply \(session.reply ?? "nil") at \(at())")
+        #expect(labels == [second])
+        #expect(session.reply?.contains(second) == true && session.reply?.contains(first) == false)
+    }
+
+    // Without a head start, for comparison.
+    labels = []; session.reply = nil; session.phase = .thinking
+    agent.send(ask("Plum"))
+    print("EARLY none: action after \(try await watch(20) { labels.contains("Plum") }) s")
+    _ = try await watch(20) { session.phase == .idle }
+    agent.interrupt()
+}
+
+@MainActor @Test func stopEndsTheRestOfABatch() async {
+    let turn = Agent.shared.turn
+    Agent.shared.interrupt()
+    let result = await Tools.$turn.withValue(turn) {
+        await Tools.call("do_steps", ["look": false, "steps": [["tool": "clear_annotations"], ["tool": "move_mouse", "args": ["x": 1, "y": 1]]]])
+    }
+    #expect(result.isError && result.text.contains("step 2") && result.text.contains("stopped this request"))
 }
