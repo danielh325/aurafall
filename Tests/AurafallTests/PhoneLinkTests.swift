@@ -456,6 +456,14 @@ extension SharedAgentTests {
         scene.claudeReplies("Here.")
         let plain = try await state(phone.token)
         #expect(plain["reply"] as? String == "Here." && plain["speech"] is NSNull)
+
+        // Nobody sees there what happened, so having chosen to hear just "Done." only counts at the Mac.
+        scene.settings.briefReplies = Teaching.Brief.done.rawValue
+        Tools.standIn = { _, _ in ToolResult(text: "Opened Notes.") }
+        defer { scene.settings.briefReplies = Teaching.Brief.full.rawValue; Tools.standIn = nil }
+        _ = try await scene.say("open Notes", phone.token)
+        #expect(await AppControl.waitUntil(3) { scene.session.isFree })
+        #expect(try await state(phone.token)["reply"] as? String == "Opened Notes.")
     }
 
     /// Whatever a phone asked for waits for a yes, and never goes ahead by itself.

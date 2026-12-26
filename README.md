@@ -62,6 +62,7 @@ On first launch, click **Grant** next to Accessibility and Screen Recording. A s
 | Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic |
 | Talk without touching it | Say "Hi Jarvis" to bring it up and "bye" to put it away. Off at first; switch it on and pick a name in **Settings › General › Wake by name** |
 | Leave it running while you're out | Right-click the Dock icon and pick **Leave it running**, then close the lid. Limits, and a test for your own MacBook, are in **Settings › Away**. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
+| Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |
 | Keep a note on the screen longer | Rest the mouse on it |
@@ -88,7 +89,7 @@ Your phone and your Mac find each other through [Tailscale](https://tailscale.co
 2. In Aurafall, open **Settings › Phone** and switch on **Use Aurafall from my phone**. If a **Turn on HTTPS** button appears, click it: phones only allow the microphone on a secure page. The certificate lists your Mac's Tailscale name publicly.
 3. Click **Show a code** and point your phone's camera at it. On an iPhone, add the page to your Home Screen first and pair it from there. On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](Android/README.md), which also works with the screen off.
 
-Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked.
+Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked; **Leave it running** sees to that while you're out.
 
 ## Safety and privacy
 
@@ -96,7 +97,7 @@ Hold the button to talk, or tap to start and tap to send. You can also type, sto
 - **Screenshots go to Claude.** Most requests include one, so close anything private first.
 - **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
 - **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it starts with a greeting and the name. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name.
-- **Away mode leaves your Mac unlocked with the lid closed,** behind a black screen, because Aurafall can't use a locked Mac. It locks when someone opens the lid or touches it, and no password is stored. Don't put your Mac in a bag while it's on: it keeps running.
+- **Away mode leaves your Mac unlocked with the lid closed,** behind a black screen, because Aurafall can't use a locked Mac. It locks when someone opens the lid or touches it, and no password is stored. Until then it ignores voices in the room and says nothing aloud, and anything that needs your OK waits for a yes from your phone. Don't put your Mac in a bag while it's on: it keeps running.
 - **Only my voice** ignores requests from other people in the room. Off at first; switch it on in **Settings › My voice** and read six sentences aloud. It isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through. Your Mac keeps numbers that describe your voice, never a recording.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
 - Memory and settings stay on your Mac. Usage counts toward your Claude plan, and toward your ChatGPT plan if you use Codex.

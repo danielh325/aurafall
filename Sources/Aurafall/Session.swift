@@ -73,6 +73,7 @@ final class Session: ObservableObject {
         PhoneLink.shared.origin = phone
         if obeyStop(text) { return }
         if Voice.isGoodbye(text) { return leave() }
+        if learnTaste(text) { return }
         Speaker.shared.stop()
         lastRequest = Date()
         ComputerControl.shared.requestWasSent()
@@ -118,7 +119,7 @@ final class Session: ObservableObject {
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || quickRoutes(text) != nil || (isFree && Routine.find(text) != nil) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || quickRoutes(text) != nil || (isFree && Routine.find(text) != nil) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -177,7 +178,9 @@ final class Session: ObservableObject {
                     done.append(try await step.run())
                     if case .openURL = step, step != steps.last { await AppControl.waitUntil(1.5) { Browser.isFront } }
                 }
-                finish(text, done.joined(separator: " "), spoken: steps.contains(where: \.isSpoken))
+                let isSpoken = steps.contains(where: \.isSpoken), brief = Teaching.Brief(rawValue: AppSettings.shared.briefReplies) ?? .full
+                finish(text, done.joined(separator: " "), spoken: isSpoken && brief == .full)
+                if isSpoken, brief == .done, PhoneLink.shared.origin == nil { Speaker.shared.say("Done.") }
             } catch ToolError.failed(let why) where steps[done.count].claudeCanRetry {
                 guard case .acting = phase else { return }   // stopped meanwhile
                 Agent.shared.note("tried shortcuts for the next request. Done: \(done.isEmpty ? "nothing" : done.joined(separator: " ")) Then: \(why)")
@@ -208,6 +211,17 @@ final class Session: ObservableObject {
         if isBusy { AgentJobs.shared.cancelAll(); stop() } else { Speaker.shared.stop() }
         return true
     }
+
+    /// "Too long", right after a reply. Kept at once, without Claude.
+    private func learnTaste(_ text: String) -> Bool {
+        guard isTasteComment(text), let asked = transcript.last(where: { $0.hasPrefix("You: ") })?.dropFirst(5), let told = reply else { return false }
+        Agent.shared.cancelEarly()
+        Teaching.shared.correct(text, request: String(asked), reply: told)
+        reply = "Got it."
+        Speaker.shared.say(reply)
+        return true
+    }
+    private func isTasteComment(_ text: String) -> Bool { isFree && reply?.isEmpty == false && transcript.contains { $0.hasPrefix("You: ") } && Teaching.isCorrection(text) }
 
     /// "Bye" puts the bar away and ends the listening. Work under way carries on, but nothing that still needed the user's word.
     func leave() {
