@@ -526,12 +526,12 @@ extension SharedAgentTests {
         #expect(await !session.confirm("Send it", seconds: 0.1))
     }
 
-    /// With "Only my voice" on. "Stop" counts from anyone, and in doubt it was the owner.
+    /// With "Only my voice" on. "Stop" counts from anyone, and in doubt nothing is done.
     @MainActor @Test func aStrangersVoiceCanOnlyStop() async throws {
         let scene = try await PhoneScene()
         defer { scene.end() }
         let token = try scene.pair().token, sound = Wave.encode([Float](repeating: 0.1, count: 1600), rate: 16_000)
-        for (said, who, status) in [("send it to everyone", VoiceCheck.Verdict.someoneElse, "notYou"), ("stop", .someoneElse, "stopped"), ("make a haiku", .tooShort, "accepted")] {
+        for (said, who, status) in [("send it to everyone", VoiceCheck.Verdict.someoneElse, "notYou"), ("send it", .unsure, "notYou"), ("stop", .someoneElse, "stopped"), ("make a haiku", .owner, "accepted")] {
             (scene.link.hear, scene.link.whose) = ({ _ in said }, { _ in who })
             let answer = try await scene.ask("POST", "/v1/say", token, ["X-Request-ID": UUID().uuidString, "Content-Type": "audio/wav"], sound)
             #expect(answer.json["status"] as? String == status, "\(said)")

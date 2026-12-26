@@ -3,7 +3,7 @@ import Foundation
 /// WAV files, as the phone sends its recordings and gets its spoken replies.
 enum Wave {
     static let maxSeconds = 60
-    static let maxBytes = maxSeconds * Int(Parakeet.sampleRate) * 2 + 4096   // and room for the headers
+    static let maxBytes = maxSeconds * Int(Dictation.sampleRate) * 2 + 4096   // and room for the headers
 
     /// The samples of a 16 kHz mono 16-bit recording; nil for anything else, since the file comes from outside.
     static func decode(_ file: Data) -> [Float]? {
@@ -16,10 +16,10 @@ enum Wave {
             let size = number(at + 4, 4), start = at + 8
             guard size <= bytes.count - start else { return nil }
             if isName("fmt ", at) {
-                guard size >= 16, number(start, 2) == 1, number(start + 2, 2) == 1, number(start + 4, 4) == Int(Parakeet.sampleRate), number(start + 14, 2) == 16 else { return nil }
+                guard size >= 16, number(start, 2) == 1, number(start + 2, 2) == 1, number(start + 4, 4) == Int(Dictation.sampleRate), number(start + 14, 2) == 16 else { return nil }
                 isRightKind = true
             } else if isName("data", at) {
-                guard isRightKind, size % 2 == 0, size <= maxSeconds * Int(Parakeet.sampleRate) * 2 else { return nil }
+                guard isRightKind, size % 2 == 0, size <= maxSeconds * Int(Dictation.sampleRate) * 2 else { return nil }
                 return stride(from: start, to: start + size, by: 2).map { Float(Int16(truncatingIfNeeded: number($0, 2))) / 32768 }
             }
             at = start + size + size % 2

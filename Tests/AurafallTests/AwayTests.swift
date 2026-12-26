@@ -365,6 +365,7 @@ private struct SeededNumbers: RandomNumberGenerator {
     #expect(try last("gone 0.5\n", close: false) == .gone(0.5))   // the app is still there but says nothing any more
 }
 
+#if DEBUG   // elsewhere there is no rehearsal, and the whole app would start
 /// The real program, killed for real. Its watchdog writes a file instead of locking anything.
 @Test(arguments: [SIGKILL, SIGTERM, SIGSEGV, SIGSTOP]) func watchdogOutlivesTheApp(_ how: Int32) async throws {
     let program = Bundle(for: PretendMacBook.self).bundleURL.deletingLastPathComponent().appending(path: "Aurafall")   // built next to the tests
@@ -408,6 +409,7 @@ private struct SeededNumbers: RandomNumberGenerator {
     #expect(how != SIGSTOP || took > 0.5)
     print("watchdog acted \(Int(took * 1000)) ms after signal \(how)")
 }
+#endif
 
 /// What the real watchdog does then, on the pretend Mac.
 @MainActor @Test func theWatchdogFinishesWhatTheAppCannot() {

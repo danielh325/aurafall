@@ -18,7 +18,7 @@
 
 **In short:** ask for something in plain language, and Aurafall clicks, types and scrolls to get it done. It runs on your own Claude Code login, so you do not need an API key.
 
-**Built with** Swift · SwiftUI · Claude Code · FluidAudio (Kokoro, Parakeet) · Kotlin (Android app)
+**Built with** Swift · SwiftUI · Claude Code · FluidAudio (Kokoro, Cohere Transcribe) · Kotlin (Android app)
 
 ## Highlights
 

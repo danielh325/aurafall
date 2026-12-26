@@ -109,13 +109,13 @@ final class Agent {
 
     var isRunning: Bool { process?.isRunning == true }
 
-    func send(_ text: String) {
+    func send(_ text: String, alsoHeard: String? = nil) {
         if confirmEarly(text) { return }
         do {
             if isRunning, launchedConfig != currentConfig { interrupt() }   // tier or instructions changed
             if !isRunning { try launch() }
             openFirstApp(of: text)
-            deliver(text)
+            deliver(text, alsoHeard)
             logRequest(text)
         } catch {
             failToStart(error)
@@ -127,7 +127,7 @@ final class Agent {
         Self.record("User: \(text)")
     }
 
-    private func deliver(_ text: String) {
+    private func deliver(_ text: String, _ alsoHeard: String?) {
         dropCheck()
         turnStart = Date()
         (request, callsInTurn, routine) = (text, 0, nil)
@@ -159,7 +159,7 @@ final class Agent {
             }
             let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
             let begun = first.map { "[\(AppName.current) itself is bringing \($0) to the front, so don't open it again.\(early != nil ? " The picture may be from just before that." : "")]" }
-            let full = [past, cutOff, takeNotes(), text, inChinese, begun, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
+            let full = [past, cutOff, takeNotes(), text, alsoHeard.map { "[A second speech recognizer heard: \"\($0)\". Either can be right in part.]" }, inChinese, begun, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
                 try target.write(contentsOf: Self.userMessage(full, screen: screen))
                 historyOwed = false
@@ -256,10 +256,10 @@ final class Agent {
         glance = Task { await Self.currentScreen() }
     }
 
-    func startEarly(_ text: String) {
+    func startEarly(_ text: String, alsoHeard: String? = nil) {
         guard early == nil, isRunning, !turnActive || isChecking, launchedConfig == currentConfig else { return }
         early = Early(text: text)
-        deliver(text)
+        deliver(text, alsoHeard)
     }
 
     /// The user went on talking: forget the head start.

@@ -3,7 +3,7 @@ import Testing
 @testable import Aurafall
 
 extension SharedAgentTests {
-    /// The real web app in a real (headless) browser with a fed microphone, against the real server, Parakeet and Kokoro; only Claude and the Mac's apps are pretend.
+    /// The real web app in a real (headless) browser with a fed microphone, against the real server, speech model and Kokoro; only Claude and the Mac's apps are pretend.
     /// Needs Bun, which gets Playwright by itself, and once: bunx playwright@1.65.2 install --only-shell chromium
     /// Opt-in: AURAFALL_E2E=1 swift test --filter e2ePhoneApp   (AURAFALL_SHOTS=folder keeps pictures of the app)
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
@@ -38,10 +38,10 @@ extension SharedAgentTests {
         let scene = try await PhoneScene(), link = scene.link, session = scene.session, mac = PretendMac(), port = link.server.port
         Tools.standIn = { await mac.run($0, $1) }
         defer { Tools.standIn = nil; scene.end() }
-        #expect(await Parakeet.shared.load())
+        #expect(await Dictation.shared.load())
         await NaturalVoice.shared.load()
         #expect(NaturalVoice.shared.state == .ready)
-        (link.hear, link.voice) = ({ await Parakeet.shared.transcribe($0) }, PhoneLink.kokoro)
+        (link.hear, link.voice) = ({ await Dictation.shared.transcribe($0) }, PhoneLink.kokoro)
 
         // Plays Claude: thinks a little, asks before it sends something, and says what it did.
         let claude = Task {
