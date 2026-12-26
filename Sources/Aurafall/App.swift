@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Speaker.shared.warmUp()
         Task { await Parakeet.shared.loadIfDownloaded() }
         Voice.shared.updateStandby()
+        if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }
 
     /// The access page opens on every launch until Screen Recording and Accessibility are granted.

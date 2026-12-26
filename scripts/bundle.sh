@@ -10,6 +10,7 @@ cp "$BIN" "$APP/Contents/MacOS/Aurafall"
 
 ICONSET=$(mktemp -d)/Aurafall.iconset && mkdir -p "$ICONSET"
 cp Assets/Logo.png "$APP/Contents/Resources/Logo.png"
+cp -R Phone "$APP/Contents/Resources/Phone"
 cp Assets/Logo.png "$ICONSET/base.png"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$ICONSET/base.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null

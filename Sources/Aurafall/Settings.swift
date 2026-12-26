@@ -44,6 +44,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("wakeName", store: .app) var wakeName = WakeName.standard
     @AppStorage("speakReplies", store: .app) var speakReplies = true
     @AppStorage("voiceID", store: .app) var voiceID = ""                          // empty = best installed voice
+    @AppStorage("phoneLink", store: .app) var phoneLink = false                   // lets paired phones control this Mac
     @AppStorage("onboarded", store: .app) var onboarded = false
     @AppStorage("claudePath", store: .app) var claudePath = ""
     @AppStorage("memory", store: .app) var memory = ""                            // notes the agent saved via `remember`

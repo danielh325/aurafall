@@ -30,7 +30,9 @@ The phone only records and plays. Turning speech into text, checking the voice, 
 
 Base address: `https://<mac>.<tailnet>.ts.net`. Every `/v1` request except `/v1/pair` needs `Authorization: Bearer <device token>`.
 Every POST needs `X-Aurafall: 1`. Requests whose `Host` isn't the Mac's own tailnet name (or `127.0.0.1:47615`), or whose `Origin` is another site, get 403.
-Nothing that changes anything is a GET. Errors are `{"error": "a sentence for the user"}`.
+Nothing that changes anything is a GET. Errors are `{"error": "a sentence for the user"}`: 400 not understood, 401 not paired (any more), 403 not allowed, 404 unknown, 411 without `Content-Length`,
+413 too long, 415 not a usable recording, 429 too many wrong codes, 503 not ready yet. An error without that JSON comes from Tailscale: the Mac is there, but Aurafall isn't open.
+Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 
 | Request | Body | Answer |
 |---|---|---|
@@ -45,7 +47,7 @@ Nothing that changes anything is a GET. Errors are `{"error": "a sentence for th
 | `GET /v1/screen` | | the screen now, `image/jpeg`, password apps hidden |
 | `POST /v1/unpair` | | 204, forgets this phone |
 
-State is always complete, so a missed event never matters:
+State is always complete, so a missed event never matters. `seq` only ever rises, and `label` is ready to show ("Ready", "Opening Chrome", "Your Mac is locked"):
 
 ```json
 {"seq": 12, "phase": "idle|thinking|acting|asking|confirming|paused|error", "label": "Opening Chrome", "heard": "open chrome",
@@ -56,7 +58,10 @@ Rules
 - The same `X-Request-ID` never runs twice: the first answer is returned again (kept for 10 minutes). Phones retry with the same ID until they get an answer, for up to 2 minutes, then ask the user.
 - The pairing link is `https://<host>/#pair=<code>`: 10 letters and digits, valid 5 minutes, once, gone after 5 wrong tries. The Mac keeps only a SHA-256 of each device token.
 - For a request from a phone, `confirm_action` waits for a yes from the phone or the Mac, up to 2 minutes, then counts as no. It never goes ahead by itself.
-- Replies to a phone's request are spoken on that phone, not by the Mac.
+  Saying or typing a plain "yes" or "no" answers it too; anything else counts as no and is then done as a new request.
+- Replies to a phone's request are spoken on that phone, not by the Mac. `reply` and `speech` always change together: get `/v1/speech/<id>` at once (it answers when the sound is ready),
+  or if `speech` is null or that fails, read `reply` aloud on the phone. Long replies are only spoken up to about 600 characters. News from a background agent arrives the same way, later.
+- Only the phone that asked sees `heard`, `reply`, `question`, `confirm` and `speech`; for other phones they are null, and `phase` says whether the Mac is busy.
 
 ## Rules for the code
 

@@ -31,6 +31,7 @@ final class Session: ObservableObject {
     @Published private(set) var annotations: [Annotation] = []
     @Published private(set) var replyIsRead = false
     @Published var confirmRemaining: Double = 0
+    private(set) var confirmLimit: Double = 0, confirmNeedsYes = false, confirmID: UUID?
     @Published var micOn = false
     @Published var startedEarly = false             // Claude has a head start, but the user may still be talking
     @Published var hoveredOverlayItem: UUID?        // the text box showing its × button
@@ -66,7 +67,10 @@ final class Session: ObservableObject {
         submit(text)
     }
 
-    func submit(_ text: String) {
+    /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
+    func submit(_ text: String, from phone: UUID? = nil) {
+        if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
+        PhoneLink.shared.origin = phone
         if obeyStop(text) { return }
         if Voice.isGoodbye(text) { return leave() }
         Speaker.shared.stop()
@@ -154,7 +158,7 @@ final class Session: ObservableObject {
         Agent.record("User: \(text)")
         Agent.record("Aurafall: \(outcome)")
         Agent.shared.note("\"\(text)\" → \(outcome)")
-        if spoken { Speaker.shared.say(outcome) }
+        if spoken || PhoneLink.shared.origin != nil { Speaker.shared.say(outcome) }   // on the phone nobody sees it happen
     }
 
     /// For "again" and "a little more", which only make sense just after a scroll.
@@ -192,7 +196,7 @@ final class Session: ObservableObject {
     private var isBusy: Bool { !isFree || Agent.shared.isChecking || !AgentJobs.shared.running.isEmpty }
 
     /// "No, that's wrong. Stop." counts too, but only while there is something to stop.
-    private func asksToStop(_ text: String) -> Bool {
+    func asksToStop(_ text: String) -> Bool {
         let lastSentence = text.split { ".!?".contains($0) }.last.map(String.init) ?? ""
         return Voice.isStopCommand(text) || (isBusy && Voice.isStopCommand(lastSentence))
     }
@@ -243,11 +247,16 @@ final class Session: ObservableObject {
     }
 
     /// Shows a countdown; resolves true when it elapses or the user taps Continue, false on Cancel.
+    /// Whoever asked by phone may not be looking, so then it takes a yes, and no answer is a no.
     func confirm(_ description: String, seconds: Double) async -> Bool {
+        resolveConfirm(false)   // only one at a time
+        let needsYes = PhoneLink.shared.origin != nil, seconds = needsYes ? PhoneLink.confirmSeconds : seconds
+        (confirmLimit, confirmNeedsYes, confirmID) = (seconds, needsYes, UUID())
         phase = .confirming(description)
         confirmRemaining = seconds
+        if needsYes { Speaker.shared.say("Should I go ahead? \(description)") }
         BarController.shared.reveal()   // it goes ahead by itself, so the user has to see it
-        Hotkey.shared.setTabCaptured(true)
+        if !needsYes { Hotkey.shared.setTabCaptured(true) }   // two minutes is long enough to press Tab for something else
         confirmTask?.cancel()
         confirmTask = Task { [weak self] in
             while let self, self.confirmRemaining > 0 {
@@ -255,7 +264,7 @@ final class Session: ObservableObject {
                 if Task.isCancelled { return }
                 self.confirmRemaining = max(0, self.confirmRemaining - 0.1)
             }
-            self?.resolveConfirm(true)
+            self?.resolveConfirm(!needsYes)
         }
         return await withCheckedContinuation { confirmContinuation = $0 }
     }
@@ -264,7 +273,8 @@ final class Session: ObservableObject {
         confirmTask?.cancel()
         Hotkey.shared.setTabCaptured(false)
         guard let c = confirmContinuation else { return }
-        confirmContinuation = nil
+        (confirmContinuation, confirmID) = (nil, nil)
+        PhoneLink.shared.questionIsOver()
         phase = approved ? .acting("Continuing") : .thinking
         c.resume(returning: approved)
     }
