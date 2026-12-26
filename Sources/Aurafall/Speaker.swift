@@ -16,7 +16,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer.delegate = self
     }
 
-    func say(_ text: String?) {
+    /// `here` is for the Mac itself, even if a phone asked last.
+    func say(_ text: String?, here: Bool = false) {
+        if !here, PhoneLink.shared.origin != nil { return PhoneLink.shared.say(text) }
         guard AppSettings.shared.speakReplies, let text = text?.plainText, !text.isEmpty else { return }
         if Session.shared.micOn, !Session.shared.input.isEmpty { return }   // never talk over the user
         stop()
