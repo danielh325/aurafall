@@ -9,6 +9,32 @@ extension SharedAgentTests {
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
     func e2ePhoneApp() async throws {
         let bun = try #require(["\(NSHomeDirectory())/.bun/bin/bun", "/opt/homebrew/bin/bun", "/usr/local/bin/bun"].first(where: FileManager.default.isExecutableFile), "Install Bun first: https://bun.sh")
+        try await serve { base, _ in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: bun)
+            p.arguments = ["run", Self.repo.appendingPathComponent("scripts/test-phone.mjs").path, base]
+            return p
+        }
+    }
+
+    /// The Android app's own network code (RealMacTest.kt) against the same server, so that the two can't drift apart.
+    /// Needs a JDK and the Android command-line tools. Opt-in: AURAFALL_E2E=1 swift test --filter e2eAndroidApp
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+    func e2eAndroidApp() async throws {
+        try await serve { base, code in
+            let p = Process(), folder = Self.repo.appendingPathComponent("Android")
+            (p.executableURL, p.currentDirectoryURL) = (folder.appendingPathComponent("gradlew"), folder)
+            p.arguments = ["testDebugUnitTest", "--tests", "*RealMacTest", "--rerun", "--console=plain"]
+            let sdk = ["ANDROID_HOME": NSHomeDirectory() + "/Library/Android/sdk"]
+            p.environment = sdk.merging(ProcessInfo.processInfo.environment) { $1 }.merging(["AURAFALL_MAC": base, "AURAFALL_CODE": code]) { $1 }
+            return p
+        }
+    }
+
+    private static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardizedFileURL
+
+    /// Runs a phone app's test, which gets the server's address and a code, and expects it to end well.
+    @MainActor private func serve(_ app: (_ base: String, _ code: String) -> Process) async throws {
         let scene = try await PhoneScene(), link = scene.link, session = scene.session, mac = PretendMac(), port = link.server.port
         Tools.standIn = { await mac.run($0, $1) }
         defer { Tools.standIn = nil; scene.end() }
@@ -51,9 +77,8 @@ extension SharedAgentTests {
             default: return "unknown"
             }
         }
-        let p = Process(), input = Pipe(), output = Pipe()
-        p.executableURL = URL(fileURLWithPath: bun)
-        p.arguments = ["run", URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../scripts/test-phone.mjs").standardizedFileURL.path, "http://127.0.0.1:\(port)"]
+        link.phones.newCode(now: Date().addingTimeInterval(600))   // Gradle may take longer than a code lasts
+        let p = app("http://127.0.0.1:\(port)", link.phones.code!.text), input = Pipe(), output = Pipe()
         (p.standardInput, p.standardOutput) = (input, output)
         var printed = ""
         Agent.follow(output) { data in
@@ -67,7 +92,7 @@ extension SharedAgentTests {
         }
         try p.run()
         defer { if p.isRunning { p.terminate() } }
-        #expect(await AppControl.waitUntil(240) { !p.isRunning })
+        #expect(await AppControl.waitUntil(400) { !p.isRunning })
         #expect(!p.isRunning && p.terminationStatus == 0)
     }
 }

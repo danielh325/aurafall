@@ -8,12 +8,12 @@ Work happens on the `ecosystem` branch. `main` stays the released version until 
 | # | Feature | Branch | Status |
 |---|---|---|---|
 | 1 | Phone link: the Mac serves a small web app to your own phones, paired by QR code | `eco/phone-link` | in |
-| 2 | Android app: headset button, works with the screen off | `eco/android` | building |
+| 2 | Android app: headset button, works with the screen off | `eco/android` | in |
 | 3 | Away mode: keeps working with the lid closed, locks when someone opens it | `eco/away` | in |
 | 4 | Only my voice: ignores requests from other people | `eco/voice-check` | in |
 | 5 | Teach it: about 30 examples of what you want reported, and how briefly | `eco/teach` | in |
-| 6 | Cheaper, faster, more accurate requests | `eco/efficiency` | next |
-| 7 | Keeps the connection while you change networks (Tailscale, retries, no double runs) | in 1 and 2 | building |
+| 6 | Long conversations cost about half | `feat/pointing` | in |
+| 7 | Carries on by itself when the internet drops or the network changes, and does nothing twice | 1, 2 and `feat/pointing` | in |
 | 8 | Shows you where on the Mac's screen: arrows, boxes, circles and a note that goes away once read | `feat/pointing` | in |
 
 Not planned: storing the Mac password to unlock it, controlling the phone itself, an iPhone app from the App Store (the web app works there).
