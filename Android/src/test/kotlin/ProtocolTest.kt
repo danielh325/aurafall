@@ -1,5 +1,6 @@
 package local.aurafall.phone
 
+import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -53,6 +54,15 @@ class ProtocolTest {
         ).forEach { assertNull(it, PairingLink.find(it, debug = false)) }
         assertEquals("http://10.0.2.2:47615", PairingLink.address(PairingLink.find("http://10.0.2.2:47615/#pair=Ab3dE6gH9k", debug = true)!!.host))
         assertNull(PairingLink.find("http://192.168.1.2:80/#pair=Ab3dE6gH9k", debug = true))
+    }
+
+    @Test fun `only the user starts a recording, not a car that connects or earbuds that are taken out`() {
+        fun wantsToTalk(key: Int, isSpeaking: Boolean = false, sinceConnected: Long = 60_000) = HeadsetButton.wantsToTalk(key, isSpeaking, sinceConnected)
+        listOf(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE).forEach { assertTrue(wantsToTalk(it, isSpeaking = true, sinceConnected = 1_000)) }
+        assertTrue(wantsToTalk(KeyEvent.KEYCODE_MEDIA_PLAY))
+        assertFalse(wantsToTalk(KeyEvent.KEYCODE_MEDIA_PLAY, sinceConnected = 3_000))
+        assertTrue(wantsToTalk(KeyEvent.KEYCODE_MEDIA_PAUSE))   // some send it for every other press
+        assertFalse(wantsToTalk(KeyEvent.KEYCODE_MEDIA_PAUSE, isSpeaking = true))
     }
 
     @Test fun `only clear words count as yes or no`() {

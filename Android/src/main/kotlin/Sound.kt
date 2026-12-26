@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -16,6 +17,7 @@ import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -44,6 +46,19 @@ class Sound(private val context: Context) {
 
     private val audio = context.getSystemService(AudioManager::class.java)
     @Volatile private var isFinished = false
+
+    /** When headphones or a car last connected, in time since the phone started. */
+    var connectedAt = -60_000L; private set
+
+    init {
+        audio.registerAudioDeviceCallback(object : AudioDeviceCallback() {
+            private var knowsOthers = false   // the first call only lists what is already there
+            override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) {
+                if (knowsOthers && added.any { it.type in HEADPHONES }) connectedAt = SystemClock.elapsedRealtime()
+                knowsOthers = true
+            }
+        }, null)
+    }
 
     /** News nobody is waiting for, as from a background agent, is only read out into headphones or if this phone may ring. */
     val mayInterrupt get() = audio.ringerMode == AudioManager.RINGER_MODE_NORMAL ||

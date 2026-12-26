@@ -15,6 +15,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import java.io.IOException
 import java.security.GeneralSecurityException
 import kotlinx.coroutines.CancellationException
@@ -189,7 +190,8 @@ class Phone(private val context: Context) {
     }
 
     fun disconnect() {
-        if (following != null) connectivity.unregisterNetworkCallback(networkCallback)
+        if (following == null) return   // the service also calls this as it ends, and would wipe the reason off the screen
+        connectivity.unregisterNetworkCallback(networkCallback)
         following?.cancel()
         following = null
         talking?.cancel()
@@ -247,10 +249,11 @@ class Phone(private val context: Context) {
 
     // MARK: Talking
 
-    /** The big button, the notification's button and the headset's: starts, and ends early if already listening. */
-    fun press() {
+    /** The big button, the notification's button and the headset's [key]: starts, and ends early if already listening. */
+    fun press(key: Int = KeyEvent.KEYCODE_HEADSETHOOK) {
         if (mac == null) return
         if (state.value.isListening) return sound.finishRecording()
+        if (!HeadsetButton.wantsToTalk(key, state.value.isSpeaking, SystemClock.elapsedRealtime() - sound.connectedAt)) return voice.cancelChildren()
         if (SystemClock.elapsedRealtime() - talkingEnded < SAME_PRESS_MS) return   // meant to end the recording that just ended
         if (!canRecord) return tell("Allow the microphone first, in this app's permissions.")
         turnOnAgain()
@@ -381,7 +384,7 @@ class Phone(private val context: Context) {
 
     // MARK: Speaking
 
-    private fun tell(text: String, aloud: Boolean = true) {
+    fun tell(text: String, aloud: Boolean = true) {
         update { copy(notice = text) }
         if (aloud) speak(Line(text))
     }

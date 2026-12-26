@@ -27,19 +27,27 @@ import kotlinx.coroutines.launch
 /** The headset button after Android closed the app: starts the service again, which Android allows for a button the user pressed. */
 class HeadsetButton : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_MEDIA_BUTTON || !isTalkPress(intent)) return
-        try { TalkService.start(context, TalkService.TALK) } catch (e: IllegalStateException) { Log.w("Aurafall", "Can't start from the headset button", e) }
+        val key = key(intent)?.takeIf(::isPress) ?: return
+        // "Play" may come from a car that has just connected, so that only wakes the app up.
+        val action = if (key.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) TalkService.WAKE else TalkService.TALK
+        try { TalkService.start(context, action) } catch (e: IllegalStateException) { Log.w("Aurafall", "Can't start from the headset button", e) }
     }
 
     companion object {
         /** Headsets send different ones for the same button. */
-        private val TALK_KEYS = setOf(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
+        private val KEYS = setOf(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
             KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP)
 
         @Suppress("DEPRECATION")   // the replacement fails on Android 13
-        private fun key(intent: Intent): KeyEvent? = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
-        fun isTalkKey(intent: Intent) = key(intent)?.keyCode in TALK_KEYS
-        fun isTalkPress(intent: Intent) = isTalkKey(intent) && key(intent)?.let { it.action == KeyEvent.ACTION_DOWN && it.repeatCount == 0 } == true
+        fun key(intent: Intent): KeyEvent? = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)?.takeIf { it.keyCode in KEYS }
+        fun isPress(key: KeyEvent) = key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0
+
+        /** Cars and some headsets say "play" by themselves as they connect, and "pause" when they are taken off. Nobody wants to be recorded then. */
+        fun wantsToTalk(key: Int, isSpeaking: Boolean, sinceConnected: Long) = when (key) {
+            KeyEvent.KEYCODE_MEDIA_PLAY -> sinceConnected > 10_000
+            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> !isSpeaking
+            else -> true
+        }
     }
 }
 
@@ -58,10 +66,10 @@ class TalkService : Service() {
         session = MediaSession(this, "Aurafall").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onMediaButtonEvent(intent: Intent): Boolean {
-                    if (!HeadsetButton.isTalkKey(intent)) return super.onMediaButtonEvent(intent)
-                    if (HeadsetButton.isTalkPress(intent)) {
-                        Log.i("Aurafall", "Headset button")   // the first thing to look for when a headset doesn't work
-                        phone.press()
+                    val key = HeadsetButton.key(intent) ?: return super.onMediaButtonEvent(intent)
+                    if (HeadsetButton.isPress(key)) {
+                        Log.i("Aurafall", "Headset button ${key.keyCode}")   // the first thing to look for when a headset doesn't work
+                        phone.press(key.keyCode)
                     }
                     return true
                 }
@@ -87,6 +95,7 @@ class TalkService : Service() {
             STOP -> phone.stop()
             OFF -> stopSelf()
             TALK -> { if (isOn || turnOn()) phone.press() }
+            WAKE -> if (turnOn()) phone.tell("Press again to talk.")
             else -> if (turnOn()) phone.claimHeadsetButton()
         }
         return START_NOT_STICKY   // restarted from the background it would have no microphone
@@ -140,6 +149,7 @@ class TalkService : Service() {
         private const val CHANNEL = "talk"
         private const val ID = 1
         const val TALK = "talk"
+        const val WAKE = "wake"
         private const val STOP = "stop"
         private const val OFF = "off"
 
