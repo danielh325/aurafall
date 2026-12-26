@@ -10,6 +10,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
     private var current: AVSpeechUtterance?
     private var playback: Task<Void, Never>?
+    var isSpeaking: Bool { current != nil || playback != nil }
 
     override private init() {
         super.init()
@@ -47,7 +48,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
-        guard current != nil || playback != nil else { return }
+        guard isSpeaking else { return }
         playback?.cancel()
         playback = nil
         current = nil
