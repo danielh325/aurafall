@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Colors sampled from the logo (glassy coral cloud, deep orange cursor, cream sparkle).
+/// Colors sampled from the logo (glossy coral cursor under a halo, deep orange edges, cream highlights).
 enum Brand {
     static let coral = Color(hex: "#FF8A5C") ?? .orange
     static let peach = Color(hex: "#FFC2A1") ?? .orange
@@ -8,7 +8,7 @@ enum Brand {
     static let cream = Color(hex: "#FFF1D6") ?? .white
 }
 
-/// Aurafall's mark: the coral glass cloud with a cursor. Pulses and glows while working.
+/// Aurafall's mark: a glossy coral cursor falling from its halo. Pulses and glows while working.
 struct LogoMark: View {
     var size: CGFloat = 28
     var animating = false
