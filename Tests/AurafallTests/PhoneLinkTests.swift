@@ -410,6 +410,9 @@ extension SharedAgentTests {
         events.send(scene.bytes("GET", "/v1/events", phone.token))
         #expect(try await scene.say("make a haiku", phone.token).status == 200)
         #expect(try await state(phone.token)["phase"] as? String == "thinking")
+        // Only the newest state is sent, so a reply right now could leave this one out.
+        let first = String(decoding: await events.read(for: 3) { String(decoding: $0, as: UTF8.self).contains("\"thinking\"") }.data, as: UTF8.self)
+        #expect(first.contains("text/event-stream") && first.contains("event: state\ndata: {") && first.contains("\"thinking\""))
         scene.claudeReplies("Here it is.")
         let mine = try await state(phone.token), theirs = try await state(other.token)
         #expect(mine["phase"] as? String == "idle" && mine["heard"] as? String == "make a haiku" && mine["reply"] as? String == "Here it is.")
@@ -419,8 +422,7 @@ extension SharedAgentTests {
         #expect(sound.status == 200 && sound.body.prefix(4) == Data("RIFF".utf8) && sound.body.count == 44 + 2 * "Here it is.".count)
         #expect(try await scene.ask("GET", "/v1/speech/\(id)", other.token).status == 404)
         let stream = await events.read(for: 3) { String(decoding: $0, as: UTF8.self).contains(id) }
-        let text = String(decoding: stream.data, as: UTF8.self)
-        #expect(text.contains("text/event-stream") && text.contains("event: state\ndata: {") && text.contains("\"thinking\"") && text.contains(id))
+        #expect(String(decoding: stream.data, as: UTF8.self).contains(id))
 
         // Its questions are answered from the phone too.
         let asked = Task { await scene.session.ask("Which file?") }
