@@ -168,6 +168,19 @@ final class Agent {
     }
 
     private var turnActive = false
+    private static let reconnecting = Phase.acting("Reconnecting")
+    /// How often in a row a request may be carried on without reaching Claude. Each time, Claude Code itself tries for one to three minutes.
+    static let offlineLimit = 10
+    private var timesOffline = 0
+
+    private func carryOn() {
+        turnActive = true
+        timesOffline += 1
+        Session.shared.phase = Self.reconnecting
+        do {
+            try stdin?.write(contentsOf: Self.userMessage("[The connection to you broke off. Carry on with the last request from where you were, without mentioning this. The screen may have changed.]", screen: nil))
+        } catch { failToStart(error) }
+    }
 
     // MARK: Replying before the check
 
@@ -460,6 +473,7 @@ final class Agent {
         unseenReplies = 0
         beforeReply = true
         droppedEarly = false
+        timesOffline = 0
         headStart = nil
         opening = nil
         historyOwed = true
@@ -604,13 +618,14 @@ final class Agent {
             followSteps(ev)
             if ev["type"] as? String == "message_start" {
                 streamingText = ""
+                timesOffline = 0
                 if session.phase == Self.reconnecting { session.phase = .thinking }
             }
             if let delta = ev["delta"] as? [String: Any], delta["type"] as? String == "text_delta", let t = delta["text"] as? String {
                 streamingText += t
                 if told == nil { session.reply = streamingText }
             }
-        case "assistant":
+        case "assistant" where e["error"] == nil:   // an error isn't Claude's reply; it comes with the result too
             if let u = (e["message"] as? [String: Any])?["usage"] as? [String: Any] {
                 contextTokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
                     .compactMap { (u[$0] as? NSNumber)?.intValue }.reduce(0, +)
@@ -641,9 +656,12 @@ final class Agent {
                 recycleIfLarge()
                 return
             }
+            let isOffline = ["no_response", "connection_failed"].contains(e["api_error"] as? String)
+            if isOffline, timesOffline < Self.offlineLimit { return carryOn() }
             if e["is_error"] as? Bool == true {
-                session.phase = .error(e["result"] as? String ?? "error")
-                session.reply = (e["result"] as? String) ?? "Something went wrong."
+                let problem = isOffline ? "I can't reach Claude. Check your internet connection, then ask again." : e["result"] as? String ?? "Something went wrong."
+                session.phase = .error(problem)
+                session.reply = problem
             } else if case .asking = session.phase {} else {
                 session.phase = .idle
             }
@@ -656,7 +674,6 @@ final class Agent {
             break
         }
     }
-    private static let reconnecting = Phase.acting("Reconnecting")
 
     static func label(for tool: String) -> String {
         switch tool {
