@@ -6,6 +6,7 @@ const holdTime = 400           // ms; a shorter press keeps listening until the 
 const longest = 58             // seconds; the Mac takes up to a minute
 const lostAfter = 2500         // ms without a connection before saying so
 const isApple = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+const isAndroid = /Android/.test(navigator.userAgent)
 const isInstalled = navigator.standalone || matchMedia("(display-mode: standalone)").matches
 
 let mac = null                 // the Mac's whole state, as it last told
@@ -54,6 +55,15 @@ function askForCode() {
     $("pair-form").querySelector("button").textContent = "Pair here instead"
     if (code) document.querySelector("link[rel=manifest]").remove()
   }
+  // The code works once, so the Android app has to get it before this page uses it. A page can't tell whether the app is there.
+  const mayHaveApp = isAndroid && !isInstalled && $("code").value !== ""
+  if (mayHaveApp) {
+    $("pair-text").textContent = "If you have the Aurafall app on this phone, connect it. It also works with the screen off."
+    $("open-app").href = `aurafall://pair?host=${location.host}&code=${code}`
+    $("open-app").hidden = false
+    const here = $("pair-form").querySelector("button")
+    ;[here.textContent, here.className] = ["Use this browser instead", "quiet"]
+  }
   return new Promise(done => {
     $("pair-form").onsubmit = async event => {
       event.preventDefault()
@@ -74,7 +84,7 @@ function askForCode() {
       }
       $("pairing").inert = false
     }
-    if ($("code").value && (!isApple || isInstalled)) $("pair-form").requestSubmit()
+    if ($("code").value && !mayHaveApp && (!isApple || isInstalled)) $("pair-form").requestSubmit()
   })
 }
 
