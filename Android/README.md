@@ -21,7 +21,9 @@ The app is signed with the debug key on your Mac, so later versions have to be b
 
 ## Connect it
 
-On the Mac, open **Aurafall › Settings › Phone**, switch it on and click **Show a code**. Paste the link from the QR code (`https://….ts.net/#pair=…`) in the app, or share it with Aurafall. Don't open it in the browser first: the web app there would use up the code. A link `aurafall://pair?host=….ts.net&code=…` opens the app directly.
+On the Mac, open **Aurafall › Settings › Phone**, switch it on and click **Show a code**. Scan it with the phone's camera, tap **Open in the app** on the page that opens, then **Connect**. The code works once, for 5 minutes.
+
+A browser that is already paired doesn't offer that. Copy the page's address (`https://….ts.net/#pair=…`) and paste it in the app, or share it with Aurafall.
 
 On Xiaomi, Oppo, Vivo, Huawei and Honor phones, also follow **⋮ › Help** in the app. Otherwise the phone may close Aurafall or Tailscale in your pocket.
 
