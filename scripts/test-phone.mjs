@@ -32,8 +32,9 @@ async function phone(words, options = {}) {
   page.on("console", message => { if (/Content Security|Refused to|Uncaught/i.test(message.text())) problems.push(message.text()) })
   page.on("pageerror", problem => problems.push(String(problem)))
   context.on("request", request => { if (!request.url().startsWith(base) && !request.url().startsWith("blob:")) problems.push(`left the Mac: ${request.url()}`) })
-  await page.addInitScript(() => {   // notes every sound that was heard to its end
-    window.heard = []
+  await page.addInitScript(() => {   // notes every sound that was heard to its end, and what the phone's own voice would say, but not aloud
+    ;[window.heard, window.spoken] = [[], []]
+    speechSynthesis.speak = words => { window.spoken.push(words.text); setTimeout(() => words.onend?.(), 100) }
     const play = HTMLMediaElement.prototype.play
     HTMLMediaElement.prototype.play = function () { this.addEventListener("ended", () => window.heard.push(this.duration), { once: true }); return play.call(this) }
   })
@@ -147,6 +148,12 @@ assert.equal(await page.locator("#stop").isDisabled(), true)
 assert.equal((await requests()).length, before + 1)
 step("stopped")
 
+await mac("hoarse")   // without its natural voice, the phone reads the reply itself
+await one.type("Write a poem")
+await page.waitForFunction(() => window.spoken.some(text => text.includes("put it in Notes")), null, { timeout: 15000 })
+await mac("well")
+step("the phone's own voice stood in")
+
 // MARK: Bad networks
 
 let lost = 0
@@ -162,6 +169,20 @@ await page.unroute("**/v1/say")
 assert.equal(lost, 3)
 assert.equal((await requests()).filter(said => said.includes("once")).length, 1)
 step("a lost answer was done once")
+
+let streams = 0
+page.on("request", request => { if (request.url().endsWith("/v1/events")) streams += 1 })
+const change = type => page.evaluate(type => {
+  if (type) Object.defineProperty(navigator.connection, "type", { value: type, configurable: true })
+  navigator.connection.dispatchEvent(new Event("change"))
+}, type)
+await change()
+await wait(300)
+assert.equal(streams, 0)   // only the speed changed
+await change("cellular")
+await wait(1000)
+assert.equal(streams, 1)
+step("a new network gets a new connection")
 
 await mac("leave")
 await one.until("trouble-title", /can.t reach your mac/, 10000)

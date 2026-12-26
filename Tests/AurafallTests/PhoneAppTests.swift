@@ -4,7 +4,8 @@ import Testing
 
 extension SharedAgentTests {
     /// The real web app in a real (headless) browser with a fed microphone, against the real server, Parakeet and Kokoro; only Claude and the Mac's apps are pretend.
-    /// Needs Bun, which gets Playwright by itself. Opt-in: AURAFALL_E2E=1 swift test --filter e2ePhoneApp   (AURAFALL_SHOTS=folder keeps pictures of the app)
+    /// Needs Bun, which gets Playwright by itself, and once: bunx playwright@1.65.2 install --only-shell chromium
+    /// Opt-in: AURAFALL_E2E=1 swift test --filter e2ePhoneApp   (AURAFALL_SHOTS=folder keeps pictures of the app)
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
     func e2ePhoneApp() async throws {
         let bun = try #require(["\(NSHomeDirectory())/.bun/bin/bun", "/opt/homebrew/bin/bun", "/usr/local/bin/bun"].first(where: FileManager.default.isExecutableFile), "Install Bun first: https://bun.sh")
@@ -43,6 +44,8 @@ extension SharedAgentTests {
             case "requests": return String(decoding: try JSONSerialization.data(withJSONObject: scene.requests), as: UTF8.self)
             case "phones": return "\(link.phones.all.count)"
             case "remove": link.phones.all.forEach { link.remove($0.id) }; return "ok"
+            case "hoarse": link.voice = { nil }; return "ok"
+            case "well": link.voice = PhoneLink.kokoro; return "ok"
             case "leave": link.server.stop(); return "ok"
             case "return": try await link.server.start(port: port); return "ok"
             default: return "unknown"

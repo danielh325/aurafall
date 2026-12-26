@@ -107,7 +107,8 @@ Hold the button to talk, or tap to start and tap to send. You can also type, sto
 swift test                                   # unit tests
 AURAFALL_E2E=1 swift test --filter e2e       # uses real Claude and Codex accounts
 AURAFALL_E2E=1 swift test --filter e2eVibeCoding   # 15 developer chains: real Claude, pretend Mac, with timings
-AURAFALL_E2E=1 swift test --filter e2ePhoneApp     # the phone app in a headless browser with a fed microphone, no Claude; needs Bun
+bunx playwright@1.65.2 install --only-shell chromium   # once, for the next one; needs Bun (https://bun.sh)
+AURAFALL_E2E=1 swift test --filter e2ePhoneApp     # the phone app in a headless browser with a fed microphone, no Claude
 ```
 
 ## Tech stack

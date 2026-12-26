@@ -21,7 +21,12 @@ class Unreachable extends Error { constructor(status) { super("unreachable"); th
 let nudge = new AbortController()
 function wake() { nudge.abort(); nudge = new AbortController() }
 for (const change of ["online", "offline"]) addEventListener(change, wake)
-navigator.connection?.addEventListener?.("change", wake)
+let network = navigator.connection?.type
+navigator.connection?.addEventListener?.("change", () => {   // it also fires whenever the speed is guessed anew
+  if (navigator.connection.type === network) return
+  network = navigator.connection.type
+  wake()
+})
 const pause = ms => new Promise(done => { const signal = nudge.signal; const timer = setTimeout(done, ms); signal.addEventListener("abort", () => { clearTimeout(timer); done() }) })
 
 async function call(path, { method = "GET", body, type = "application/json", headers = {}, limit = 20_000, signals = [] } = {}) {
