@@ -32,7 +32,6 @@ struct AwaySettings: View {
             }
             .disabled(away.isOn)
             Section("Try it") { AwayCheckView(check: check, isOn: away.isOn) }
-            Section("Login") { LoginItem() }
         }
         .formStyle(.grouped)
     }

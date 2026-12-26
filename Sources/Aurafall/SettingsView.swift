@@ -41,6 +41,7 @@ struct GeneralSettings: View {
                 Stepper("\(Int(settings.confirmSeconds)) s before sending or deleting", value: $settings.confirmSeconds, in: 2...15)
             }
             Toggle("Send voice requests automatically when I pause", isOn: $settings.voiceAutoSend)
+            LoginItem()
             Section("Wake by name") {
                 Toggle("Listen for its name", isOn: $settings.wakeByName)
                 TextField("Name", text: $settings.wakeName, prompt: Text(WakeName.standard)).disabled(!settings.wakeByName)

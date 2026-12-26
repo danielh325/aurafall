@@ -61,7 +61,7 @@ On first launch, click **Grant** next to Accessibility and Screen Recording. A s
 | Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd> |
 | Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic |
 | Talk without touching it | Say "Hi Jarvis" to bring it up and "bye" to put it away. Off at first; switch it on and pick a name in **Settings › General › Wake by name** |
-| Leave it running while you're out | Right-click the Dock icon and pick **Leave it running**, then close the lid. Limits, and a test for your own MacBook, are in **Settings › Away** |
+| Leave it running while you're out | Right-click the Dock icon and pick **Leave it running**, then close the lid. Limits, and a test for your own MacBook, are in **Settings › Away**. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |
 | Keep a note on the screen longer | Rest the mouse on it |
