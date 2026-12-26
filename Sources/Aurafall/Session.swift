@@ -72,9 +72,11 @@ final class Session: ObservableObject {
         if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
         (phoneAsked, headStartJoined) = (phone != nil || isPhoneWork, .distantPast)
         PhoneLink.shared.origin = phone
+        ReactionLog.shared.heard(text, from: phone)
         if obeyStop(text) { return }
         if Voice.isGoodbye(text) { return leave() }
         if learnTaste(text) { return }
+        if let told = ReactionLog.shared.takeAnswer() { return settle(text, told) }
         Speaker.shared.stop()
         lastRequest = Date()
         ComputerControl.shared.requestWasSent()
@@ -90,11 +92,13 @@ final class Session: ObservableObject {
         if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
         if let quick = quickRoutes(text) {
+            ReactionLog.shared.chose("shortcut", apps: quick.compactMap { if case .openApp(let app) = $0 { app } else { nil } })
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
             return run(quick, text)
         }
-        if let routine = Routine.find(text), !isWorking, !(phoneAsked && routine.pressesReturn) {   // that may send something, so Claude has another look
+        if let routine = Routine.find(text), !ReactionLog.shared.knowsBetter(text), !isWorking, !(phoneAsked && routine.pressesReturn) {   // that may send something, so Claude has another look
+            ReactionLog.shared.chose("routine")
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
             return run(routine, text)
@@ -124,13 +128,13 @@ final class Session: ObservableObject {
 
     /// What to do at once for this text, or nil if it needs Claude (or answers a question Claude asked).
     func quickRoutes(_ text: String) -> [QuickRoute]? {
-        guard isFree else { return nil }
+        guard isFree, !ReactionLog.shared.knowsBetter(text) else { return nil }
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         return QuickRoute.chain(text, inBrowser: Browser(rawValue: front) != nil, lastScroll: recentScroll, appNamed: AppControl.installedName)
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || quickRoutes(text) != nil || (isFree && Routine.find(text) != nil) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || quickRoutes(text) != nil || (isFree && Routine.find(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -240,6 +244,14 @@ final class Session: ObservableObject {
         Teaching.shared.correct(text, request: transcript.last { $0.hasPrefix("You: ") }.map { String($0.dropFirst(5)) } ?? what, reply: what)
         Speaker.shared.say("Got it. I'm still waiting for a yes or a no.")
         return true
+    }
+
+    /// "Perfect" asks for nothing, so Claude only hears of it with the next request.
+    private func settle(_ text: String, _ told: String) {
+        Agent.shared.cancelEarly()
+        Agent.shared.note("the user said \"\(text)\" about the last result")
+        reply = told
+        Speaker.shared.say(told)
     }
 
     /// "Too long", right after a reply. Kept at once, without Claude.

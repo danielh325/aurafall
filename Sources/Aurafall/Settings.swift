@@ -51,6 +51,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("claudePath", store: .app) var claudePath = ""
     @AppStorage("reportGuide", store: .app) var reportGuide = ""                  // how the user wants to be told things, learned by `Teaching`
     @AppStorage("briefReplies", store: .app) var briefReplies = Teaching.Brief.full.rawValue
+    @AppStorage("logReactions", store: .app) var logReactions = false             // learn from what the user says about results, see `ReactionLog`
     @AppStorage("memory", store: .app) var memory = ""                            // notes the agent saved via `remember`
     @AppStorage("barAnchor", store: .app) var barAnchor = "center"               // left | center | right (top of screen)
     @AppStorage("shortcut", store: .app) var shortcutRaw = ShortcutPreset.controlSpace.rawValue

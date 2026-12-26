@@ -89,6 +89,14 @@ enum Tools {
     ]
 
     static func call(_ name: String, _ args: [String: Any]) async -> ToolResult {
+        if name == ReactionLog.toolName { return ReactionLog.shared.learn(args) }
+        ReactionLog.shared.using(name, args)
+        let result = await attempt(name, args)
+        if result.isError { ReactionLog.shared.toolFailed() }
+        return result
+    }
+
+    private static func attempt(_ name: String, _ args: [String: Any]) async -> ToolResult {
         do {
             var result = try await dispatch(name, args)
             if name == "start_agents", !result.isError { result.text += Agent.shared.tell(args["say"]) }
@@ -164,6 +172,7 @@ enum Tools {
         case "show_text":
             return try await showText(a)
         case "remember":
+            if ReactionLog.shared.isOn, ReactionLog.isForbidden(try string(a, "note")) { throw ToolError.failed("This can't be remembered: asking first, permissions and passwords stay as they are. Tell the user so.") }
             let settings = AppSettings.shared
             settings.memory = String((settings.memory + "- " + (try string(a, "note")) + "\n").suffix(Self.memoryLimit))
             return ToolResult(text: "Remembered.")

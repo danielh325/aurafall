@@ -65,6 +65,7 @@ struct TeachingSettings: View {
                         }
                 }
             }
+            ReactionSettings()
         }
         .formStyle(.grouped)
         .onDisappear { Agent.shared.restartWhenIdle() }   // the text may have been edited

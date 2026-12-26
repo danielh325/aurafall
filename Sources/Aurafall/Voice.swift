@@ -355,7 +355,7 @@ final class Voice {
     /// Brings the first app of a request to the front while the user is still saying the rest.
     /// `atPause`: the last word is complete, so "open Notes" will do; else something has to follow the name.
     private func openAhead(_ text: String, atPause: Bool = false, isOwner: Bool = false) {
-        guard Session.shared.isFree, let app = QuickRoute.firstApp(in: text, soFar: atPause, appNamed: AppControl.installedName), app != openedAhead else { return }
+        guard Session.shared.isFree, !ReactionLog.shared.knowsBetter(text), let app = QuickRoute.firstApp(in: text, soFar: atPause, appNamed: AppControl.installedName), app != openedAhead else { return }
         if VoiceCheck.shared.isOn, !atPause, !isOwner {
             let id = utterance
             Task { if await VoiceCheck.shared.verdict(tap.samplesSoFar()) == .owner, id == utterance { openAhead(text, isOwner: true) } }

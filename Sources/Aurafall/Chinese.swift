@@ -68,6 +68,7 @@ enum Chinese {
         "Away mode is on. Close the lid when you go. Your Mac stays unlocked for Aurafall until someone touches it.": "离开模式已开启。离开时请合上盖子。在有人碰它之前，Mac 会一直为 Aurafall 保持解锁。",
         "Away mode is off.": "离开模式已关闭。",
         // About how it tells things
+        "You're welcome.": "不客气。", "Okay, forgotten.": "好的，已经忘掉了。",
         "Got it.": "知道了。", "Got it. I'm still waiting for a yes or a no.": "知道了。我还在等你回答“可以”或“取消”。",
         "This phone isn't paired with this Mac any more.": "这部手机已不再与这台 Mac 配对。",
         "This address doesn't belong to this Mac.": "这个地址不属于这台 Mac。",

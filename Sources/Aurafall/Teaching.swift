@@ -173,6 +173,13 @@ final class Teaching: ObservableObject {
         Agent.shared.restartWhenIdle()
     }
 
+    /// Takes a comment back, or counts it again. `words` are as the log of reactions kept them.
+    func set(_ words: String, isKept: Bool, request: String) {
+        let others = corrections.filter { Reaction.redacted($0.comment) != words }
+        corrections = isKept ? Array((others + [Correction(request: request, reply: "", comment: words)]).suffix(Self.keptCorrections)) : others
+        Agent.shared.restartWhenIdle()
+    }
+
     // MARK: Claude and storage
 
     /// One question to a fresh Claude, without tools.

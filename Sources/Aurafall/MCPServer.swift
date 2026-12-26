@@ -81,7 +81,7 @@ final class MCPServer {
         case "ping":
             return .success([:])
         case "tools/list":
-            return .success(["tools": Tools.definitions])
+            return .success(["tools": Tools.definitions + ReactionLog.shared.tools])
         case "tools/call":
             guard let name = params["name"] as? String else { return .failure(.invalid("missing tool name")) }
             guard await Agent.shared.mayAct() else {

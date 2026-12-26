@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await Parakeet.shared.loadIfDownloaded() }
         if VoiceCheck.shared.isOn { Task { await VoiceCheck.shared.load() } }
         Voice.shared.updateStandby()
+        ReactionLog.shared.applySetting()
         if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }
 

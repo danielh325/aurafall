@@ -142,7 +142,7 @@ final class Agent {
         }
         let past = historyOwed ? Self.pastConversation : nil
         let id = turn, target = stdin
-        let first = QuickRoute.firstApp(in: text, appNamed: AppControl.installedName), before = glance
+        let first = Self.firstApp(in: text), before = glance
         glance = nil
         let inChinese = early == nil && PhoneLink.shared.language == .zh ? Chinese.noteForClaude : nil   // a head start is always from the Mac's microphone
         let screenTask: Task<ToolResult?, Never>? = !look ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen() } : Task {
@@ -345,8 +345,10 @@ final class Agent {
 
     func openFirstApp(of text: String) {
         opening = nil
-        if let app = QuickRoute.firstApp(in: text, appNamed: AppControl.installedName) { startOpening(app) }
+        if let app = Self.firstApp(in: text) { startOpening(app) }
     }
+    /// Not where the user has said before that another app was meant.
+    private static func firstApp(in text: String) -> String? { ReactionLog.shared.knowsBetter(text) ? nil : QuickRoute.firstApp(in: text, appNamed: AppControl.installedName) }
 
     func startOpening(_ app: String) {
         opening = (app, Task {
@@ -499,7 +501,7 @@ final class Agent {
 
     private var launchedConfig = ""
     private var currentConfig: String {
-        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.customInstructions, Teaching.shared.instructions ?? ""].joined(separator: "|")
+        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.customInstructions, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
     }
 
     private func launch() throws {
@@ -517,6 +519,7 @@ final class Agent {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
         }
         if let taste = Teaching.shared.instructions { prompt += "\n\n" + taste }
+        if let learned = ReactionLog.shared.instructions { prompt += "\n\n" + learned }
         if !settings.memory.isEmpty {
             prompt += "\n\nWhat you remembered about the user in earlier sessions:\n\(settings.memory)"
         }
@@ -660,7 +663,7 @@ final class Agent {
                     if let id = block["id"] as? String, id == headStart?.id { headStart?.isComplete = true }
                     let short = name.replacingOccurrences(of: "mcp__aurafall__", with: "")
                     session.log("→ \(short)")
-                    if short != "remember" { callsInTurn += 1 }
+                    if short != "remember", short != ReactionLog.toolName { callsInTurn += 1 }
                     if told != nil, !Self.checks.contains(short) { told = nil; session.phase = .thinking }   // Claude is putting something right
                     if session.phase == .thinking { session.phase = .acting(Self.label(for: short)) }
                 }
