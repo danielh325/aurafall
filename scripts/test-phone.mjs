@@ -234,10 +234,30 @@ await saysYes.setViewportSize({ width: 780, height: 360 })
 await shoot(saysYes, "landscape")
 step("said yes aloud")
 
+const key = () => page.evaluate(() => localStorage.getItem("aurafall")), oldKey = await key()
+const openNewCode = async () => { await page.goto(`${base}/#pair=${await mac("code")}`); await page.waitForSelector("#open-app", { state: "visible" }) }
+await openNewCode()
+await page.click("#pair-form button")
+await one.until("doing", /ready/)
+assert.deepEqual([await key(), new URL(page.url()).hash, await mac("phones")], [oldKey, "", "2"])
+step("a paired browser offers a new code to the app, and leaves it alone")
+
 await mac("remove")
 for (const page of [one.page, two.page]) await page.waitForSelector("#pairing", { state: "visible", timeout: 10000 })
 assert.equal(await page.evaluate(() => localStorage.getItem("aurafall")), null)
 step("removed phones are out")
+
+await page.evaluate(old => localStorage.setItem("aurafall", old), oldKey)   // it was closed while the Mac removed it
+await openNewCode()
+await page.click("#pair-form button")
+await page.waitForFunction(() => !localStorage.getItem("aurafall"))
+await page.waitForSelector("#open-app", { state: "visible" })
+await page.click("#pair-form button")
+await one.until("doing", /ready/)
+assert.notEqual(await key(), oldKey)
+await mac("remove")
+await page.waitForSelector("#pairing", { state: "visible" })
+step("a removed browser can use the new code")
 
 const three = await phone("Hello.", iPhone)
 await three.page.goto(`${base}/#pair=${await mac("code")}`)
