@@ -206,7 +206,7 @@ final class Session: ObservableObject {
     private var isBusy: Bool { !isFree || Agent.shared.isChecking || !AgentJobs.shared.running.isEmpty }
 
     /// "No, that's wrong. Stop." counts too, but only while there is something to stop.
-    private func asksToStop(_ text: String) -> Bool {
+    func asksToStop(_ text: String) -> Bool {
         let lastSentence = text.split { ".!?".contains($0) }.last.map(String.init) ?? ""
         return Voice.isStopCommand(text) || (isBusy && Voice.isStopCommand(lastSentence))
     }

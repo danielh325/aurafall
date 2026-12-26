@@ -37,6 +37,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("voiceAutoSend") var voiceAutoSend = true
     @AppStorage("wakeByName") var wakeByName = false                 // the microphone stays on, so only if asked for
     @AppStorage("wakeName") var wakeName = WakeName.standard
+    @AppStorage("onlyMyVoice") var onlyMyVoice = false               // ignore requests from other voices
     @AppStorage("speakReplies") var speakReplies = true
     @AppStorage("voiceID") var voiceID = ""                          // empty = best installed voice
     @AppStorage("onboarded") var onboarded = false

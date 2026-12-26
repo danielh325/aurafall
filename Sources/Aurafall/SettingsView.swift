@@ -7,6 +7,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+            VoiceCheckSettings().tabItem { Label("My voice", systemImage: "person.wave.2") }
             AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }
             PermissionsView().padding().tabItem { Label("Permissions", systemImage: "lock.shield") }
             UsageView().tabItem { Label("Usage", systemImage: "chart.bar") }
