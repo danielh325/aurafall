@@ -1,1 +1,87 @@
 <!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Aurafall</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="description" content="Ask your Mac to do things, from anywhere.">
+<meta name="theme-color" content="#fff1d6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#170b06" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Aurafall">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+
+<main id="pairing" class="page" hidden>
+  <div class="mark" aria-hidden="true"><img class="halo" src="/halo.webp" alt=""><img class="cursor" src="/cursor.webp" alt=""></div>
+  <h1>Pair with your Mac</h1>
+  <p id="pair-text">On your Mac, open Aurafall’s Settings, choose Phone, and show a code. Scan it with this phone’s camera, or type it here.</p>
+  <ol id="install" hidden>
+    <li>Tap the Share button, then <b>Add to Home Screen</b>.</li>
+    <li>Open Aurafall from your Home Screen and pair it there.</li>
+  </ol>
+  <form id="pair-form">
+    <input id="code" class="glass" aria-label="Pairing code" placeholder="xxxxx-xxxxx" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="14">
+    <button class="main">Pair this phone</button>
+  </form>
+  <p id="pair-problem" class="problem" role="alert"></p>
+</main>
+
+<div id="talking" class="page" hidden>
+  <header>
+    <button id="mac" class="pill glass"><i></i><span id="mac-name"></span></button>
+  </header>
+
+  <main id="words">
+    <p id="heard" aria-live="polite"></p>
+    <p id="reply" aria-live="polite"></p>
+    <button id="again" class="pill glass" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5-.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>Play again</button>
+    <section id="confirm" class="card glass" aria-labelledby="confirm-title" hidden>
+      <h2 id="confirm-title">Should I go ahead?</h2>
+      <p id="confirm-what"></p>
+      <div class="pair"><button id="no" class="quiet">No</button><button id="yes" class="main">Yes</button></div>
+    </section>
+    <section id="trouble" class="card glass" role="alert" hidden>
+      <h2 id="trouble-title"></h2>
+      <p id="trouble-text"></p>
+      <div class="pair" id="trouble-choice" hidden><button id="drop" class="quiet">Forget it</button><button id="retry" class="main">Try again</button></div>
+    </section>
+  </main>
+
+  <footer>
+    <p id="doing" role="status"></p>
+    <div class="controls">
+      <button id="see" class="side"><span class="glass"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5.5h17v11h-17zM9 20h6m-3-3.5V20"/></svg></span>Screen</button>
+      <button id="talk" aria-label="Talk to your Mac" aria-describedby="hint">
+        <img class="halo" src="/halo.webp" alt=""><span class="disc glass"></span><img class="cursor" src="/cursor.webp" alt="">
+        <svg class="send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+      <button id="stop" class="side" disabled><span class="glass"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></span><b>Stop</b></button>
+    </div>
+    <p id="hint"></p>
+    <form id="type" class="glass">
+      <input id="text" aria-label="Type a request" placeholder="Or type it" autocomplete="off" enterkeyhint="send" maxlength="4000">
+      <button aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+    </form>
+  </footer>
+</div>
+
+<dialog id="screen" aria-label="Your Mac’s screen">
+  <div id="picture" tabindex="0" role="button" aria-label="Make it larger or smaller"><p id="screen-text" role="status"></p><img id="shot" alt="Your Mac’s screen right now" hidden></div>
+  <div class="pair"><button id="screen-close" class="quiet">Close</button><button id="screen-again" class="main">Look again</button></div>
+</dialog>
+
+<dialog id="about" class="card" aria-labelledby="about-title">
+  <h2 id="about-title"></h2>
+  <p>This phone can use your Mac from anywhere, as long as Tailscale is on here and your Mac is awake.</p>
+  <div class="pair"><button id="unpair" class="quiet">Unpair this phone</button><button id="about-close" class="main">Done</button></div>
+</dialog>
+
+</body>
+</html>

@@ -293,6 +293,9 @@ final class PhoneLink: ObservableObject {
         reply = (text, speech)
     }
 
+    /// "Should I go ahead?" has been answered, so it is no longer what the phone should show.
+    func questionIsOver() { reply = nil }
+
     /// A background agent has finished. That can wait until the phone has its reply to what it is asking right now.
     func tell(about job: AgentJob) {
         Task {
@@ -310,7 +313,7 @@ final class PhoneLink: ObservableObject {
     }
 
     private static let speechRate = 24_000
-    private static func kokoro() -> ((String) async throws -> [Float])? {
+    static func kokoro() -> ((String) async throws -> [Float])? {
         guard NaturalVoice.shared.state == .ready else { return nil }
         let id = NaturalVoice.id(chosen: AppSettings.shared.voiceID) ?? NaturalVoice.voices[0].id
         return { text in
@@ -337,7 +340,7 @@ final class PhoneLink: ObservableObject {
         case .thinking: phase = "thinking"
         case .acting: phase = "acting"
         case .asking(let what): (phase, question) = ("asking", what)
-        case .confirming(let what): (phase, waiting) = ("confirming", session.confirmID.map { ["id": $0.uuidString, "what": what] })
+        case .confirming(let what): (phase, label, waiting) = ("confirming", "Waiting for you", session.confirmID.map { ["id": $0.uuidString, "what": what] })
         case .paused: (phase, label) = ("paused", "Paused while someone uses your Mac")
         case .error: (phase, text) = ("error", reply?.text ?? session.reply)
         }

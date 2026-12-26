@@ -48,7 +48,7 @@ import Testing
 }
 
 /// Stands in for Tailscale's command line tool. What it prints is what the real one (1.106) does.
-@MainActor private final class PretendTailscale {
+@MainActor final class PretendTailscale {
     var state = "Running", hasHTTPS = true, serving = "{}\n", asked: [[String]] = []
     static let ours = #"{"TCP":{"443":{"HTTPS":true}},"Web":{"mac.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47615"}}}}}"#
 
@@ -119,7 +119,7 @@ import Testing
 // MARK: Over real sockets
 
 /// Sends exactly the bytes it is given, so it can misbehave as an attacker or a bad network would.
-private final class RawClient: @unchecked Sendable {
+final class RawClient: @unchecked Sendable {
     private let fd = socket(AF_INET, SOCK_STREAM, 0)
 
     init(port: UInt16) throws {
@@ -162,7 +162,7 @@ private final class RawClient: @unchecked Sendable {
     func answer(for seconds: Double = 5) async -> Answer { Answer(await read(for: seconds).data) }
 }
 
-private struct Answer {
+struct Answer {
     var status = 0, head = "", body = Data()
     init(_ data: Data) {
         guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return }
@@ -174,7 +174,7 @@ private struct Answer {
 }
 
 /// A Mac with a silent Claude and phones that can talk to it over real sockets.
-@MainActor private final class PhoneScene {
+@MainActor final class PhoneScene {
     let link = PhoneLink.shared, session = Session.shared, agent = Agent.shared, settings = AppSettings.shared
     private let silentClaude: URL, claudePath: String
     /// Everything that reached Claude or was done at once.

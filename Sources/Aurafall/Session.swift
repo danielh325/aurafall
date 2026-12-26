@@ -288,6 +288,7 @@ final class Session: ObservableObject {
         Hotkey.shared.setTabCaptured(false)
         guard let c = confirmContinuation else { return }
         (confirmContinuation, confirmID) = (nil, nil)
+        PhoneLink.shared.questionIsOver()
         phase = approved ? .acting("Continuing") : .thinking
         c.resume(returning: approved)
     }
