@@ -8,6 +8,8 @@ import Foundation
 @MainActor
 final class Away: ObservableObject {
     static let shared = Away(.real)
+    /// Then whoever speaks at the Mac isn't the user, and nobody there can call off a countdown. (Tests replace this.)
+    static var isUserGone = { ![.off, .here].contains(shared.phase) }
 
     enum Phase: Equatable {
         case off
@@ -96,6 +98,7 @@ final class Away: ObservableObject {
     func leave() {
         guard phase == .here else { return }
         phase = .gone
+        hw.handOver()
         quietUntil = hw.now().addingTimeInterval(Self.grace)
         cover(.black)
         guard hw.watchdog(.gone(owedBrightness)) else { return finish(.lostHold) }

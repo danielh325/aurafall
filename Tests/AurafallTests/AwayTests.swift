@@ -51,7 +51,7 @@ private final class PretendMacBook {
         },
         standInScreen: { self.standIn = $0 && self.standInWorks; return self.standIn },
         lock: { self.log.append("lock"); if self.lockedAt == nil, let wait = self.locksAfter { self.lockedAt = self.clock + wait } },
-        sleepDisplay: { self.log.append("display off") }, sleepMac: { self.log.append("sleep") }, stopWork: { self.log.append("stop work") },
+        sleepDisplay: { self.log.append("display off") }, sleepMac: { self.log.append("sleep") }, handOver: { self.log.append("hand over") }, stopWork: { self.log.append("stop work") },
         now: { self.clock }, wait: { await self.wait($0) })
 
     func wait(_ time: Duration) async {
@@ -76,8 +76,9 @@ private final class PretendMacBook {
     let mac = PretendMacBook()
     try mac.away.start()
     #expect(mac.away.phase == .here && mac.held && mac.cover == nil && mac.word == .here)
+    #expect(!mac.log.contains("hand over"))
     mac.close()
-    #expect(mac.away.phase == .gone && mac.cover == .black && mac.level == 0 && mac.word == .gone(0.7))
+    #expect(mac.away.phase == .gone && mac.cover == .black && mac.level == 0 && mac.word == .gone(0.7) && mac.log.contains("hand over"))
     mac.pass(3600)
     #expect(mac.away.isOn && mac.held)
     mac.open()

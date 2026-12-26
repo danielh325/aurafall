@@ -7,10 +7,10 @@ Work happens on the `ecosystem` branch. `main` stays the released version until 
 
 | # | Feature | Branch | Status |
 |---|---|---|---|
-| 1 | Phone link: the Mac serves a small web app to your own phones, paired by QR code | `eco/phone-link` | building |
+| 1 | Phone link: the Mac serves a small web app to your own phones, paired by QR code | `eco/phone-link` | in |
 | 2 | Android app: headset button, works with the screen off | `eco/android` | building |
-| 3 | Away mode: keeps working with the lid closed, locks when someone opens it | `eco/away` | building |
-| 4 | Only my voice: ignores requests from other people | `eco/voice-check` | building |
+| 3 | Away mode: keeps working with the lid closed, locks when someone opens it | `eco/away` | in |
+| 4 | Only my voice: ignores requests from other people | `eco/voice-check` | in |
 | 5 | Teach it: about 30 examples of what you want reported, and how briefly | `eco/teach` | next |
 | 6 | Cheaper, faster, more accurate requests | `eco/efficiency` | next |
 | 7 | Keeps the connection while you change networks (Tailscale, retries, no double runs) | in 1 and 2 | building |
@@ -61,6 +61,9 @@ Rules
   Saying or typing a plain "yes" or "no" answers it too; anything else counts as no and is then done as a new request.
 - Replies to a phone's request are spoken on that phone, not by the Mac. `reply` and `speech` always change together: get `/v1/speech/<id>` at once (it answers when the sound is ready),
   or if `speech` is null or that fails, read `reply` aloud on the phone. Long replies are only spoken up to about 600 characters. News from a background agent arrives the same way, later.
+- Once the user has left the Mac (away mode, screen black), the Mac ignores voices and says nothing aloud, and nothing goes ahead without a yes. The phone used last is then told
+  what comes of what was asked at the Mac, just as if it had asked itself.
+- With "Only my voice" on, a recording that clearly isn't the owner's gets `notYou`, unless it says "stop".
 - Only the phone that asked sees `heard`, `reply`, `question`, `confirm` and `speech`; for other phones they are null, and `phase` says whether the Mac is busy.
 
 ## Rules for the code
@@ -68,5 +71,5 @@ Rules
 - New features live in their own files; touch shared files (`Session`, `Voice`, `Agent`, `App`, `SettingsView`) with as few lines as possible. Each setting page is its own view.
 - Everything here is off until the user turns it on.
 - `VoiceCheck.shared.verdict(_ samples: [Float]) async -> Verdict` (`.owner`, `.someoneElse`, `.tooShort`, `.off`), 16 kHz mono, is the only way to ask who is speaking.
-- `Away.shared.isOn` says whether away mode is on.
+- `Away.shared.isOn` says whether away mode is on, and `Away.isUserGone()` whether the user has left. Anything that listens, speaks or goes ahead by itself at the Mac has to ask the second.
 - Each branch opens a pull request into `ecosystem` with its tests green and what was and wasn't checked.

@@ -183,7 +183,7 @@ struct Answer {
 /// A Mac with a silent Claude and phones that can talk to it over real sockets.
 @MainActor final class PhoneScene {
     let link = PhoneLink.shared, session = Session.shared, agent = Agent.shared, settings = AppSettings.shared
-    private let silentClaude: URL, claudePath: String, isScreenLocked = Voice.isScreenLocked
+    private let silentClaude: URL, claudePath: String, isScreenLocked = Voice.isScreenLocked, isUserGone = Away.isUserGone
     /// Everything that reached Claude or was done at once.
     var requests: [String] { session.transcript.filter { $0.hasPrefix("You: ") } }
 
@@ -197,6 +197,7 @@ struct Answer {
         Voice.isScreenLocked = { false }
         link.canHear = { true }
         link.hear = { _ in nil }
+        link.whose = { _ in .off }
         link.voice = { voice ? { text in [Float](repeating: 0.1, count: text.count) } : nil }
         _ = await link.tailscale.connect()   // so it knows the Mac's name
         try await link.open(port: 0)
@@ -206,7 +207,7 @@ struct Answer {
         link.close()
         link.phones.all.forEach { link.remove($0.id) }
         agent.interrupt(); Agent.clearHistory()
-        Voice.isScreenLocked = isScreenLocked
+        (Voice.isScreenLocked, Away.isUserGone) = (isScreenLocked, isUserGone)
         (settings.claudePath, settings.speakReplies, session.phase, session.reply, link.server.deadlines, PhoneLink.confirmSeconds) = (claudePath, true, .idle, nil, .init(), 120)
         try? FileManager.default.removeItem(at: silentClaude)
     }
@@ -439,6 +440,14 @@ extension SharedAgentTests {
         scene.claudeReplies("Private.")
         #expect(try await state(phone.token)["reply"] is NSNull)
 
+        // Until the user leaves the Mac: then the phone they used last is told what comes of it.
+        scene.session.submit("make a limerick")
+        scene.link.takeOver()
+        #expect(scene.link.origin == other.id)
+        scene.claudeReplies("There once was a Mac.")
+        #expect(try await state(other.token)["reply"] as? String == "There once was a Mac.")
+        #expect(try await state(phone.token)["reply"] is NSNull)
+
         // Without the natural voice, the phone reads the reply itself.
         scene.link.voice = { nil }
         _ = try await scene.say("make a sonnet", phone.token)
@@ -496,9 +505,27 @@ extension SharedAgentTests {
         _ = try await scene.say("delete it", phone.token)
         let silence = Task { await session.confirm("Delete it", seconds: 0.1) }
         #expect(await !silence.value)
-        // At the Mac it still goes ahead by itself.
+        // At the Mac it still goes ahead by itself, unless the user has left or leaves now.
         session.submit("make a haiku")
         #expect(await session.confirm("Send it", seconds: 0.2))
+        let left = Task { await session.confirm("Send it", seconds: 0.3) }
+        #expect(await AppControl.waitUntil(3) { session.confirmID != nil })
+        Away.isUserGone = { true }
+        #expect(await !left.value)
+        #expect(await !session.confirm("Send it", seconds: 0.1))
+    }
+
+    /// With "Only my voice" on. "Stop" counts from anyone, and in doubt it was the owner.
+    @MainActor @Test func aStrangersVoiceCanOnlyStop() async throws {
+        let scene = try await PhoneScene()
+        defer { scene.end() }
+        let token = try scene.pair().token, sound = Wave.encode([Float](repeating: 0.1, count: 1600), rate: 16_000)
+        for (said, who, status) in [("send it to everyone", VoiceCheck.Verdict.someoneElse, "notYou"), ("stop", .someoneElse, "stopped"), ("make a haiku", .tooShort, "accepted")] {
+            (scene.link.hear, scene.link.whose) = ({ _ in said }, { _ in who })
+            let answer = try await scene.ask("POST", "/v1/say", token, ["X-Request-ID": UUID().uuidString, "Content-Type": "audio/wav"], sound)
+            #expect(answer.json["status"] as? String == status, "\(said)")
+        }
+        #expect(scene.requests == ["You: make a haiku"])
     }
 
     @MainActor @Test func aRemovedPhoneIsOutAtOnce() async throws {

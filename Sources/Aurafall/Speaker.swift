@@ -20,7 +20,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     /// `here` is for the Mac itself, even if a phone asked last.
     func say(_ text: String?, here: Bool = false) {
         if !here, PhoneLink.shared.origin != nil { return PhoneLink.shared.say(text) }
-        guard AppSettings.shared.speakReplies, let text = text?.plainText, !text.isEmpty else { return }
+        guard AppSettings.shared.speakReplies, !Away.isUserGone(), let text = text?.plainText, !text.isEmpty else { return }
         if Session.shared.micOn, !Session.shared.input.isEmpty { return }   // never talk over the user
         stop()
         // shortcut: the mic is deaf while Aurafall talks, so "stop" can't be said over it. Listening anyway finds it at most 7 times in 12; that needs echo cancellation.

@@ -247,10 +247,10 @@ final class Session: ObservableObject {
     }
 
     /// Shows a countdown; resolves true when it elapses or the user taps Continue, false on Cancel.
-    /// Whoever asked by phone may not be looking, so then it takes a yes, and no answer is a no.
+    /// Whoever asked by phone may not be looking, and nobody is once the user has left, so then it takes a yes, and no answer is a no.
     func confirm(_ description: String, seconds: Double) async -> Bool {
         resolveConfirm(false)   // only one at a time
-        let needsYes = PhoneLink.shared.origin != nil, seconds = needsYes ? PhoneLink.confirmSeconds : seconds
+        let needsYes = PhoneLink.shared.origin != nil || Away.isUserGone(), seconds = needsYes ? PhoneLink.confirmSeconds : seconds
         (confirmLimit, confirmNeedsYes, confirmID) = (seconds, needsYes, UUID())
         phase = .confirming(description)
         confirmRemaining = seconds
@@ -264,7 +264,7 @@ final class Session: ObservableObject {
                 if Task.isCancelled { return }
                 self.confirmRemaining = max(0, self.confirmRemaining - 0.1)
             }
-            self?.resolveConfirm(!needsYes)
+            self?.resolveConfirm(!needsYes && !Away.isUserGone())
         }
         return await withCheckedContinuation { confirmContinuation = $0 }
     }

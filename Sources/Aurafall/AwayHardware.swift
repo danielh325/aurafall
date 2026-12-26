@@ -28,6 +28,8 @@ struct AwayHardware {
     var lock: () -> Void
     var sleepDisplay: () -> Void
     var sleepMac: () -> Void
+    /// Stops listening at the Mac, and tells the phone how the work goes on.
+    var handOver: () -> Void
     var stopWork: () -> Void
     var now: () -> Date
     var wait: (Duration) async -> Void
@@ -46,7 +48,7 @@ extension AwayHardware {
             listen: senses.start, stopListening: senses.stop, holdAwake: hold.set, watchdog: watchdog.tell,
             brightness: AwayCalls.brightness, setBrightness: AwayCalls.setBrightness, cover: covers.show, standInScreen: standIn.set,
             lock: AwayCalls.lock, sleepDisplay: AwayCalls.sleepDisplay, sleepMac: AwayCalls.sleepMac,
-            stopWork: { if Session.shared.isWorking { Session.shared.stop() } },
+            handOver: { Voice.shared.stop(); PhoneLink.shared.takeOver() }, stopWork: { if Session.shared.isWorking { Session.shared.stop() } },
             now: { Date() }, wait: { try? await Task.sleep(for: $0) })
     }()
 }

@@ -38,6 +38,7 @@ final class PhoneLink: ObservableObject {
 
     // Tests replace these.
     var hear: ([Float]) async -> String? = { await Parakeet.shared.transcribe($0) }
+    var whose: ([Float]) async -> VoiceCheck.Verdict = { await VoiceCheck.shared.verdict($0) }
     var canHear: () async -> Bool = { await Parakeet.shared.isLoaded(within: 15) }
     var voice: () -> ((String) async throws -> [Float])? = PhoneLink.kokoro
 
@@ -216,9 +217,10 @@ final class PhoneLink: ObservableObject {
         switch r.headers["content-type"]?.prefix(while: { $0 != ";" }).lowercased() {
         case "audio/wav":
             guard let samples = Wave.decode(r.body) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
-            // VOICE CHECK goes here (eco/voice-check): if await VoiceCheck.shared.verdict(samples) == .someoneElse { return .json(["status": "notYou", "heard": ""]) }
             guard await canHear() else { return .error(503, "Your Mac is still getting ready to understand speech. Try again in a minute, or type.") }
+            async let who = whose(samples)
             said = await hear(samples) ?? ""
+            if await who == .someoneElse, !Session.shared.asksToStop(said) { return .json(["status": "notYou", "heard": ""]) }
         case "application/json":
             guard let text = Self.object(r.body)?["text"] as? String, text.count <= Self.maxText else { return .error(400, "That text is missing or too long.") }
             said = text
@@ -296,6 +298,12 @@ final class PhoneLink: ObservableObject {
         reply = (text, speech)
     }
 
+    /// The user has left the Mac, so the phone they used last is told what comes of their last request, and asked for a yes.
+    func takeOver() {
+        guard origin == nil, server.isRunning else { return }
+        origin = phones.all.max { $0.lastUsed < $1.lastUsed }?.id
+    }
+
     /// "Should I go ahead?" has been answered, so it is no longer what the phone should show.
     func questionIsOver() { reply = nil }
 
@@ -348,9 +356,8 @@ final class PhoneLink: ObservableObject {
         case .error: (phase, text) = ("error", reply?.text ?? session.reply)
         }
         if !isMine, question != nil || waiting != nil { label = "Waiting for an answer at the Mac" }
-        let isAway = false   // AWAY MODE goes here (eco/away): Away.shared.isOn
         func mine(_ value: Any?) -> Any { isMine ? value ?? NSNull() : NSNull() }
-        return ["phase": phase, "label": label, "heard": mine(heard), "reply": mine(text), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": isAway]
+        return ["phase": phase, "label": label, "heard": mine(heard), "reply": mine(text), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isOn]
     }
 
     private func numbered(_ state: [String: Any]) -> [String: Any] {

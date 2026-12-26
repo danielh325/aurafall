@@ -187,7 +187,7 @@ final class Voice {
             for (start, samples) in isPause && near.start > AudioTap.onset ? [(0, heard), near] : [(0, heard)] {
                 let text = await Parakeet.shared.transcribe(samples)
                 guard !Task.isCancelled else { return }
-                guard let text, let rest = Self.name.rest(of: text), !Self.isScreenLocked() else { continue }
+                guard let text, let rest = Self.name.rest(of: text), !Self.isScreenLocked(), !Away.isUserGone() else { continue }
                 let who = await VoiceCheck.shared.verdict(near.samples)
                 guard !Task.isCancelled else { return }
                 if who == .someoneElse {
