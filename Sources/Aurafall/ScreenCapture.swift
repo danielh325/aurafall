@@ -47,7 +47,8 @@ final class ScreenCapture {
         }
         let content = try await shareableContent()
         let mouse = CGEvent(source: nil)?.location ?? .zero
-        guard let display = content.displays.first(where: { CGDisplayBounds($0.displayID).contains(mouse) }) ?? content.displays.first else {
+        let displays = content.displays.filter { AwayCalls.isReal($0.displayID) }
+        guard let display = displays.first(where: { CGDisplayBounds($0.displayID).contains(mouse) }) ?? displays.first ?? content.displays.first else {
             throw ToolError.failed("No display found")
         }
         // Hide our own bar/overlay so the model sees the user's real screen.
@@ -78,7 +79,9 @@ final class ScreenCapture {
     private func shareableContent() async throws -> SCShareableContent {
         // A password window that opened since the last look must not slip through the cache.
         let passwordsRunning = NSWorkspace.shared.runningApplications.contains { PasswordApps.matches($0.bundleIdentifier) }
-        if !passwordsRunning, let cached = cachedContent, Date().timeIntervalSince(cached.at) < Self.contentTTL { return cached.content }
+        // Closing the lid can swap one display for another.
+        if !passwordsRunning, let cached = cachedContent, Date().timeIntervalSince(cached.at) < Self.contentTTL,
+           cached.content.displays.allSatisfy({ CGDisplayIsOnline($0.displayID) != 0 }) { return cached.content }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         cachedContent = (content, Date())
         return content

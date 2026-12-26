@@ -8,6 +8,7 @@ struct SettingsView: View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }
+            AwaySettings().tabItem { Label("Away", systemImage: "figure.walk") }
             PermissionsView().padding().tabItem { Label("Permissions", systemImage: "lock.shield") }
             UsageView().tabItem { Label("Usage", systemImage: "chart.bar") }
         }

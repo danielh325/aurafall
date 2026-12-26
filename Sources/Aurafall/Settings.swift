@@ -44,6 +44,8 @@ final class AppSettings: ObservableObject {
     @AppStorage("memory") var memory = ""                            // notes the agent saved via `remember`
     @AppStorage("barAnchor") var barAnchor = "center"               // left | center | right (top of screen)
     @AppStorage("shortcut") var shortcutRaw = ShortcutPreset.controlSpace.rawValue
+    @AppStorage("awayHours") var awayHours: Double = 12
+    @AppStorage("awayBattery") var awayBattery = 20
     @AppStorage("usageWeekStart") var usageWeekStart: Double = 0
     @AppStorage("usageWeekSeconds") var usageWeekSeconds: Double = 0
     @AppStorage("usageWeekCost") var usageWeekCost: Double = 0

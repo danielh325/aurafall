@@ -9,6 +9,7 @@ enum QuickRoute: Equatable {
     case type(String)
     case clickHere(CGMouseButton, count: Int) // wherever the pointer is
     case otherWindow(app: String?)            // nil = the front app
+    case away(Bool)
 
     private static let sentientName = #"(?:os\s+)?senti(?:ent|ant|nel|nal)(?:\s+os)?"#
     private static let webEndings = "com|org|net|io|ai|dev|app|edu|gov|co|me|tv"
@@ -28,7 +29,7 @@ enum QuickRoute: Equatable {
         if let task = capture(#"^(?:(?:please|hey|ok)\s+)?(?:ask|tell|have|get|use)\s+"# + sentientName + #"\s+(?:to\s+)?(\S.*)$"#, whole)
             ?? capture("^" + sentientName + #"\s*[,:]\s*(\S.*)$"#, whole) { return .askSentient(task) }
         let s = core(whole)
-        return move(s, inBrowser: inBrowser, appNamed: appNamed) ?? input(s, lastScroll: lastScroll) ?? open(s, appNamed: appNamed)
+        return away(s) ?? move(s, inBrowser: inBrowser, appNamed: appNamed) ?? input(s, lastScroll: lastScroll) ?? open(s, appNamed: appNamed)
     }
 
     /// The request without the "hey, can you" and "please" around it.
@@ -73,6 +74,14 @@ enum QuickRoute: Equatable {
         if parts.count > 1 || soFar, let app = capture(#"^in\s+(?:the\s+)?(.+)$"#, first).flatMap(appNamed) { return app }
         return (capture(#"^in\s+(?:the\s+)?(\S+(?:\s+\S+){0,2}?)\s+(?:"# + doing + #")\b"#, first)
             ?? capture("^(?:" + doing + #")\b.*\sin\s+(?:the\s+)?(.+)$"#, first)).flatMap(appNamed)
+    }
+
+    private static func away(_ s: String) -> QuickRoute? {
+        let leaving = #"i(?:['’]?m|\s+am)\s+(?:leaving|heading\s+out|going\s+out|stepping\s+out)(?:\s+now)?"#, gone = #"i(?:['’]?m|\s+am)\s+(?:away|gone|out|back)"#
+        if matches("^(?:" + leaving + #"[\s,.;]+(?:(?:and|but|so)\s+)?(?:please\s+)?)?keep\s+(?:working|going|running)(?:\s+(?:while|until|till)\s+"# + gone + ")?$", s),
+           matches(leaving + "|" + gone, s) { return .away(true) }
+        guard let state = capture(#"^(?:turn|switch)\s+(on|off)\s+away\s+mode$"#, s) ?? capture(#"^(?:turn|switch)\s+away\s+mode\s+(on|off)$"#, s) else { return nil }
+        return .away(state.lowercased() == "on")
     }
 
     /// Keys, clicks and short typing, only when the whole request is that and nothing is left to work out.
@@ -202,11 +211,15 @@ enum QuickRoute: Equatable {
             return "Clicked."
         case .otherWindow(let app):
             return try await AppControl.otherWindow(of: try AppControl.find(app))
+        case .away(let on):
+            guard on else { Away.shared.end(); return "Away mode is off." }
+            try Away.shared.start()
+            return "Away mode is on. Close the lid when you go."
         }
     }
 
-    /// Sentient requests could be typed twice if Claude tried again; the rest are safe to repeat.
-    var claudeCanRetry: Bool { if case .askSentient = self { false } else { true } }
+    /// Sentient requests could be typed twice if Claude tried again, and only Aurafall itself can turn on away mode; the rest are safe to repeat.
+    var claudeCanRetry: Bool { switch self { case .askSentient, .away: false; default: true } }
 
     /// Scrolling and tabs show their own result; announcing each one would only slow down the next command.
     var isSpoken: Bool { switch self { case .scroll, .press, .type, .clickHere, .otherWindow: false; default: true } }
@@ -221,6 +234,7 @@ enum QuickRoute: Equatable {
         case .type: "Typing"
         case .clickHere: "Clicking"
         case .otherWindow: "Switching window"
+        case .away(let on): on ? "Turning on away mode" : "Turning off away mode"
         }
     }
 }
