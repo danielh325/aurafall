@@ -1,0 +1,112 @@
+<resources>
+    <!-- What the phone is doing. %1$s is this app's name unless noted. -->
+    <string name="status_listening">Listening</string>
+    <string name="status_no_connection">No connection. Trying again</string>
+    <string name="status_mac_not_ready">Your Mac isn\'t ready yet. Trying again</string>
+    <string name="status_sending">Sending</string>
+    <string name="status_confirm">Needs your yes or no</string>
+    <string name="status_question">Has a question for you</string>
+    <string name="status_error">Something went wrong</string>
+    <string name="status_working">Working</string>
+    <string name="status_looking">Looking for your Mac</string>
+    <string name="status_not_open">%1$s isn\'t open on your Mac</string>
+    <string name="status_ready">Ready</string>
+
+    <!-- Shown, and mostly also said aloud -->
+    <string name="pair_no_answer">Your Mac didn\'t answer. Check that Tailscale is on, here and on the Mac, and that %1$s is open.</string>
+    <string name="pair_not_stored">This phone couldn\'t store the connection safely. Restart it, then use a new code.</string>
+    <string name="unpair_no_answer">Removed here, but your Mac didn\'t answer. Remove this phone in %1$s\'s settings there too.</string>
+    <string name="removed">This phone was removed on your Mac. Pair it again to use it.</string>
+    <string name="unanswered">Your answer didn\'t reach your Mac, so it counts as no.</string>
+    <string name="allow_microphone">Allow the microphone first, in this app\'s permissions.</string>
+    <string name="heard_nothing">I didn\'t hear anything.</string>
+    <string name="yes_or_no_first">Answer yes or no first.</string>
+    <string name="too_long_ago">That was too long ago to send again. Please ask once more.</string>
+    <string name="mac_not_open">%1$s isn\'t open on your Mac.</string>
+    <string name="not_reached">That didn\'t reach your Mac.</string>
+    <string name="stopped">Stopped.</string>
+    <string name="not_you">That didn\'t sound like you, so I left it.</string>
+    <string name="not_caught">I didn\'t catch that.</string>
+    <string name="no_longer_waiting">That was no longer waiting for an answer.</string>
+    <string name="stop_not_reached">Stop didn\'t reach your Mac.</string>
+    <string name="sound_busy">Something else is using the sound right now.</string>
+    <string name="press_again">Press again to talk.</string>
+    <string name="no_voice_en">This phone can\'t read English aloud, so read it here. To change that, install an English voice in the phone\'s settings, under Text-to-speech.</string>
+    <string name="no_voice_zh">This phone can\'t read Chinese aloud, so read it here. To change that, install a Chinese voice in the phone\'s settings, under Text-to-speech.</string>
+
+    <!-- Notification -->
+    <string name="channel">Ready to talk</string>
+    <string name="hint_finish">Press again when you\'re done</string>
+    <string name="hint_talk">Press your headset button to talk</string>
+    <string name="talk">Talk</string>
+    <string name="stop">Stop</string>
+    <string name="turn_off">Turn off</string>
+    <string name="speak_english">Speak English</string>
+    <string name="speak_chinese">Speak Chinese</string>
+
+    <!-- Main screen -->
+    <string name="language">Language you speak</string>
+    <string name="english">English</string>
+    <string name="chinese">Chinese</string>
+    <string name="stop_everything">Stop everything</string>
+    <string name="connected">Connected</string>
+    <string name="not_connected">Not connected</string>
+    <string name="more">More</string>
+    <string name="help">Help</string>
+    <string name="remove_mac">Remove this Mac</string>
+    <string name="remove_title">Remove %1$s?</string>   <!-- the Mac's name -->
+    <string name="remove_text">This phone can\'t talk to it any more until you scan a new code.</string>
+    <string name="remove">Remove</string>
+    <string name="cancel">Cancel</string>
+    <string name="welcome">What should your Mac do?</string>
+    <string name="welcome_text">Press the button here or on your headphones, then say it. It also works while this phone is locked.</string>
+    <string name="you_said">You said: %1$s</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+    <string name="send_again">Send again</string>
+    <string name="finish_talking">Finish talking</string>
+    <string name="action_send">send</string>
+    <string name="action_talk">talk</string>
+    <string name="or_type">Or type it</string>
+    <string name="send">Send</string>
+
+    <!-- Pairing -->
+    <string name="pair_title">Connect to your Mac</string>
+    <string name="pair_step_1">Turn on Tailscale on this phone and on your Mac, with the same account.</string>
+    <string name="pair_step_2">On the Mac, open %1$s\'s Settings › Phone, switch it on and click “Show a code”.</string>
+    <string name="pair_step_3">Scan it with this phone\'s camera and choose “Open in the app”. Or copy the link without opening it, and paste it here.</string>
+    <string name="pair_link">Link from your Mac</string>
+    <string name="pair_once">The code works once, for 5 minutes.</string>
+    <string name="pair_wrong_link">This isn\'t a link from %1$s. It ends in #pair= and a code.</string>
+    <string name="pair_to">Connects to %1$s. Only go on if you just made this code yourself.</string>
+    <string name="pair_instead">Connects to %1$s instead of %2$s. Only go on if you just made this code yourself.</string>
+    <string name="paste">Paste</string>
+    <string name="connect">Connect</string>
+    <string name="connecting">Connecting</string>
+
+    <!-- Help -->
+    <string name="back">Back</string>
+    <string name="help_button">The headset button</string>
+    <string name="help_button_1">Press it once. Two soft notes mean it\'s listening. Stop talking, or press again, and it\'s sent.</string>
+    <string name="help_button_2">It belongs to the app that played sound last, so while music plays, it pauses the music. After that, open %1$s or tap Talk in its notification once.</string>
+    <string name="help_language">English or Chinese</string>
+    <string name="help_language_text">Before you talk, choose 中 or EN next to the big button. It stays that way until you change it, also for the headset button. While your Mac has nothing to do, you can change it in the notification too.</string>
+    <string name="help_pocket">It stops working in your pocket</string>
+    <string name="help_pocket_1">Some phones close apps to save battery. Allow %1$s and Tailscale to keep running:</string>
+    <string name="help_pocket_2">In both apps\' settings, open Battery and choose Unrestricted.</string>
+    <string name="settings_for">Settings for %1$s</string>   <!-- this app or Tailscale -->
+    <string name="autostart">Autostart</string>
+    <string name="help_mac">It can\'t find your Mac</string>
+    <string name="help_mac_text">Tailscale has to be on, here and on the Mac. The Mac has to be awake, with %1$s open.</string>
+    <string name="help_about">About %1$s</string>
+    <string name="help_about_text">%1$s is based on Aurafall by Eunchan (Daniel) Hwang, which is open source under the MIT license:</string>
+    <string name="brand_xiaomi">Xiaomi, Redmi, Poco</string>
+    <string name="brand_oppo">Oppo, OnePlus, Realme</string>
+    <string name="brand_vivo">Vivo, iQOO</string>
+    <string name="brand_huawei">Huawei</string>
+    <string name="brand_honor">Honor</string>
+    <string name="steps_xiaomi">Battery saver: No restrictions. Then switch on Autostart.</string>
+    <string name="steps_oppo">Battery usage: allow background activity and auto launch.</string>
+    <string name="steps_vivo">Battery: allow high background power use. Then switch on Autostart.</string>
+    <string name="steps_huawei">App launch: turn off “Manage automatically” and switch on all three options.</string>
+</resources>
