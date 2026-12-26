@@ -24,6 +24,9 @@ class Refused(val status: Int, message: String) : Exception(message)
 /** No answer yet. [why] is the Mac's own reason, e.g. that it is still getting ready; without one, Aurafall isn't open there. */
 class NotReady(val why: String?) : IOException(why ?: "${BuildConfig.NAME} isn't open on your Mac.")
 
+/** The Mac's screen as an image file. Without a [tag] the Mac is an older one that doesn't wait for changes. */
+class Picture(val tag: String?, val file: ByteArray)
+
 /** Something said to the Mac, perhaps in answer to [confirm]. Keeps its id for every try, so it never runs twice. */
 class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: Lang = Lang.EN) {
     val id = UUID.randomUUID().toString()
@@ -76,6 +79,12 @@ class Mac(private val address: String, private val token: String? = null) {
     suspend fun unpair() = call("POST", "/v1/unpair", left = 5_000) { }
     suspend fun speech(id: String): ByteArray = call("GET", "/v1/speech/$id", left = 15_000) { c -> c.inputStream.use { it.readBytes() } }
 
+    /** The next picture of the screen that isn't the one tagged [after], or null if nothing changes for a while. [view] is the same as long as somebody looks. */
+    suspend fun watch(view: String, after: String?): Picture? =
+        call("GET", "/v1/screen", headers = listOfNotNull("X-Live" to view, after?.let { "If-None-Match" to it }).toMap(), isKept = true) { c ->
+            if (c.responseCode == 204) null else Picture(c.getHeaderField("ETag"), c.inputStream.use { it.readBytes() })
+        }
+
     /** The Mac's state, now and after every change, until the connection ends. [onSign] is called for every sign of life. */
     fun events(onSign: () -> Unit): Flow<MacState> = channelFlow {
         call("GET", "/v1/events", left = SILENCE_MS) { c ->
@@ -101,12 +110,14 @@ class Mac(private val address: String, private val token: String? = null) {
 
     private suspend fun <T> call(
         method: String, path: String, type: String? = null, body: ByteArray = ByteArray(0), left: Long = ANSWER_MS, request: Request? = null,
-        read: (HttpURLConnection) -> T,
+        headers: Map<String, String> = emptyMap(), isKept: Boolean = false, read: (HttpURLConnection) -> T,
     ): T = coroutineScope {
         val c = URL(address + path).openConnection() as HttpURLConnection
         open += c
-        // Always a new connection: a kept one may have died with the last network, and finding that out takes longer than a handshake.
-        val hangUp = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { c.disconnect() } }
+        // Always a new connection: a kept one may have died with the last network, and finding that out takes longer than a handshake. Pictures of the
+        // screen are the exception, as they follow each other closely.
+        var mayStay = false
+        val hangUp = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { if (!mayStay) c.disconnect() } }
         try {
             withContext(Dispatchers.IO) {
                 c.requestMethod = method
@@ -117,6 +128,7 @@ class Mac(private val address: String, private val token: String? = null) {
                 c.setRequestProperty("Accept-Encoding", "identity")
                 token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
                 type?.let { c.setRequestProperty("Content-Type", it) }
+                headers.forEach(c::setRequestProperty)
                 request?.let {
                     c.setRequestProperty("X-Request-ID", it.id)
                     c.setRequestProperty("X-Language", it.lang.code)
@@ -128,7 +140,7 @@ class Mac(private val address: String, private val token: String? = null) {
                     c.outputStream.use { it.write(body) }
                 }
                 val status = c.responseCode
-                if (status in 200..299) return@withContext read(c)
+                if (status in 200..299) return@withContext read(c).also { mayStay = isKept }
                 val why = sentence(c) ?: throw NotReady(null)   // only the Mac gives a reason; without one this is Tailscale's answer
                 throw if (status >= 500 || status == 408) NotReady(why) else Refused(status, why)
             }

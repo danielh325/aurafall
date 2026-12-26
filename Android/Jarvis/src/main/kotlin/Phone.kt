@@ -18,15 +18,18 @@ import android.util.Log
 import android.view.KeyEvent
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -52,6 +55,7 @@ data class Ui(
     val isSpeaking: Boolean = false,
     val notice: String? = null,
     val unsent: Request? = null,
+    val canRepeat: Boolean = false,
 ) {
     /** Only then is the phone kept awake. */
     val needsPhoneAwake get() = isListening || isSending || isWaiting || isSpeaking
@@ -236,7 +240,11 @@ class Phone(private val context: Context) {
     private fun show(new: MacState) {
         val isExpected = narrator.waiting
         update { copy(state = new, isConnected = true) }
-        narrator.next(new)?.let { if (isExpected || sound.mayInterrupt) speak(it) }
+        narrator.next(new)?.let {
+            lastReply = it
+            if (isExpected || sound.mayInterrupt) speak(it)
+        }
+        update { copy(canRepeat = lastReply != null && lastReply?.text == new.reply && new.confirm == null) }
         waitForReply()
     }
 
@@ -275,6 +283,23 @@ class Phone(private val context: Context) {
                 update { copy(isListening = false, level = 0.0) }
             }
             if (pcm == null) tell(context.getString(R.string.heard_nothing)) else send(Request.spoken(pcm, confirm, language.value))
+        }
+    }
+
+    /** The big button goes down: talking starts at once, whether it is held or only tapped. True if it did. */
+    fun touch(): Boolean {
+        if (state.value.isListening) return false
+        press()
+        return state.value.isListening.also { sound.isHeld = it }
+    }
+
+    /** And up again. After a tap it goes on listening until the user has finished; held, or tapped the second time, it sends. */
+    fun letGo(hasStarted: Boolean, wasHeld: Boolean) {
+        sound.isHeld = false
+        if (hasStarted && !wasHeld || !state.value.isListening) return
+        scope.launch {
+            if (wasHeld) delay(TAIL_MS)   // people let go while they say the last word
+            sound.finishRecording()
         }
     }
 
@@ -401,6 +426,38 @@ class Phone(private val context: Context) {
         if (aloud) speak(Line(text, lang = Lang.written(text)))
     }
 
+    private var lastReply: Line? = null
+
+    /** Says the last reply once more, from the start. */
+    fun repeat() {
+        val line = lastReply ?: return
+        voice.cancelChildren()
+        speak(line)
+    }
+
+    /** Pictures of the Mac's screen for as long as somebody collects them, and why there is none at the moment. */
+    fun watch(): Flow<Watched> = flow {
+        val view = UUID.randomUUID().toString()
+        val pause = pauser()
+        var tag: String? = null
+        while (true) {
+            val mac = mac ?: return@flow
+            try {
+                val picture = mac.watch(view, tag) ?: continue
+                tag = picture.tag
+                emit(Watched(picture = picture))
+                if (tag == null) delay(1_000)
+            } catch (e: Refused) {
+                if (e.status == 401) return@flow forget(context.getString(R.string.removed))
+                return@flow emit(Watched(why = e.message, isOver = true))
+            } catch (e: IOException) {
+                val why = if (e is NotReady) e.why ?: context.getString(R.string.mac_not_open, BuildConfig.NAME) else context.getString(R.string.status_no_connection)
+                emit(Watched(why = why))
+                pause(2_000)
+            }
+        }
+    }
+
     private fun speak(line: Line) {
         val previous = speaking
         speaking = scope.launch(voice) {
@@ -431,8 +488,12 @@ class Phone(private val context: Context) {
         const val SETTLE_MS = 1_500L
         const val PATIENCE_MS = 600_000L
         const val SAME_PRESS_MS = 600L
+        const val TAIL_MS = 200L
     }
 }
+
+/** What the view of the Mac's screen has to show. */
+class Watched(val picture: Picture? = null, val why: String? = null, val isOver: Boolean = false)
 
 /** Keeps the processor and Wi-Fi on. The time limit is only a safety net. */
 private class Awake(context: Context) {

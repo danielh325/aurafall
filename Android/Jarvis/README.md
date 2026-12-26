@@ -2,7 +2,7 @@
 
 Jarvis is based on [Aurafall for Android](../archive/Aurafall/README.md) by Eunchan (Daniel) Hwang, open source under the [MIT license](../../LICENSE). It is a separate app with Chinese added. It has its own name and id, so both can be on one phone, and the original is kept in `Android/archive/Aurafall`.
 
-**Chinese needs a change on the Mac that isn't in this repository yet:** Aurafall doesn't read `X-Language`, so it hears Chinese recordings as English. English works the same as in Aurafall for Android.
+**For Chinese,** switch on **Understand Chinese** on the Mac, in **Settings › Phone**. The Mac needs a version that has that switch; an older one hears Chinese as English.
 
 Press the button on your headphones, say what your Mac should do, and hear what happened. It works while the phone is locked in your pocket.
 You need Android 10 or newer (12 or newer to use a Bluetooth headset's own microphone), and [Tailscale](https://tailscale.com) on the phone and the Mac.
@@ -33,6 +33,11 @@ HyperOS may warn about an app from outside its store, or refuse until its extra 
 Choose 中 or EN next to the big button before you talk. It starts with the phone's language, is remembered, and also applies to the headset button. While the Mac has nothing to do, the notification can change it too.
 It tells the Mac which language you speak or type (`X-Language` in `/v1/say`), and a request that is sent again keeps its language. The texts of the app follow the phone's language; sentences from the Mac appear as they come.
 The phone understands no speech itself. It only reads a reply aloud if the Mac sends no recording, and says so if it has no voice for that language.
+
+## See the Mac's screen
+
+The screen button at the top shows the Mac's screen as it changes, about once a second. Pinch or tap twice to zoom, tap once to hide the buttons, and turn the phone for a larger picture. You can talk, stop and say yes there too.
+It only runs while you look: leaving the app or locking the phone ends it, and nothing is stored. The Mac shows who is watching, with a Stop button, and leaves out password apps.
 
 ## Connect it
 
