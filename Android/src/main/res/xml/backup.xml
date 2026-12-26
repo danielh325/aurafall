@@ -1,0 +1,5 @@
+<!-- The token stays on this phone: nothing goes to the cloud or to a new phone. -->
+<data-extraction-rules>
+    <cloud-backup><exclude domain="root" path="." /><exclude domain="sharedpref" path="." /><exclude domain="file" path="." /></cloud-backup>
+    <device-transfer><exclude domain="root" path="." /><exclude domain="sharedpref" path="." /><exclude domain="file" path="." /></device-transfer>
+</data-extraction-rules>

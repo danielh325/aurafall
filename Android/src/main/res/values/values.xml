@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name" translatable="false">Aurafall</string>
+    <color name="ember">#C23E08</color>
+    <color name="icon_background">#FFF6EC</color>
+    <color name="window">#FFFAF7</color>
+    <style name="Aurafall" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+</resources>
