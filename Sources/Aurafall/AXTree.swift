@@ -78,6 +78,32 @@ enum AX {
 
     static func parent(_ el: AXUIElement) -> AXUIElement? { element(el, kAXParentAttribute) }
 
+    static func pid(_ el: AXUIElement) -> pid_t {
+        var pid: pid_t = 0
+        AXUIElementGetPid(el, &pid)
+        return pid
+    }
+
+    /// What can cut it off: the scrolling areas and pages around it, up to the window, sheet, popover or menu it is in.
+    static func surroundings(of el: AXUIElement) -> [AXUIElement] {
+        var around: [AXUIElement] = []
+        for el in sequence(first: el, next: parent).prefix(80) {
+            let role = string(el, kAXRoleAttribute) ?? "", floats = [kAXWindowRole, kAXSheetRole, kAXPopoverRole, kAXMenuRole].contains(role)
+            if floats || role == kAXScrollAreaRole || role == "AXWebArea" { around.append(el) }
+            if floats { break }
+        }
+        return around
+    }
+
+    /// The part of it that can be seen inside its surroundings; nil if its middle can't.
+    static func visibleFrame(_ el: AXUIElement, in around: [AXUIElement]) -> CGRect? {
+        guard let f = frame(el), f.width >= 1, f.height >= 1, let screen = Pointing.screens.first(where: { $0.whole.contains(f.center) })?.whole else { return nil }
+        // The page of a tab in the background still says where everything is, but no longer has a window.
+        if let last = around.last, string(last, kAXRoleAttribute) == kAXWindowRole, element(el, kAXWindowAttribute) == nil { return nil }
+        let seen = around.compactMap(frame).reduce(f.intersection(screen)) { $0.intersection($1) }
+        return seen.contains(f.center) ? seen : nil
+    }
+
     static func actions(_ el: AXUIElement) -> [String] {
         var names: CFArray?
         guard AXUIElementCopyActionNames(el, &names) == .success else { return [] }
@@ -168,16 +194,26 @@ enum AXTree {
     }
 
     /// The listed element with this number, re-read and checked against what the list said.
-    static func checked(_ index: Int) throws -> (info: UIElementInfo, element: AXUIElement) {
-        guard let entry = book[index] else {
+    static func checked(_ index: Int, mayHaveMoved: Bool = false) throws -> (info: UIElementInfo, element: AXUIElement) {
+        guard var entry = book[index] else {
             throw ToolError.invalid("No element #\(index) in the lists so far; call ui_tree again.")
         }
         AXUIElementSetMessagingTimeout(entry.element, 0.5)
         let now = AX.string(entry.element, kAXRoleAttribute) == nil ? nil : AX.info(entry.element)
+        if mayHaveMoved, let now { entry.info.frame = now.frame }
         if let why = UIElementCheck.changed(entry.info, now) {
             throw ToolError.invalid("stale_target: #\(index) \(entry.info.role) \"\(entry.info.name)\" \(why) since it was listed. Call ui_tree again and use the new index.")
         }
         return entry
+    }
+
+    /// What a user would call the thing at this point of the front window: the control rather than the picture or word in it.
+    static func element(at p: CGPoint) -> AXUIElement? {
+        guard AXIsProcessTrusted(), let app = try? AppControl.find(nil), !PasswordApps.matches(app.bundleIdentifier) else { return nil }
+        var found: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AX.app(app.processIdentifier, timeout: 0.5), Float(p.x), Float(p.y), &found) == .success, let found else { return nil }
+        let around = sequence(first: found) { AX.parent($0) }.prefix(4)
+        return around.first { UIElementRules.actionableRoles.contains(AX.string($0, kAXRoleAttribute) ?? "") } ?? found
     }
 
     /// Presses via AX (walking up to 4 parents for one that supports AXPress); returns the element's center in

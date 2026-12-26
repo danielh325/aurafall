@@ -154,8 +154,8 @@ enum AwayCalls {
 
     /// When Aurafall set the lid switch, or 0. Written down, because the switch outlives the app.
     static var heldSince: Double {
-        get { UserDefaults.standard.double(forKey: "awayHeldSince") }
-        set { UserDefaults.standard.set(newValue, forKey: "awayHeldSince") }
+        get { UserDefaults.app.double(forKey: "awayHeldSince") }
+        set { UserDefaults.app.set(newValue, forKey: "awayHeldSince") }
     }
 }
 
