@@ -113,7 +113,7 @@ final class AgentJobs: ObservableObject {
         return job
     }
 
-    private nonisolated static func readAll(_ pipe: Pipe) async -> String {
+    nonisolated static func readAll(_ pipe: Pipe) async -> String {
         await withCheckedContinuation { c in
             DispatchQueue.global().async { c.resume(returning: String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)) }
         }

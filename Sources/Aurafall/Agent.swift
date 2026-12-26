@@ -416,6 +416,13 @@ final class Agent {
         prewarm()
     }
 
+    /// New instructions need a fresh Claude; getting it ready now keeps the next request quick.
+    func restartWhenIdle() {
+        guard isRunning, !turnActive, early == nil, launchedConfig != currentConfig else { return }   // otherwise `send` does it
+        interrupt()
+        prewarm()
+    }
+
     /// Starts a fresh Claude (prewarmed) once history is large; facts worth keeping go through `remember`.
     func recycleIfLarge() {
         guard contextTokens > Self.contextRecycleTokens else { return }
@@ -463,7 +470,7 @@ final class Agent {
 
     private var launchedConfig = ""
     private var currentConfig: String {
-        AppSettings.shared.speedTier.rawValue + "|" + AppSettings.shared.customInstructions
+        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.customInstructions, Teaching.shared.instructions ?? ""].joined(separator: "|")
     }
 
     private func launch() throws {
@@ -480,6 +487,7 @@ final class Agent {
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
         }
+        if let taste = Teaching.shared.instructions { prompt += "\n\n" + taste }
         if !settings.memory.isEmpty {
             prompt += "\n\nWhat you remembered about the user in earlier sessions:\n\(settings.memory)"
         }

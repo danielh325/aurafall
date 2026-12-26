@@ -41,6 +41,8 @@ final class AppSettings: ObservableObject {
     @AppStorage("voiceID") var voiceID = ""                          // empty = best installed voice
     @AppStorage("onboarded") var onboarded = false
     @AppStorage("claudePath") var claudePath = ""
+    @AppStorage("reportGuide") var reportGuide = ""                  // how the user wants to be told things, learned by `Teaching`
+    @AppStorage("briefReplies") var briefReplies = Teaching.Brief.full.rawValue
     @AppStorage("memory") var memory = ""                            // notes the agent saved via `remember`
     @AppStorage("barAnchor") var barAnchor = "center"               // left | center | right (top of screen)
     @AppStorage("shortcut") var shortcutRaw = ShortcutPreset.controlSpace.rawValue
