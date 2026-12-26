@@ -132,7 +132,7 @@ struct QRCode: View {
         }
     }
 
-    static func image(_ text: String) -> CGImage? {
+    nonisolated static func image(_ text: String) -> CGImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"

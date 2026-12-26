@@ -117,7 +117,7 @@ import Testing
     #expect(PhoneLink.shortened("One. " + String(repeating: "x", count: 900)) == "One." && PhoneLink.shortened("Done") == "Done")
 }
 
-@MainActor @Test func phoneCamerasCanReadTheCode() throws {
+@Test func phoneCamerasCanReadTheCode() throws {
     let link = "https://a-mac-with-a-rather-long-name.example-tailnet.ts.net/#pair=abcdefghjk", code = CIImage(cgImage: try #require(QRCode.image(link)))
     let found = CIDetector(ofType: CIDetectorTypeQRCode, context: nil)?.features(in: code.transformed(by: .init(scaleX: 8, y: 8))).first as? CIQRCodeFeature
     #expect(found?.messageString == link)

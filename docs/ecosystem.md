@@ -47,7 +47,7 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 | `GET /v1/screen` | | the screen now, `image/jpeg`, password apps hidden |
 | `POST /v1/unpair` | | 204, forgets this phone |
 
-State is always complete, so a missed event never matters. `seq` only ever rises:
+State is always complete, so a missed event never matters. `seq` only ever rises, and `label` is ready to show ("Ready", "Opening Chrome", "Your Mac is locked"):
 
 ```json
 {"seq": 12, "phase": "idle|thinking|acting|asking|confirming|paused|error", "label": "Opening Chrome", "heard": "open chrome",
