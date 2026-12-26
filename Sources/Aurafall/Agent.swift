@@ -74,8 +74,9 @@ final class Agent {
     in one short sentence, e.g. "I emailed Sam and moved the meeting to three." Use two sentences (under 30 words) only if the task had several parts. \
     No URLs, file paths or symbols, and don't list the clicks you made. \
     Say it is done only if the latest result shows it; if something is still wrong, fix it or say so.
-    - When teaching or pointing something out, use annotate (circle/arrow + label) and show_text \
-    next to the element instead of clicking for the user. Clear old drawings when they're stale.
+    - When they ask where something is, how to do something here, what something on the screen is or what is wrong, show them: \
+    annotate it with done true, so your answer sits right next to it. Don't click it for them. Several places at once: one annotate \
+    for each in a do_steps with look false, and the short version as say.
     - If you need information only the user has (e.g. what an email should say), call ask_user.
     - ALWAYS call confirm_action right before: sending a message/email/post/comment, submitting a \
     purchase or payment, or permanently deleting files/data. If it returns cancelled, don't do it.
@@ -134,7 +135,10 @@ final class Agent {
         // Mid-turn, a new capture could remap the coordinates Claude is already using, so only look when idle.
         let look = !turnActive
         turnActive = true
-        if warming { warming = false; stopReply() }   // the user is quicker than the warm-up
+        if warming {   // the user is quicker than the warm-up
+            warming = false
+            if hasBegun { stopReply() }   // cancelled before that, Claude would forget the conversation so far too
+        }
         let past = historyOwed ? Self.pastConversation : nil
         let id = turn, target = stdin
         let first = QuickRoute.firstApp(in: text, appNamed: AppControl.installedName), before = glance
@@ -393,6 +397,7 @@ final class Agent {
     private static let cacheLife: TimeInterval = 55 * 60   // Claude keeps a conversation ready for an hour
     private var lastReply = Date.distantPast
     private(set) var warming = false
+    private var hasBegun = false   // Claude has said something since it was started
     private var historyOwed = true
 
     /// Starts Claude ahead of the first request and has it read its instructions, so the first request is as quick as later ones.
@@ -424,14 +429,14 @@ final class Agent {
     }
 
     /// Recent requests and replies, replayed into a fresh Claude so stop, recycle or relaunch keeps the thread.
-    static var history: [String] { UserDefaults.standard.stringArray(forKey: historyKey) ?? [] }
+    static var history: [String] { UserDefaults.app.stringArray(forKey: historyKey) ?? [] }
     static func record(_ turn: String) {
-        UserDefaults.standard.set(Array((history + [String(turn.prefix(400))]).suffix(historyLimit)), forKey: historyKey)
+        UserDefaults.app.set(Array((history + [String(turn.prefix(400))]).suffix(historyLimit)), forKey: historyKey)
     }
     private static var pastConversation: String? {
         history.isEmpty ? nil : "[Recent conversation, oldest first. It is context; follow-ups like \"do it again\" refer to it.\n\(history.joined(separator: "\n"))]"
     }
-    static func clearHistory() { UserDefaults.standard.removeObject(forKey: historyKey) }
+    static func clearHistory() { UserDefaults.app.removeObject(forKey: historyKey) }
 
     func interrupt() {
         forgetTurn()
@@ -501,7 +506,11 @@ final class Agent {
             "--system-prompt", prompt,          // replaces Claude Code's coding prompt: ~3k fewer tokens per request
         ]
         p.currentDirectoryURL = Self.workDir
-        p.environment = Self.cliEnvironment.merging(["MCP_TOOL_TIMEOUT": "900000"]) { $1 }   // ask_user / confirm_action wait on the human
+        p.environment = Self.cliEnvironment.merging([
+            "MCP_TOOL_TIMEOUT": "900000", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "900000",   // ask_user / confirm_action wait on the human
+            // When a connection dies, Claude Code would wait three minutes and then ten more. The first limit grows with what there is to upload.
+            "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "30000", "API_TIMEOUT_MS": "60000",
+        ]) { $1 }
 
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         p.standardInput = inPipe; p.standardOutput = outPipe; p.standardError = errPipe
@@ -515,6 +524,7 @@ final class Agent {
         stdin = inPipe.fileHandleForWriting
         lineBuffer = Data()
         stderrTail = ""
+        hasBegun = false
     }
 
     /// Passes on what a pipe delivers until it closes. A closed pipe left in place would call its handler nonstop and keep a CPU core busy.
@@ -552,6 +562,7 @@ final class Agent {
     // MARK: Stream parsing
 
     private func consume(_ data: Data) {
+        hasBegun = true
         lineBuffer.append(data)
         while let nl = lineBuffer.firstIndex(of: 0x0A) {
             let line = lineBuffer[lineBuffer.startIndex..<nl]
@@ -591,7 +602,10 @@ final class Agent {
         case "stream_event":
             guard let ev = e["event"] as? [String: Any] else { return }
             followSteps(ev)
-            if ev["type"] as? String == "message_start" { streamingText = "" }
+            if ev["type"] as? String == "message_start" {
+                streamingText = ""
+                if session.phase == Self.reconnecting { session.phase = .thinking }
+            }
             if let delta = ev["delta"] as? [String: Any], delta["type"] as? String == "text_delta", let t = delta["text"] as? String {
                 streamingText += t
                 if told == nil { session.reply = streamingText }
@@ -636,10 +650,13 @@ final class Agent {
             if let r = session.reply, !r.isEmpty { Self.record("Aurafall: \(r)") }
             Speaker.shared.say(session.reply)
             recycleIfLarge()
+        case "system" where e["subtype"] as? String == "api_retry":
+            if told == nil, turnActive { session.phase = Self.reconnecting }
         default:
             break
         }
     }
+    private static let reconnecting = Phase.acting("Reconnecting")
 
     static func label(for tool: String) -> String {
         switch tool {

@@ -33,7 +33,7 @@ Ask for something in plain language, and Aurafall clicks, types and scrolls to g
 - **Runs agents side by side:** up to four Claude Code or Codex jobs in the background.
 - **Works your other AIs:** asks ChatGPT or Claude in their own apps, answers Claude Code in your terminal, and passes answers between them.
 - **Listens:** talk instead of typing. Your speech is turned into text on your Mac, in about a tenth of a second.
-- **Shows you how:** draws arrows and circles on screen when you ask for help.
+- **Shows you where:** ask "where do I click to rename this?" and it draws around the place, with an arrow and a short note beside it. The drawing follows the page as it scrolls, and everything goes away by itself once you have had time to read it.
 
 ## Getting started
 
@@ -62,6 +62,8 @@ On first launch, click **Grant** next to Accessibility and Screen Recording. A s
 | Talk without touching it | Say "Hi Jarvis" to bring it up and "bye" to put it away. Off at first; switch it on and pick a name in **Settings › General › Wake by name** |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |
+| Keep a note on the screen longer | Rest the mouse on it |
+| Read the last reply again | Click the small speech bubble under the bar |
 | Take over | Move the mouse or type; Aurafall waits for you |
 
 Things to try:
@@ -70,7 +72,8 @@ Things to try:
 - `Have Claude fix the tests in ~/code/app, and ask Codex to review ~/code/site`
 - `Ask ChatGPT what this error means`
 - `Tell Claude Code to run the tests again`
-- `Circle the button that exports this file`
+- `Where do I click to export this?`
+- `Show me how to make a new repository here`
 - `Ask Sentient to plan my week` (experimental, needs the Sentient OS app)
 
 Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <kbd>,</kbd>). The default model is Sonnet; Opus is one click away.
