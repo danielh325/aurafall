@@ -46,6 +46,8 @@ class Sound(private val context: Context) {
 
     private val audio = context.getSystemService(AudioManager::class.java)
     @Volatile private var isFinished = false
+    /** While the button is held, only letting go ends the recording, not a pause to think. */
+    @Volatile var isHeld = false
 
     /** When headphones or a car last connected, in time since the phone started. */
     var connectedAt = -60_000L; private set
@@ -154,7 +156,9 @@ class Sound(private val context: Context) {
             for (i in 0 until count) { pcm.write(frame[i].toInt()); pcm.write(frame[i].toInt() shr 8) }
             val level = loudness(frame, count)
             onLevel(level)
-            when (end.hear(level)) {
+            val verdict = end.hear(level)
+            if (isHeld && !end.isFull) continue
+            when (verdict) {
                 EndOfSpeech.Verdict.LISTENING -> {}
                 EndOfSpeech.Verdict.FINISHED -> break
                 EndOfSpeech.Verdict.NOTHING -> return@withContext null

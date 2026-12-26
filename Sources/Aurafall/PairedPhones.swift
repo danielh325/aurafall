@@ -8,6 +8,8 @@ struct PairedPhone: Codable, Identifiable, Equatable {
     /// SHA-256 of the phone's token, which this Mac doesn't keep.
     let tokenHash: Data
     var lastUsed: Date
+    /// What it spoke last; nil until it has said something, and for phones paired before there was a choice.
+    var language: Language?
 }
 
 /// The phones that may control this Mac, and the code that lets one more in.
@@ -68,7 +70,13 @@ final class PairedPhones: ObservableObject {
 
     func noteUse(of id: UUID, now: Date = Date()) {
         guard let phone = all.first(where: { $0.id == id }), now.timeIntervalSince(phone.lastUsed) > Self.useNotedEvery else { return }
-        save(all.map { $0.id == id ? PairedPhone(id: id, name: $0.name, platform: $0.platform, tokenHash: $0.tokenHash, lastUsed: now) : $0 })
+        save(all.map { $0.id == id ? PairedPhone(id: id, name: $0.name, platform: $0.platform, tokenHash: $0.tokenHash, lastUsed: now, language: $0.language) : $0 })
+    }
+
+    func language(of id: UUID?) -> Language { all.first { $0.id == id }?.language ?? .en }
+    func noteLanguage(_ language: Language, of id: UUID) {
+        guard self.language(of: id) != language else { return }
+        save(all.map { var phone = $0; if phone.id == id { phone.language = language }; return phone })
     }
 
     func remove(_ id: UUID) { save(all.filter { $0.id != id }) }

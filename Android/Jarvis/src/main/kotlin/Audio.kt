@@ -32,6 +32,8 @@ class EndOfSpeech {
     private var speech = 0
     private var quiet = 0
     val heardSpeech get() = speech >= MIN_SPEECH_MS
+    /** The Mac takes no longer recordings. */
+    val isFull get() = total >= MAX_MS
 
     /** Takes the loudness of the next [FRAME_MS]. */
     fun hear(loudness: Double): Verdict {

@@ -153,12 +153,12 @@ final class PhoneServer {
             data.append(more)
             head = HTTPRequest.head(data)
             if data.count > Self.headLimit, (head?.end ?? .max) > Self.headLimit { return await refuse(connection, .error(431, "That request is too large.")) }
-            if head == nil, data.range(of: HTTPRequest.headEnd) != nil { return await refuse(connection, .error(400, "That isn't a request Aurafall understands.")) }
+            if head == nil, data.range(of: HTTPRequest.headEnd) != nil { return await refuse(connection, .error(400, AppName.put(in: "That isn't a request Aurafall understands."))) }
         }
         guard var (request, start) = head else { return }
         guard request.headers["transfer-encoding"] == nil else { return await refuse(connection, .error(411, "That request doesn't say how long it is.")) }
         let sent = request.headers["content-length"] ?? "0"
-        guard sent.allSatisfy(\.isASCII), sent.allSatisfy(\.isNumber), let length = Int(sent) else { return await refuse(connection, .error(400, "That isn't a request Aurafall understands.")) }
+        guard sent.allSatisfy(\.isASCII), sent.allSatisfy(\.isNumber), let length = Int(sent) else { return await refuse(connection, .error(400, AppName.put(in: "That isn't a request Aurafall understands."))) }
         switch admit(request, connection) {
         case .failure(let refusal): return await refuse(connection, refusal.answer)
         case .success(let limit): guard length <= limit else { return await refuse(connection, .error(413, "That is too long.")) }
@@ -195,7 +195,11 @@ enum PhoneApp {
     static func file(_ path: String) -> PhoneAnswer {
         guard let type = types[name(path)] else { return .error(404, "There is nothing here.") }
         do {
-            return PhoneAnswer(type: type, body: try Data(contentsOf: folder.appendingPathComponent(name(path))),
+            var body = try Data(contentsOf: folder.appendingPathComponent(name(path)))
+            if AppName.isRenamed, !type.hasPrefix("image/") {   // the page, and the link to the phone app, are this copy's
+                body = Data(AppName.put(in: String(decoding: body, as: UTF8.self)).replacingOccurrences(of: "aurafall://", with: AppName.scheme + "://").utf8)
+            }
+            return PhoneAnswer(type: type, body: body,
                                headers: ["Cache-Control": "no-cache", "Content-Security-Policy": policy, "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
                                          "Cross-Origin-Opener-Policy": "same-origin"])
         } catch {

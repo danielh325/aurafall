@@ -14,18 +14,20 @@ What it "hears" in a recording is set by the test, and so is trouble:
     curl -d 'phone'       localhost:47616/mock/yes       leave it to the phone what a spoken yes means ('mac': the Mac decides, the default)
     curl -d '10'          localhost:47616/mock/patience  seconds a confirmation waits before it counts as no (120)
     curl -d 'old'         localhost:47616/mock/lang      leave out "lang", like a Mac that doesn't know it yet ('new': back to normal)
+    curl -d 'still'       localhost:47616/mock/screen    the picture of the screen stops changing ('moving': the default; 'locked'; 'ended': Stop at the Mac)
 Words it knows: "send" asks for a yes, "ask" asks a question, "slow" takes 8 s, "silent" replies without a recording.
 In Chinese: 发, 问, 慢, 安静. It answers in the language of X-Language, English without one.
 Every request is printed as one line.
 """
-import io, json, math, queue, struct, threading, time, wave
+import io, json, math, queue, struct, threading, time, wave, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CODE, TOKEN = "Ab3dE6gH9k", "test-token"
 lock = threading.RLock()
 state = {"seq": 1, "phase": "idle", "label": "", "heard": "", "reply": None, "question": None, "confirm": None, "speech": None, "away": False, "lang": "en"}
 listeners, answers, streams = set(), {}, set()
-mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new"}
+mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new", "screen": "moving"}
+ended = set()
 
 CHINESE = {"Which Sam do you mean?": "你说的是哪个小王？", "Send this to Sam: “{}”": "发给小王：“{}”", "Should I go ahead? ": "可以继续吗？",
            "Sent.": "已发送。", "I didn't send it.": "没有发送。", "Chrome is open.": "Chrome 已打开。"}
@@ -51,6 +53,24 @@ def speech():
         w.setnchannels(1), w.setsampwidth(2), w.setframerate(24000)
         w.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(i / 24000 * 440 * 2 * math.pi))) for i in range(24000 * seconds)))
     return out.getvalue()
+
+
+def picture(step, wide=1600, high=1000):
+    """A desktop with a menu bar, two windows, and a bar that moves with every step."""
+    line = lambda *parts: b"\0" + b"".join(bytes(color) * count for color, count in parts)
+    desk, bar, paper, ink, coral = (38, 70, 110), (235, 235, 238), (250, 250, 250), (60, 60, 65), (255, 122, 80)
+    at = 60 + step * 40 % 600
+    rows = []
+    for y in range(high):
+        if y < 28: rows.append(line((bar, wide)))
+        elif 90 <= y < 760:
+            text = y % 26 < 9 and y > 150
+            left = [(ink, 520), (paper, 160)] if text else [(paper, 680)]
+            right = [(paper, at), (coral, 40), (paper, 640 - at)] if 300 <= y < 340 else [((225, 225, 230), 680)] if y < 125 else [(paper, 680)]
+            rows.append(line((desk, 80), *([((225, 225, 230), 680)] if y < 125 else left), (desk, 60), *right, (desk, 100)))
+        else: rows.append(line((desk, wide)))
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", wide, high, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"".join(rows), 1)) + chunk(b"IEND", b"")
 
 
 def work(heard, lang="en"):
@@ -110,7 +130,24 @@ class Mac(BaseHTTPRequestHandler):
         self.note("")
         if self.path == "/v1/state": return self.answer(200, shown())
         if self.path.startswith("/v1/speech/"): return self.answer(200, speech(), "audio/wav")
+        if self.path == "/v1/screen": return self.screen(self.headers.get("X-Live"), self.headers.get("If-None-Match"))
         self.answer(404, {"error": "Not found."})
+
+    def screen(self, view, tag):
+        if mock["screen"] == "ended": ended.add(view); mock["screen"] = "moving"
+        until = time.time() + 10
+        while time.time() < until:
+            if view in ended: return self.answer(409, {"error": "Somebody at your Mac ended this."})
+            if mock["screen"] == "locked": return self.answer(503, {"error": "Your Mac is locked"})
+            step = 7 if mock["screen"] == "still" else int(time.time() / 0.8)
+            if tag != f"t{step}":
+                data = picture(step)
+                self.send_response(200)
+                for name, value in {"Content-Type": "image/png", "ETag": f"t{step}", "Content-Length": len(data)}.items(): self.send_header(name, str(value))
+                self.end_headers()
+                return self.wfile.write(data)
+            time.sleep(0.2)
+        self.answer(204)
 
     def events(self):
         self.note("connected")

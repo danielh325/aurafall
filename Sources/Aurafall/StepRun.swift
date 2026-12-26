@@ -10,7 +10,7 @@ final class StepRun {
 
     init() { Tools.cameToFront = false }
 
-    private static let notInBatches: Set<String> = ["do_steps", "ask_user", "confirm_action", "start_agents", "agent_results", "ask_sentient"]
+    private static let notInBatches: Set<String> = ["do_steps", "ask_user", "confirm_action", "start_agents", "agent_results", "ask_sentient", ReactionLog.toolName]
 
     func add(_ steps: [[String: Any]]) {
         for step in steps {

@@ -89,6 +89,14 @@ enum Tools {
     ]
 
     static func call(_ name: String, _ args: [String: Any]) async -> ToolResult {
+        if name == ReactionLog.toolName { return ReactionLog.shared.learn(args) }
+        ReactionLog.shared.using(name, args)
+        let result = await attempt(name, args)
+        if result.isError { ReactionLog.shared.toolFailed() }
+        return result
+    }
+
+    private static func attempt(_ name: String, _ args: [String: Any]) async -> ToolResult {
         do {
             var result = try await dispatch(name, args)
             if name == "start_agents", !result.isError { result.text += Agent.shared.tell(args["say"]) }
@@ -164,6 +172,7 @@ enum Tools {
         case "show_text":
             return try await showText(a)
         case "remember":
+            if ReactionLog.shared.isOn, ReactionLog.isForbidden(try string(a, "note")) { throw ToolError.failed("This can't be remembered: asking first, permissions and passwords stay as they are. Tell the user so.") }
             let settings = AppSettings.shared
             settings.memory = String((settings.memory + "- " + (try string(a, "note")) + "\n").suffix(Self.memoryLimit))
             return ToolResult(text: "Remembered.")
@@ -177,12 +186,15 @@ enum Tools {
             return ToolResult(text: "Reply style updated.")
         case "ask_user":
             let answer = await session.ask(try string(a, "question"))
-            return ToolResult(text: "User answered: \(answer)")
+            return ToolResult(text: "User answered: \(answer)" + (PhoneLink.shared.language == .zh ? "\n" + Chinese.noteForClaude : ""))
         case "start_agents":
             let requests = try (a["agents"] as? [[String: Any]] ?? []).map(AgentJobs.validated)
             let coding = requests.filter { $0.folder != nil }
             if !coding.isEmpty {
-                let what = coding.map { "let \($0.kind.rawValue.capitalized) work in \($0.folder!.lastPathComponent): \($0.task.prefix(80))" }.joined(separator: "; ")
+                let what = coding.map {
+                    let who = $0.kind.rawValue.capitalized, folder = $0.folder!.lastPathComponent, task = $0.task.prefix(80)
+                    return PhoneLink.shared.language == .zh ? "让 \(who) 在 \(folder) 里工作：\(task)" : "let \(who) work in \(folder): \(task)"
+                }.joined(separator: "; ")
                 guard await session.confirm(what, seconds: AppSettings.shared.confirmSeconds) else { return ToolResult(text: "cancelled — the user stopped this. Nothing was started.", isError: true) }
                 session.phase = .acting("Starting agents")
             }
@@ -193,7 +205,7 @@ enum Tools {
             return ToolResult(text: await AgentJobs.shared.results(waitingUpTo: min(300, max(0, double(a["wait_seconds"]) ?? 0))))
         case "ask_sentient":
             let task = try string(a, "task")
-            guard await session.confirm("ask Sentient: \(task.prefix(120))", seconds: AppSettings.shared.confirmSeconds) else { return ToolResult(text: "cancelled by the user.") }
+            guard await session.confirm(Sentient.confirmation(task, PhoneLink.shared.language), seconds: AppSettings.shared.confirmSeconds) else { return ToolResult(text: "cancelled by the user.") }
             try await Sentient.ask(task)
             return try await actionResult("Typed the task into Sentient's Sidekick and pressed Return.")
         case "confirm_action":

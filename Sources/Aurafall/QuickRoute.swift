@@ -214,8 +214,25 @@ enum QuickRoute: Equatable {
         case .away(let on):
             guard on else { Away.shared.end(); return "Away mode is off." }
             try Away.shared.start()
-            return "Away mode is on. Close the lid when you go. Your Mac stays unlocked for Aurafall until someone touches it."
+            return "Away mode is on. Close the lid when you go. Your Mac stays unlocked for \(AppName.current) until someone touches it."
         }
+    }
+
+    /// What to ask first when a phone wants this: it starts, sends or runs something, which whoever holds the phone may not be able to see. nil: just do it.
+    func needsYes(_ language: Language) -> String? {
+        let isChinese = language == .zh
+        switch self {
+        case .askSentient(let task): return Sentient.confirmation(task, language)
+        case .press(let keys, _) where Self.isReturn(keys): return isChinese ? "在最前面的窗口里按 \(keys)" : "press \(keys) in the window in front"
+        case .type(let text) where text.contains(where: \.isNewline): return (isChinese ? "输入并按回车：" : "type this and press return: ") + text.prefix(120)
+        default: return nil
+        }
+    }
+    /// With any modifiers, as ⌘⏎ sends too; to a terminal ⌃M and ⌃J are the same key.
+    static func isReturn(_ keys: String) -> Bool {
+        let parts = keys.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let key = parts.last else { return false }
+        return KeyCodes.code(for: key) == KeyCodes.code(for: "return") || ["m", "j"].contains(key) && parts.dropLast().contains { KeyCodes.modifier($0) == .maskControl }
     }
 
     /// Sentient requests could be typed twice if Claude tried again, and only Aurafall itself can turn on away mode; the rest are safe to repeat.

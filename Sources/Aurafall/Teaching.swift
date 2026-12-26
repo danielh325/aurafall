@@ -161,12 +161,22 @@ final class Teaching: ObservableObject {
             #"^(?:that(?:'s| was| is) |it(?:'s| was) )?(?:way |much |a bit |a little )?too (?:long|short|wordy|detailed|vague|much (?:detail|talking|information))$"#,
             #"^(?:please )?(?:next time|from now on|in (?:the )?future)[, ]+(?:please |just |only |also |always )*(?:say|tell me|mention|don't (?:say|tell me|mention)|do not (?:say|tell me|mention)|never (?:say|mention)|skip the|leave out|be (?:brief|briefer|shorter|short|more (?:brief|concise|specific|detailed)))\b"#,
             #"^(?:please )?(?:say|tell me|mention|don't (?:say|tell me|mention)|be (?:brief|briefer|shorter|more (?:brief|concise|specific|detailed))|keep it (?:short|shorter|brief))\b.*\b(?:next time|from now on|in (?:the )?future)$"#,
+            #"^(?:这|这个|刚才)?(?:说得)?(?:太|有点)(?:长|短|啰嗦|详细|简单)了?$"#,
+            #"^(?:请)?(?:以后|下次)(?:请)?(?:只|别|不要|不用)?(?:说|告诉我|提)(?:得)?(?:短|简短|简单|详细|具体)(?:一)?(?:点|些)?$"#,
+            #"^(?:请)?(?:以后|下次)(?:请)?(?:只说|别说|不要说|不用说|别提|不要提).{1,30}$"#,
         ].contains { said.range(of: $0, options: .regularExpression) != nil }
     }
 
     /// Kept word for word, so it counts from the next request on. The next "Learn" works it into the guide.
     func correct(_ comment: String, request: String, reply: String) {
         corrections = Array((corrections + [Correction(request: String(request.prefix(200)), reply: String(reply.prefix(300)), comment: String(comment.prefix(200)))]).suffix(Self.keptCorrections))
+        Agent.shared.restartWhenIdle()
+    }
+
+    /// Takes a comment back, or counts it again. `words` are as the log of reactions kept them.
+    func set(_ words: String, isKept: Bool, request: String) {
+        let others = corrections.filter { Reaction.redacted($0.comment) != words }
+        corrections = isKept ? Array((others + [Correction(request: request, reply: "", comment: words)]).suffix(Self.keptCorrections)) : others
         Agent.shared.restartWhenIdle()
     }
 

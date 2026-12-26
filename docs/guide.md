@@ -56,6 +56,10 @@ Your phone and your Mac find each other through [Tailscale](https://tailscale.co
 
 Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked; **Leave it running** sees to that while you're out.
 
+**Chinese:** phone apps that offer it can also be used in Mandarin. Switch on **Understand Chinese** in **Settings › Phone** once. Your Mac then turns Chinese speech into text itself, with Apple's speech model, and answers in Simplified Chinese.
+
+**A copy of your own:** `AURAFALL_APP_NAME="Jarvis" AURAFALL_BUNDLE_ID="local.jarvis.app" ./scripts/bundle.sh` builds one under another name. Don't run both at once: they share the shortcut, Esc Esc and the phone connection.
+
 ## Safety and privacy
 
 - **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. With the Android app, whoever holds your locked phone can talk to your Mac with the headphones' button; **Only my voice** keeps most people out.

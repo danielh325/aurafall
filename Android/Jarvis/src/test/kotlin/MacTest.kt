@@ -112,3 +112,34 @@ class MacTest {
         }
     }
 }
+
+class WatchTest {
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply { executor = Executors.newCachedThreadPool() }
+    private val mac by lazy { Mac("http://127.0.0.1:${server.address.port}", "secret") }
+    @After fun tearDown() = server.stop(0)
+
+    @Test fun `asks for the next picture with the tag of the last, over one connection`() = runBlocking {
+        val seen = mutableListOf<Triple<String?, String?, Int>>()
+        server.createContext("/v1/screen") { e ->
+            seen += Triple(e.requestHeaders.getFirst("X-Live"), e.requestHeaders.getFirst("If-None-Match"), e.remoteAddress.port)
+            when (seen.size) {
+                1, 3 -> { e.responseHeaders.add("ETag", "t${seen.size}"); e.sendResponseHeaders(200, 3); e.responseBody.write(byteArrayOf(1, 2, seen.size.toByte())) }
+                2 -> e.sendResponseHeaders(204, -1)
+                4 -> """{"error":"Somebody at your Mac ended this."}""".let { e.sendResponseHeaders(409, it.length.toLong()); e.responseBody.write(it.toByteArray()) }
+                else -> """{"error":"Your Mac is locked"}""".let { e.sendResponseHeaders(503, it.length.toLong()); e.responseBody.write(it.toByteArray()) }
+            }
+            e.close()
+        }
+        server.start()
+        val first = mac.watch("view", null)!!
+        assertEquals("t1", first.tag)
+        assertEquals(3, first.file.size)
+        assertNull(mac.watch("view", first.tag))
+        assertEquals("t3", mac.watch("view", first.tag)!!.tag)
+        assertEquals("Somebody at your Mac ended this.", assertThrows(Refused::class.java) { runBlocking { mac.watch("view", "t3") } }.message)
+        assertEquals("Your Mac is locked", assertThrows(NotReady::class.java) { runBlocking { mac.watch("view", "t3") } }.why)
+        assertEquals(listOf(null, "t1", "t1", "t3", "t3"), seen.map { it.second })
+        assertTrue(seen.all { it.first == "view" })
+        assertEquals(1, seen.take(4).map { it.third }.distinct().size)
+    }
+}

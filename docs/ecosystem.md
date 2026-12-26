@@ -45,27 +45,38 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 | `POST /v1/confirm` | `{"id", "approve"}` | 204; 409 if it is no longer waiting |
 | `POST /v1/stop` | | 204 |
 | `GET /v1/screen` | | the screen now, `image/jpeg`, password apps hidden |
+| `GET /v1/screen` with `X-Live: <uuid>` and `If-None-Match: <ETag>` | | for following the screen: the next picture that differs, with its `ETag`; 204 if nothing changes for 10 s, then ask again; 409 if somebody at the Mac ended it. The UUID stays the same until the phone closes the view |
 | `POST /v1/unpair` | | 204, forgets this phone |
+
+`POST /v1/say` may also say which language the recording or text is in: `X-Language: zh` or `X-Language: en`. Without it, or with any other value, it is English.
 
 State is always complete, so a missed event never matters. `seq` only ever rises, and `label` is ready to show ("Ready", "Opening Chrome", "Your Mac is locked"):
 
 ```json
 {"seq": 12, "phase": "idle|thinking|acting|asking|confirming|paused|error", "label": "Opening Chrome", "heard": "open chrome",
- "reply": "Chrome is open.", "question": null, "confirm": {"id": "…", "what": "Send this to Sam"}, "speech": "id or null", "away": false}
+ "lang": "en", "reply": "Chrome is open.", "question": null, "confirm": {"id": "…", "what": "Send this to Sam"}, "speech": "id or null", "away": false}
 ```
 
 Rules
 - The same `X-Request-ID` never runs twice: the first answer is returned again (kept for 10 minutes). Phones retry with the same ID until they get an answer, for up to 2 minutes, then ask the user.
-- On an Android phone, the page first offers to hand the code to the app, with `aurafall://pair?host=<host>&code=<code>`.
+- On an Android phone, the page first offers to hand the code to the app, with `aurafall://pair?host=<host>&code=<code>`. A copy built under another name uses that name in small letters, such as `jarvis://`.
 - The pairing link is `https://<host>/#pair=<code>`: 10 letters and digits, valid 5 minutes, once, gone after 5 wrong tries. The Mac keeps only a SHA-256 of each device token.
 - For a request from a phone, `confirm_action` waits for a yes from the phone or the Mac, up to 2 minutes, then counts as no. It never goes ahead by itself.
+  That holds for everything until the Mac is done with it, also if someone at the Mac asks for something meanwhile. Then the Mac shows the question, and is where to answer it.
+  Asking Sentient, pressing return and typing several lines need a yes too when a phone asks for them directly.
   Saying or typing a plain "yes" or "no" answers it too; anything else counts as no and is then done as a new request.
 - Replies to a phone's request are spoken on that phone, not by the Mac. `reply` and `speech` always change together: get `/v1/speech/<id>` at once (it answers when the sound is ready),
   or if `speech` is null or that fails, read `reply` aloud on the phone. Long replies are only spoken up to about 600 characters. News from a background agent arrives the same way, later.
+- `lang` is the language the reply, question or confirmation on show is really written in, `zh` or `en`, for the phone's own voice to read it. A phone that doesn't find it assumes `en`.
+- A phone that last spoke Chinese gets `label` and the usual errors in Chinese too, and `question`, `reply` and `confirm` as far as Claude keeps to it. Chinese replies are only spoken up to about 200 characters, which takes as long as 600 in English.
+  Chinese speech is off on the Mac until **Understand Chinese** is switched on in Settings › Phone; until it is ready, recordings in Chinese get 503.
+- In Chinese, yes is 是, 是的, 好, 好的, 可以, 确认, 同意, 继续, 发送 or 批准; no is 不, 不是, 不要, 不行, 不可以, 取消, 算了 or 别发; stop is 停, 停下, 停止 or 停一下. Only as the whole text, apart from punctuation and spaces.
+  Clicks and knocks can be heard as 是 or 好, so those two only count when typed; spoken, the answer is `nothing` and the Mac keeps waiting.
 - Once the user has left the Mac (away mode, screen black), the Mac ignores voices and says nothing aloud, and nothing goes ahead without a yes. The phone used last is then told
   what comes of what was asked at the Mac, just as if it had asked itself.
-- With "Only my voice" on, a recording that clearly isn't the owner's gets `notYou`, unless it says "stop".
-- Only the phone that asked sees `heard`, `reply`, `question`, `confirm` and `speech`; for other phones they are null, and `phase` says whether the Mac is busy.
+- With "Only my voice" on, a recording that clearly isn't the owner's gets `notYou`, unless it says "stop", or "no" to a waiting confirmation.
+- "Too long" and the like while a confirmation waits is kept for later and answers nothing: the Mac keeps waiting.
+- Only the phone that asked sees `heard`, `lang`, `reply`, `question`, `confirm` and `speech`; for other phones they are null, and `phase` says whether the Mac is busy.
 
 ## Rules for the code
 

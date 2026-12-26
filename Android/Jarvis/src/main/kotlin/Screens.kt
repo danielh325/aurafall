@@ -1,11 +1,14 @@
 package local.aurafall.phone
 
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,11 +51,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,9 +65,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -71,6 +79,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -84,13 +94,25 @@ fun Aurafall(
     ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, onPaired: () -> Unit, onTalk: () -> Unit, onTurnOff: () -> Unit,
 ) {
     var showsHelp by rememberSaveable { mutableStateOf(false) }
+    var isWatching by rememberSaveable { mutableStateOf(false) }
+    Vibration(ui)
+    if (isWatching && ui.macName != null && link.isEmpty()) return Watching(ui, phone, onBack = { isWatching = false }, controls = {
+        Column(Modifier.padding(bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            OnPicture(LocalResources.current.let { texts -> ui.notice ?: ui.status { texts.getString(it, BuildConfig.NAME) } })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(56.dp))   // keeps the button in the middle
+                TalkButton(ui, phone, 64, onTalk)
+                StopButton(ui, phone::stop)
+            }
+        }
+    }) { ui.state?.confirm?.let { ConfirmCard(it, ui.state.lang, phone) } }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.safeDrawingPadding(), Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 600.dp).padding(horizontal = 20.dp)) {
                 when {
                     showsHelp -> Help { showsHelp = false }
                     ui.macName == null || link.isNotEmpty() -> Pair(ui, phone, link, onLink, onPaired) { showsHelp = true }
-                    else -> Talk(ui, phone, onTalk, onHelp = { showsHelp = true }, onTurnOff)
+                    else -> Talk(ui, phone, onTalk, onHelp = { showsHelp = true }, onTurnOff, onWatch = { isWatching = true })
                 }
             }
         }
@@ -101,24 +123,24 @@ fun Aurafall(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onHelp: () -> Unit, onTurnOff: () -> Unit) = BoxWithConstraints {
+private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onHelp: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
     val isLow = maxHeight < 480.dp
     Column(Modifier.fillMaxSize()) {
-        Header(ui, phone, onHelp, onTurnOff)
+        Header(ui, phone, onHelp, onTurnOff, onWatch)
         Conversation(ui, phone, Modifier.weight(1f))
         Text(LocalResources.current.let { texts -> ui.status { texts.getString(it, BuildConfig.NAME) } }, Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { if (!ui.isListening) liveRegion = LiveRegionMode.Polite },   // or TalkBack talks into the recording
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 2)
         val showsButton = !WindowInsets.isImeVisible
         if (showsButton && !isLow) Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
             LanguageSwitch(phone)   // as wide as Stop, which keeps the big button in the middle
-            TalkButton(ui, 112, onTalk)
+            TalkButton(ui, phone, 112, onTalk)
             StopButton(ui, phone::stop)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!showsButton || isLow) LanguageSwitch(phone, Modifier.padding(end = 8.dp, bottom = 8.dp))
             TypeField(phone::type, Modifier.weight(1f))
             if (showsButton && isLow) {
-                TalkButton(ui, 64, onTalk)
+                TalkButton(ui, phone, 64, onTalk)
                 StopButton(ui, phone::stop)
             }
         }
@@ -152,7 +174,7 @@ private fun StopButton(ui: Ui, onStop: () -> Unit) = Box(Modifier.size(56.dp)) {
 }
 
 @Composable
-private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onTurnOff: () -> Unit) {
+private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
     var showsMenu by remember { mutableStateOf(false) }
     var asksToRemove by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -165,6 +187,7 @@ private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onTurnOff: () -> Un
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }
+        IconButton(onWatch) { Icon(painterResource(R.drawable.ic_screen), stringResource(R.string.see_screen)) }
         Box {
             IconButton({ showsMenu = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more)) }
             DropdownMenu(showsMenu, { showsMenu = false }) {
@@ -200,22 +223,29 @@ private fun Conversation(ui: Ui, phone: Phone, modifier: Modifier) = Column(
         Text("“$it”", Modifier.clearAndSetSemantics { contentDescription = said },
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
     }
-    state?.confirm?.let { confirm ->
-        Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, shape = RoundedCornerShape(28.dp)) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(16.dp)) {
-                Text(Narrator.question(confirm, state.lang), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FilledTonalButton({ phone.decide(confirm, false) }, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(stringResource(R.string.no), style = MaterialTheme.typography.titleMedium) }
-                    Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }
-                }
-            }
-        }
-    }
+    state?.confirm?.let { ConfirmCard(it, state.lang, phone) }
     if (state?.confirm == null) {
         reply?.let {
             Text(it, style = if (it.length < 140) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge)
+            if (ui.canRepeat && !ui.isSpeaking && !ui.isListening) TextButton(phone::repeat) {
+                Icon(painterResource(R.drawable.ic_repeat), null, Modifier.size(20.dp))
+                Text(stringResource(R.string.play_again), Modifier.padding(start = 8.dp))
+            }
         }
         if (state?.phase == "thinking" || state?.phase == "acting") CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+    }
+}
+
+@Composable
+private fun ConfirmCard(confirm: Confirm, lang: Lang, phone: Phone) {
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, shape = RoundedCornerShape(28.dp)) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(16.dp)) {
+            Text(Narrator.question(confirm, lang), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalButton({ phone.decide(confirm, false) }, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(stringResource(R.string.no), style = MaterialTheme.typography.titleMedium) }
+                Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }
+            }
+        }
     }
 }
 
@@ -228,22 +258,49 @@ private fun Notice(text: String, onSendAgain: (() -> Unit)?) =
         }
     }
 
+/** Hold it, talk and let go; or tap it, talk, and it notices the end by itself. */
 @Composable
-private fun TalkButton(ui: Ui, size: Int, onTalk: () -> Unit) {
+private fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit) {
     val loudness by animateFloatAsState(if (ui.isListening) 1.08f + (ui.level / 4_000).coerceIn(0.0, 1.0).toFloat() * 0.3f else 1f, label = "halo")
     val label = stringResource(if (ui.isListening) R.string.finish_talking else R.string.talk)
+    val action = stringResource(if (ui.isListening) R.string.action_send else R.string.action_talk)
+    val ask by rememberUpdatedState(onAsk)
     Box(Modifier.size((size * 1.5f).dp), Alignment.Center) {
         Box(Modifier.size((size + 8).dp).scale(loudness).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), CircleShape))
         Box(
             Modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
-                .clickable(role = Role.Button, onClickLabel = stringResource(if (ui.isListening) R.string.action_send else R.string.action_talk), onClick = onTalk)
-                .semantics { contentDescription = label },
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown().consume()
+                        if (!phone.canRecord) {   // asks for the microphone, which takes the finger's attention
+                            waitForUpOrCancellation()
+                            return@awaitEachGesture ask()
+                        }
+                        val hasStarted = phone.touch()
+                        val isTap = withTimeoutOrNull(HOLD_MS) { awaitRelease() } != null
+                        if (!isTap) awaitRelease()
+                        phone.letGo(hasStarted, wasHeld = !isTap)
+                    }
+                }
+                .semantics { contentDescription = label; role = Role.Button; onClick(action) { ask(); true } },   // TalkBack and keyboards only click
             Alignment.Center,
         ) {
             Icon(painterResource(if (ui.isListening) R.drawable.ic_send else R.drawable.ic_mic), null,
                 Modifier.size((size * 0.4f).dp), tint = MaterialTheme.colorScheme.onPrimary)
         }
     }
+}
+private const val HOLD_MS = 350L
+
+/** Until the finger is up, also if it slides off the button. */
+private suspend fun AwaitPointerEventScope.awaitRelease() { do { val event = awaitPointerEvent(); event.changes.forEach { it.consume() } } while (event.changes.any { it.pressed }) }
+
+/** A short buzz when the microphone is really on, so the first word isn't lost. */
+@Composable
+private fun Vibration(ui: Ui) {
+    val view = LocalView.current
+    val hears = ui.isListening && ui.level > 0
+    LaunchedEffect(hears) { if (hears) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
 }
 
 @Composable

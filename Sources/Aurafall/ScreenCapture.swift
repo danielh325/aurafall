@@ -42,7 +42,7 @@ final class ScreenCapture {
     private(set) var mapping: ScreenMapping?
 
     /// A picture for the phone is sharper, and must not change what Claude's coordinates mean.
-    func capture(forPhone: Bool = false) async throws -> Screenshot {
+    func capture(forPhone: Bool = false, quality: Double = 0.7) async throws -> Screenshot {
         guard CGPreflightScreenCaptureAccess() else {
             throw ToolError.permission("Screen Recording permission is not granted. Ask the user to enable it in System Settings › Privacy & Security › Screen Recording.")
         }
@@ -65,7 +65,7 @@ final class ScreenCapture {
         config.showsCursor = true
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         let rep = NSBitmapImageRep(cgImage: image)
-        guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7]) else {
+        guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: quality]) else {
             throw ToolError.failed("Could not encode screenshot")
         }
         let map = ScreenMapping(displayBounds: bounds, imageSize: CGSize(width: image.width, height: image.height))

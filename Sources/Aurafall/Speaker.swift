@@ -25,7 +25,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         stop()
         // shortcut: the mic is deaf while Aurafall talks, so "stop" can't be said over it. Listening anyway finds it at most 7 times in 12; that needs echo cancellation.
         Voice.shared.setMuted(true)
-        guard let voice = NaturalVoice.id(chosen: AppSettings.shared.voiceID), NaturalVoice.shared.state == .ready else { return speakWithMacVoice(text) }
+        guard Language.of(text) == .en, let voice = NaturalVoice.id(chosen: AppSettings.shared.voiceID), NaturalVoice.shared.state == .ready else { return speakWithMacVoice(text) }
         playback = Task {
             do {
                 try await NaturalVoice.shared.play(text, voice: voice)
@@ -44,7 +44,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     private func speakWithMacVoice(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = Self.voice(chosen: AppSettings.shared.voiceID)
+        utterance.voice = (Language.of(text) == .zh ? ChineseVoice.macVoice : nil) ?? Self.voice(chosen: AppSettings.shared.voiceID)   // an English voice can't read Chinese
         current = utterance
         synthesizer.speak(utterance)
     }

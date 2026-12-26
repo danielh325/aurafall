@@ -43,12 +43,12 @@ extension AwayHardware {
             power: AwayCalls.power, heat: { ProcessInfo.processInfo.thermalState },
             cannotLock: {
                 if !Permissions.accessibility { return "Away mode needs Accessibility, so it notices when someone touches your Mac. Allow it in Settings › Permissions." }
-                return AwayCalls.lockScreen == nil ? "This version of macOS doesn't let Aurafall lock the screen, so away mode isn't safe here." : nil
+                return AwayCalls.lockScreen == nil ? "This version of macOS doesn't let \(AppName.current) lock the screen, so away mode isn't safe here." : nil
             },
             listen: senses.start, stopListening: senses.stop, holdAwake: hold.set, watchdog: watchdog.tell,
             brightness: AwayCalls.brightness, setBrightness: AwayCalls.setBrightness, cover: covers.show, standInScreen: standIn.set,
             lock: AwayCalls.lock, sleepDisplay: AwayCalls.sleepDisplay, sleepMac: AwayCalls.sleepMac,
-            handOver: { Voice.shared.stop(); PhoneLink.shared.takeOver() }, stopWork: { if Session.shared.isWorking { Session.shared.stop() } },
+            handOver: { Voice.shared.stop(); PhoneLink.shared.takeOver() }, stopWork: { if !Session.shared.isFree || Agent.shared.isAtWork { Session.shared.stop() } },
             now: { Date() }, wait: { try? await Task.sleep(for: $0) })
     }()
 }
@@ -169,7 +169,7 @@ final class AwakeHold {
     func set(_ on: Bool) -> Bool {
         if on {
             if activity == nil {
-                activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled], reason: "Aurafall away mode")
+                activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled], reason: "\(AppName.current) away mode")
                 AwayCalls.heldSince = Date().timeIntervalSince1970
             }
             return AwayCalls.setAwakeWhenClosed(true)
@@ -203,7 +203,7 @@ final class AwaySenses {
         observe(workspace, NSWorkspace.willSleepNotification, .slept)
         observe(workspace, NSWorkspace.didWakeNotification, .slept)
         guard all else { return nil }
-        guard listenToTouches(me) else { return "Couldn't watch for touches. Allow Aurafall under Accessibility in System Settings, then try again." }
+        guard listenToTouches(me) else { return "Couldn't watch for touches. Allow \(AppName.current) under Accessibility in System Settings, then try again." }
         let timer = Timer(timeInterval: Self.tickEvery, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tell?(.tick) } }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -337,7 +337,7 @@ final class StandInScreen {
               has("CGVirtualDisplayDescriptor", ["setQueue:", "setName:", "setMaxPixelsWide:", "setMaxPixelsHigh:", "setSizeInMillimeters:", "setVendorID:", "setProductID:", "setSerialNum:"]),
               let descriptor = (NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type)?.init(),
               let settings = (NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type)?.init() else { return nil }
-        descriptor.setValuesForKeys(["queue": DispatchQueue.main, "name": "Aurafall", "maxPixelsWide": points.width * scale, "maxPixelsHigh": points.height * scale,
+        descriptor.setValuesForKeys(["queue": DispatchQueue.main, "name": AppName.current, "maxPixelsWide": points.width * scale, "maxPixelsHigh": points.height * scale,
                                      "sizeInMillimeters": NSValue(size: CGSize(width: 302, height: 196)), "vendorID": vendor, "productID": 1, "serialNum": 1])
         settings.setValuesForKeys(["hiDPI": 1, "modes": [mode]])
         return (descriptor, settings)

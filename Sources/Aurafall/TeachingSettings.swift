@@ -18,7 +18,7 @@ struct TeachingSettings: View {
     private var overview: some View {
         Form {
             Section("How it reports back") {
-                Text("Show Aurafall what you like to hear, and how briefly. You get \(Situation.all.count) short situations and pick the answer you'd want, or say it your way. It takes about five minutes, and you can stop after \(Teaching.enoughLessons).")
+                Text("Show \(AppName.current) what you like to hear, and how briefly. You get \(Situation.all.count) short situations and pick the answer you'd want, or say it your way. It takes about five minutes, and you can stop after \(Teaching.enoughLessons).")
                     .foregroundStyle(.secondary)
                 if !teaching.lessons.isEmpty {
                     ProgressView(value: Double(teaching.lessons.count), total: Double(Situation.all.count)) {
@@ -65,6 +65,7 @@ struct TeachingSettings: View {
                         }
                 }
             }
+            ReactionSettings()
         }
         .formStyle(.grouped)
         .onDisappear { Agent.shared.restartWhenIdle() }   // the text may have been edited

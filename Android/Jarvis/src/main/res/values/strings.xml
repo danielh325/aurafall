@@ -59,7 +59,7 @@
     <string name="remove">Remove</string>
     <string name="cancel">Cancel</string>
     <string name="welcome">What should your Mac do?</string>
-    <string name="welcome_text">Press the button here or on your headphones, then say it. It also works while this phone is locked.</string>
+    <string name="welcome_text">Hold the button here while you talk, or tap it and just talk. The button on your headphones works too. It also works while this phone is locked.</string>
     <string name="you_said">You said: %1$s</string>
     <string name="yes">Yes</string>
     <string name="no">No</string>
@@ -69,6 +69,15 @@
     <string name="action_talk">talk</string>
     <string name="or_type">Or type it</string>
     <string name="send">Send</string>
+
+    <string name="play_again">Play again</string>
+
+    <!-- The Mac's screen -->
+    <string name="see_screen">See the Mac\'s screen</string>
+    <string name="screen_of">The screen of %1$s</string>   <!-- the Mac's name -->
+    <string name="screen_coming">Getting the picture</string>
+    <string name="look_again">Look again</string>
+    <string name="still_watching">Paused, as nobody touched this for 10 minutes.</string>
 
     <!-- Pairing -->
     <string name="pair_title">Connect to your Mac</string>

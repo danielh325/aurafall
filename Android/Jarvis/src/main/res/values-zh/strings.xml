@@ -55,7 +55,7 @@
     <string name="remove">移除</string>
     <string name="cancel">取消</string>
     <string name="welcome">想让 Mac 做什么？</string>
-    <string name="welcome_text">按这里或耳机上的按钮，然后说出来。手机锁屏时也能用。</string>
+    <string name="welcome_text">按住这里说话，或者点一下再说。耳机上的按钮也可以。手机锁屏时也能用。</string>
     <string name="you_said">你说：%1$s</string>
     <string name="yes">是</string>
     <string name="no">不</string>
@@ -65,6 +65,14 @@
     <string name="action_talk">说话</string>
     <string name="or_type">或者打字</string>
     <string name="send">发送</string>
+
+    <string name="play_again">重播</string>
+
+    <string name="see_screen">看 Mac 的屏幕</string>
+    <string name="screen_of">%1$s 的屏幕</string>
+    <string name="screen_coming">正在获取画面</string>
+    <string name="look_again">继续看</string>
+    <string name="still_watching">10 分钟没有操作，已暂停。</string>
 
     <string name="pair_title">连接你的 Mac</string>
     <string name="pair_step_1">在手机和 Mac 上打开 Tailscale，并登录同一个账号。</string>

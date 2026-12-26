@@ -21,7 +21,7 @@ struct AurafallApp: App {
         }
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Open Aurafall Bar") { BarController.shared.show() }
+                Button("Open \(AppName.current) Bar") { BarController.shared.show() }
             }
         }
     }
@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await Parakeet.shared.loadIfDownloaded() }
         if VoiceCheck.shared.isOn { Task { await VoiceCheck.shared.load() } }
         Voice.shared.updateStandby()
+        ReactionLog.shared.applySetting()
         if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }
 
@@ -76,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Open Aurafall Bar", action: #selector(openBar), keyEquivalent: "")
+        menu.addItem(withTitle: "Open \(AppName.current) Bar", action: #selector(openBar), keyEquivalent: "")
         menu.addItem(withTitle: "Stop", action: #selector(stopSession), keyEquivalent: "")
         menu.addItem(withTitle: "Leave it running", action: #selector(toggleAway), keyEquivalent: "").state = Away.shared.isOn ? .on : .off
         return menu

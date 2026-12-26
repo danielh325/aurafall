@@ -12,7 +12,7 @@ struct AwaySettings: View {
             Section {
                 Toggle("Leave it running while I'm away", isOn: Binding(get: { away.isOn }, set: { $0 ? turnOn() : away.end() }))
                     .disabled(check.isRunning)
-                Text("With the lid closed, your Mac stays awake and unlocked behind a black screen, so Aurafall can keep working for your phone. It can't use your apps on a locked Mac, and yours locks as soon as someone opens the lid or touches it.")
+                Text("With the lid closed, your Mac stays awake and unlocked behind a black screen, so \(AppName.current) can keep working for your phone. It can't use your apps on a locked Mac, and yours locks as soon as someone opens the lid or touches it.")
                     .font(.caption).foregroundStyle(.secondary)
                 if away.phase == .here { AwayHint(away: away) }
                 if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
@@ -94,11 +94,11 @@ struct LoginItem: View {
     @State private var problem: String?
 
     var body: some View {
-        Toggle("Start Aurafall at login", isOn: Binding(get: { status == .enabled || status == .requiresApproval }, set: set))
+        Toggle("Start \(AppName.current) at login", isOn: Binding(get: { status == .enabled || status == .requiresApproval }, set: set))
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in status = SMAppService.mainApp.status }
         if status == .requiresApproval {
             HStack {
-                Text("Waiting for your OK: switch on Aurafall in System Settings › General › Login Items.").font(.caption).foregroundStyle(.secondary)
+                Text("Waiting for your OK: switch on \(AppName.current) in System Settings › General › Login Items.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Open") { SMAppService.openSystemSettingsLoginItems() }
             }
@@ -132,7 +132,7 @@ struct AwaySign: View {
             .modifier(AwayChip())
         } else if let ended = away.ended, ended != seen, ended.why.isNews {
             HStack(spacing: 6) {
-                Text("Away mode ended at \(ended.at.formatted(date: .omitted, time: .shortened)) because \(ended.why.text).\(ended.locked ? " Your Mac was locked then, so Aurafall couldn't use your apps." : "")")
+                Text("Away mode ended at \(ended.at.formatted(date: .omitted, time: .shortened)) because \(ended.why.text).\(ended.locked ? " Your Mac was locked then, so \(AppName.current) couldn't use your apps." : "")")
                 Button { seen = ended } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }.help("Clear").accessibilityLabel("Clear")
             }
             .modifier(AwayChip())

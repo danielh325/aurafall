@@ -146,11 +146,11 @@ final class Voice {
         }
         standby = Task {
             guard await Self.requestAuthorization() else {
-                Session.shared.reply = "To hear its name, Aurafall needs Microphone and Speech Recognition access in System Settings › Privacy & Security."
+                Session.shared.reply = "To hear its name, \(AppName.current) needs Microphone and Speech Recognition access in System Settings › Privacy & Security."
                 return
             }
             guard await Parakeet.shared.load() else {
-                Session.shared.reply = "Couldn't get the speech model, so Aurafall can't listen for its name yet. Turn the setting off and on to try again."
+                Session.shared.reply = "Couldn't get the speech model, so \(AppName.current) can't listen for its name yet. Turn the setting off and on to try again."
                 return
             }
             await makePartials()?.cancel()   // the first one takes a second or two, which "Hi Jarvis" shouldn't
@@ -355,7 +355,7 @@ final class Voice {
     /// Brings the first app of a request to the front while the user is still saying the rest.
     /// `atPause`: the last word is complete, so "open Notes" will do; else something has to follow the name.
     private func openAhead(_ text: String, atPause: Bool = false, isOwner: Bool = false) {
-        guard Session.shared.isFree, let app = QuickRoute.firstApp(in: text, soFar: atPause, appNamed: AppControl.installedName), app != openedAhead else { return }
+        guard Session.shared.isFree, !ReactionLog.shared.knowsBetter(text), let app = QuickRoute.firstApp(in: text, soFar: atPause, appNamed: AppControl.installedName), app != openedAhead else { return }
         if VoiceCheck.shared.isOn, !atPause, !isOwner {
             let id = utterance
             Task { if await VoiceCheck.shared.verdict(tap.samplesSoFar()) == .owner, id == utterance { openAhead(text, isOwner: true) } }
@@ -400,10 +400,11 @@ final class Voice {
 
     /// Only "stop" and what people say around it, so "stop the music" is still a request.
     static func isStopCommand(_ text: String) -> Bool {
+        if Chinese.isStop(text) { return true }
         let said = words(text)
         return said.contains("stop") && said.allSatisfy(stopWords.contains) || said.count == 1 && ["stopped", "stops", "stock"].contains(said[0])   // a lone "stop", misheard
     }
-    private static let stopWords: Set<String> = ["stop", "it", "this", "that", "now", "please", "just", "ok", "okay", "no", "wait", "hey", "oh", "um", "uh", "aurafall",
+    private static let stopWords: Set<String> = ["stop", "it", "this", "that", "now", "please", "just", "ok", "okay", "no", "wait", "hey", "oh", "um", "uh", "aurafall", AppName.current.lowercased(),
                                                  "everything", "all", "right", "there", "here", "doing", "working", "talking", "what", "you're", "you", "are", "the", "task", "tasks"]
 
     static func requestAuthorization() async -> Bool {
