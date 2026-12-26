@@ -14,6 +14,7 @@ Work happens on the `ecosystem` branch. `main` stays the released version until 
 | 5 | Teach it: about 30 examples of what you want reported, and how briefly | `eco/teach` | next |
 | 6 | Cheaper, faster, more accurate requests | `eco/efficiency` | next |
 | 7 | Keeps the connection while you change networks (Tailscale, retries, no double runs) | in 1 and 2 | building |
+| 8 | Shows you where on the Mac's screen: arrows, boxes, circles and a note that goes away once read | `feat/pointing` | in |
 
 Not planned: storing the Mac password to unlock it, controlling the phone itself, an iPhone app from the App Store (the web app works there).
 
