@@ -33,7 +33,7 @@ Ask for something in plain language, and Aurafall clicks, types and scrolls to g
 - **Runs agents side by side:** up to four Claude Code or Codex jobs in the background.
 - **Works your other AIs:** asks ChatGPT or Claude in their own apps, answers Claude Code in your terminal, and passes answers between them.
 - **Listens:** talk instead of typing. Your speech is turned into text on your Mac, in about a tenth of a second.
-- **Works from your phone:** hold a button, say what you want, and hear the answer there. Off until you [set it up](#from-your-phone).
+- **Works from your phone:** hold a button, say what you want, and hear the answer there. On Android, the button on your headphones does it too, with the phone locked in your pocket. Off until you [set it up](#from-your-phone).
 - **Shows you where:** ask "where do I click to rename this?" and it draws around the place, with an arrow and a short note beside it. The drawing follows the page as it scrolls, and everything goes away by itself once you have had time to read it.
 
 ## Getting started
@@ -86,13 +86,13 @@ Your phone and your Mac find each other through [Tailscale](https://tailscale.co
 
 1. Install Tailscale on your Mac and your phone, and sign in to the same account on both.
 2. In Aurafall, open **Settings › Phone** and switch on **Use Aurafall from my phone**. If a **Turn on HTTPS** button appears, click it: phones only allow the microphone on a secure page. The certificate lists your Mac's Tailscale name publicly.
-3. Click **Show a code** and point your phone's camera at it. On an iPhone, add the page to your Home Screen first and pair it from there.
+3. Click **Show a code** and point your phone's camera at it. On an iPhone, add the page to your Home Screen first and pair it from there. On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](Android/README.md), which also works with the screen off.
 
 Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked.
 
 ## Safety and privacy
 
-- **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself.
+- **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. With the Android app, whoever holds your locked phone can talk to your Mac with the headphones' button; **Only my voice** keeps most people out.
 - **Screenshots go to Claude.** Most requests include one, so close anything private first.
 - **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
 - **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it starts with a greeting and the name. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name.
@@ -115,6 +115,7 @@ AURAFALL_E2E=1 swift test --filter e2e       # uses real Claude and Codex accoun
 AURAFALL_E2E=1 swift test --filter e2eVibeCoding   # 15 developer chains: real Claude, pretend Mac, with timings
 bunx playwright@1.65.2 install --only-shell chromium   # once, for the next one; needs Bun (https://bun.sh)
 AURAFALL_E2E=1 swift test --filter e2ePhoneApp     # the phone app in a headless browser with a fed microphone, no Claude
+AURAFALL_E2E=1 swift test --filter e2eAndroidApp   # the Android app's network code with the Mac's real server, no Claude
 ```
 
 ## Tech stack
@@ -127,6 +128,7 @@ Swift · SwiftUI · Swift Package Manager · Claude Code · FluidAudio (Kokoro, 
 Sources/Aurafall/     the app: bar, screen reading, control, agents and voice
 Tests/AurafallTests/  unit and end-to-end tests
 Phone/                the web app for phones: plain HTML, CSS and JavaScript
+Android/              the Android app: Kotlin and Compose
 scripts/bundle.sh     builds and signs Aurafall.app
 Assets/               logo and illustration
 ```
