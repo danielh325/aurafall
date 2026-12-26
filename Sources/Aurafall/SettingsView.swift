@@ -9,6 +9,7 @@ struct SettingsView: View {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }
             PhoneSettings().tabItem { Label("Phone", systemImage: "iphone") }
+            AwaySettings().tabItem { Label("Away", systemImage: "figure.walk") }
             PermissionsView().padding().tabItem { Label("Permissions", systemImage: "lock.shield") }
             UsageView().tabItem { Label("Usage", systemImage: "chart.bar") }
         }

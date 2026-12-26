@@ -151,6 +151,7 @@ struct BarView: View {
             }
             .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
             statusLabel
+            AwaySign()
             if !agents.jobs.isEmpty { AgentChips(agents: agents) }
             if case .confirming(let what) = session.phase {
                 ConfirmCard(description: what)
