@@ -38,6 +38,13 @@ struct GeneralSettings: View {
                 Stepper("\(Int(settings.confirmSeconds)) s before sending or deleting", value: $settings.confirmSeconds, in: 2...15)
             }
             Toggle("Send voice requests automatically when I pause", isOn: $settings.voiceAutoSend)
+            Section("Wake by name") {
+                Toggle("Listen for its name", isOn: $settings.wakeByName)
+                TextField("Name", text: $settings.wakeName, prompt: Text(WakeName.standard)).disabled(!settings.wakeByName)
+                Text("Say “Hi \(settings.wakeName.isEmpty ? WakeName.standard : settings.wakeName)” to open the bar and talk, and “bye” to put it away. The microphone stays on, so macOS shows its orange dot. Until it hears the name, nothing leaves this Mac or is kept.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .onChange(of: settings.wakeByName) { Voice.shared.updateStandby() }
             SpeechSettings()
             Section("Custom instructions") {
                 TextEditor(text: $settings.customInstructions)

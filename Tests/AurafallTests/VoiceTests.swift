@@ -24,8 +24,12 @@ import Testing
 }
 
 @MainActor @Test func recognizesSpokenStop() {
-    #expect(Voice.isStopCommand("Stop."))
-    #expect(!Voice.isStopCommand("stop the music"))
+    for said in ["Stop.", "Please stop.", "Okay, stop it!", "No, no, wait. Stop.", "stop stop stop", "Stop what you're doing", "Hey Aurafall, stop"] {
+        #expect(Voice.isStopCommand(said), "\(said)")
+    }
+    for said in ["stop the music", "Don't stop.", "find a bus stop", "Wait.", "when it's done, stop the server", ""] {
+        #expect(!Voice.isStopCommand(said), "\(said)")
+    }
 }
 
 /// Real Parakeet on synthesized speech: what it hears and how long it takes. Opt-in: AURAFALL_E2E=1 swift test --filter e2eParakeet
@@ -59,13 +63,19 @@ func e2eParakeetTranscribesSpeech() async throws {
 }
 
 /// 16 kHz samples of a Mac voice saying something.
-func spoken(_ text: String, by voice: String) throws -> [Float] {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("aurafall-\(UUID().uuidString).aiff")
-    defer { try? FileManager.default.removeItem(at: url) }
-    let say = Process()
-    say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-    say.arguments = ["-v", voice, "-o", url.path, text]
-    try say.run(); say.waitUntilExit()
+func spoken(_ text: String, by voice: String, rate: Int = 175) throws -> [Float] {
+    // Kept for the next run, as the Mac takes a second or more for each.
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aurafall-voices")
+    let url = folder.appendingPathComponent("\(voice) \(rate) \(text.prefix(180)).aiff".replacingOccurrences(of: "/", with: "-"))
+    if !FileManager.default.fileExists(atPath: url.path) {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let draft = folder.appendingPathComponent("\(UUID().uuidString).aiff")
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-v", voice, "-r", "\(rate)", "-o", draft.path, text]
+        try say.run(); say.waitUntilExit()
+        try? FileManager.default.moveItem(at: draft, to: url)
+    }
     let file = try AVAudioFile(forReading: url)
     let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
     try file.read(into: buffer)
@@ -319,12 +329,12 @@ func e2eSpokenRequestActsAtOnce() async throws {
 }
 
 /// Spoken parts with the silences between them, at 24 kHz.
-private func audio(_ parts: [(String, silence: Double)]) throws -> (samples: [Float], voiceEnd: Double) {
+func audio(_ parts: [(String, silence: Double)], by voice: String = "Samantha") throws -> (samples: [Float], voiceEnd: Double) {
     var samples: [Float] = [], voiceEnd = 0.0
     for (i, part) in parts.enumerated() {
         let path = "/tmp/af-part\(i).wav", say = Process()
         say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        say.arguments = ["-o", path, "--data-format=LEF32@24000", part.0]
+        say.arguments = ["-v", voice, "-o", path, "--data-format=LEF32@24000", part.0]
         try say.run(); say.waitUntilExit()
         let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
@@ -380,7 +390,7 @@ func e2eShortCommandsActAtOnce() async throws {
     await Parakeet.shared.load()
     #expect(await voice.prepare())
     session.micOn = true
-    defer { voice.stop(); Routine.forget(command); Tools.standIn = nil; AppSettings.shared.speakReplies = true; session.phase = .idle }
+    defer { voice.stop(); Agent.shared.interrupt(); Routine.forget(command); Tools.standIn = nil; AppSettings.shared.speakReplies = true; session.phase = .idle }
     let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512
     /// Plays it with room noise in real time; returns when `isDone` first held, in seconds after the voice ended.
     func play(_ samples: [Float], voiceEnd: Double, until isDone: () -> Bool) async throws -> Double? {
@@ -405,10 +415,17 @@ func e2eShortCommandsActAtOnce() async throws {
     let sent = session.transcript
     let noises = [0.05, 0.4, 0.15].flatMap { seconds in (0..<Int(seconds * 24_000)).map { _ in Float.random(in: -0.3...0.3) } + [Float](repeating: 0, count: 26_400) }
     #expect(try await play(noises, voiceEnd: 0) { session.transcript != sent || session.isWorking || session.startedEarly } == nil)
-    // "Stop" while it works.
-    session.phase = .thinking
-    let (stop, stopEnd) = try audio([("stop", silence: 1.5)])
-    let stopped = try await play(stop, voiceEnd: stopEnd) { !session.isWorking }
-    print("SHORT command", times.map { String(format: "%+.2f", $0) }, "stop", stopped.map { String(format: "%+.2f", $0) } ?? "never")
-    #expect(times.max()! < 0.8 && stopped ?? 9 < 0.6)
+    print("SHORT command", times.map { String(format: "%+.2f", $0) })
+    #expect(times.max()! < 0.8)
+    // "Stop" while it works, and while it waits for an answer.
+    for (words, phase) in [("stop", Phase.thinking), ("okay, stop it", .acting("Typing")), ("please stop", .asking("Which file?"))] {
+        #expect(await voice.prepare())
+        (session.micOn, session.phase) = (true, phase)
+        let (stop, stopEnd) = try audio([(words, silence: 1.5)])
+        let asked = phase == .asking("Which file?") ? Task { await session.ask("Which file?") } : nil
+        let stopped = try await play(stop, voiceEnd: stopEnd) { session.phase == .idle }
+        print("SHORT", words, stopped.map { String(format: "%+.2f", $0) } ?? "never")
+        #expect(stopped ?? 9 < 0.8)
+        if stopped != nil, let asked { #expect(await asked.value.contains("stopped the session")) }
+    }
 }

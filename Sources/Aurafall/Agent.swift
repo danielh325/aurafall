@@ -43,6 +43,10 @@ final class Agent {
     with say "Your server is running and open in Chrome." and again true
       several commands: type and wait for each in the same batch; ctrl+c stops a server
       Cursor or VS Code: cmd+p, type_text a file name, press_keys return; cmd+l for the AI chat, type_text, press_keys return
+      ask ChatGPT or Claude in its app: open_app ChatGPT, press_keys cmd+n, type_text the question with everything it needs, press_keys return, with say; \
+    only if a later step needs the answer: wait {until:"answer", seconds:90}. On its site browser_navigate first; a ?q= link isn't sent by itself
+      Claude Code in the terminal: to start it, type_text 'cd ~/code/app && claude "the task"'; if it is already open there, type_text the task, press_keys return. \
+    Escape interrupts it, /clear starts afresh. Its permission questions are the user's to answer: press return only if they said yes
       Slack: cmd+k, type_text the channel or person, press_keys return, type_text the message; confirm_action; press_keys return
       write something: open_app, press_keys cmd+n, type_text with ALL the text including line breaks
       fill a form: click the first field, type_text, press_keys tab, type_text, press_keys tab, type_text
@@ -60,7 +64,7 @@ final class Agent {
     - Never guess a wait: use wait with until, and don't check again what its output already showed. Told to commit or push, do it in one go. What the user tells you to do in an app they name, do in that app.
     - Run commands (tests, git, servers, installs) yourself in the terminal. If the request hangs on a result ("if it fails"), get that result first.
     - Writing or fixing code and questions for other AIs go to start_agents, not to a terminal or chat window, unless the user names one: they run at \
-    the same time in the background. Pass on what you have found out, such as the error. Give each a complete, self-contained task. Start independent jobs together in one call. \
+    the same time in the background. Pass on what you have found out, such as the error. Give each a complete, self-contained task, including preparation such as a new branch. Start independent jobs together in one call. \
     They can take minutes and the user hears when they finish, so reply as soon as they have started. Call agent_results only if the user \
     asked for something more that needs the answers (compare, combine, write them somewhere), after your other work.
     - Use ask_sentient only when the user asks for Sentient (Sentient OS, sometimes heard as "sentinel").

@@ -127,13 +127,19 @@ enum QuickRoute: Equatable {
             ("(?:" + go + #")?(?:the\s+)?(?:other|next)\s+tab|switch\s+tabs?"#, "ctrl+tab", "Next tab."),
             ("(?:" + go + #")?(?:the\s+)?(?:previous|last)\s+tab"#, "ctrl+shift+tab", "Previous tab."),
             (#"find(?:\s+(?:on|in)\s+(?:this|the)\s+page)?|(?:open|show)\s+(?:the\s+)?find(?:\s+bar)?"#, "cmd+f", "Opened find."),
-            (#"(?:open\s+)?(?:a\s+)?new\s+tab"#, "cmd+t", "New tab."),
+            (#"(?:open\s+)?(?:an?\s+|the\s+)?new\s+ta[bg]"#, "cmd+t", "New tab."),
             (#"go\s+back(?:\s+a\s+page)?|previous\s+page"#, "cmd+[", "Went back."),
             (#"go\s+forward(?:\s+a\s+page)?"#, "cmd+]", "Went forward."),
             (#"(?:refresh|reload)(?:\s+(?:the|this))?(?:\s+(?:page|tab))?"#, "cmd+r", "Reloaded."),
         ] where matches("^(?:\(pattern))$", s) { return .press(keys, done: done) }
         return nil
     }
+
+    private static let spelledNumbers: NumberFormatter = {
+        let f = NumberFormatter()
+        (f.locale, f.numberStyle) = (Locale(identifier: "en_US"), .spellOut)
+        return f
+    }()
 
     private static func open(_ s: String, appNamed: (String) -> String?) -> QuickRoute? {
         if let query = capture(#"^(?:search\s+(?:google|the\s+web|online)\s+for|google\s+search(?:\s+for)?)\s+(.+)$"#, s),
@@ -147,6 +153,9 @@ enum QuickRoute: Equatable {
         if let app = appNamed(raw) { return .openApp(app) }
         if let port = capture(#"^local\s?host(?:\s*:\s*|\s+(?:port\s+)?)?(\d{2,5})?$"#, raw, orEmpty: true) {
             return URL(string: "http://localhost" + (port.isEmpty ? "" : ":" + port)).map(QuickRoute.openURL)
+        }
+        if let said = capture(#"^local\s?host\s+(?:port\s+)?(\w+\s+thousand)$"#, raw), let port = spelledNumbers.number(from: said.lowercased()) {
+            return URL(string: "http://localhost:\(port)").map(QuickRoute.openURL)
         }
         if let site = sites[raw.lowercased()] { return URL(string: site).map(QuickRoute.openURL) }
         guard matches(#"^(?:https?://)?(?:[a-z0-9-]+\.)+(?:"# + webEndings + #")(?:/\S*)?$"#, raw) else { return nil }

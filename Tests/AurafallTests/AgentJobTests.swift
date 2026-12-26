@@ -154,7 +154,8 @@ func e2eAgentsCodeAndChatTogether() async throws {
 @MainActor @Test func pausesFitTheSentence() {
     #expect(Voice.pause(after: "Go to Chrome", instant: true) < 0.5)
     #expect(Voice.pause(after: "summarize this page.", instant: false) == 0.7)
-    for text in ["or other window for um", "open Notes and", "write an email to..."] { #expect(Voice.pause(after: text, instant: false) > 1.5) }
+    for text in ["ask ChatGPT what this means", "tell Claude Code yes", "tell Claude yes", "message Maya that I'm late", "open Notes", "undo that"] { #expect(Voice.pause(after: text, instant: false) == 0.7, "\(text)") }
+    for text in ["or other window for um", "open Notes and", "write an email to...", "Ask ChatGPT.", "Okay, tell Claude Code", "Tell Claude Code 2.", "Tell Claude Cog too.", "Open Cursor and ask Claude", "Commit it with the message", "Make a branch called"] { #expect(Voice.pause(after: text, instant: false) > 1.5) }
 }
 
 @MainActor @Test func otherWindowCyclesAndIsDescribed() {

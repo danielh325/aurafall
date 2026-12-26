@@ -119,6 +119,7 @@ final class ComputerControl {
 
     func type(_ text: String) async {
         for chunk in text.chunked(16) {
+            guard !Tools.isStopped else { return }
             let utf16 = Array(chunk.utf16)
             for keyDown in [true, false] {
                 let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown)

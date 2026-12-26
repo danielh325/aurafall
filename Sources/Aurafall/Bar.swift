@@ -19,7 +19,10 @@ final class BarController {
         isVisible ? hide() : show()
     }
 
-    func show() {
+    /// Shows the bar without taking the keyboard, for when nobody asked for it by hand. Tests have no app to show it in.
+    func reveal() { if NSApp != nil, !isVisible { show(focus: false) } }
+
+    func show(focus: Bool = true) {
         let front = NSWorkspace.shared.frontmostApplication
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApp = front }
         let panel = self.panel ?? makePanel()
@@ -28,7 +31,7 @@ final class BarController {
         Session.shared.isOpen = true
         panel.orderFrontRegardless()
         OverlayController.shared.refresh()
-        focusInput()
+        if focus { focusInput() }
         Agent.shared.prewarm()
     }
 

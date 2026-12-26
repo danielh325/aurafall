@@ -20,7 +20,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         guard AppSettings.shared.speakReplies, let text = text?.plainText, !text.isEmpty else { return }
         if Session.shared.micOn, !Session.shared.input.isEmpty { return }   // never talk over the user
         stop()
-        // shortcut: the mic is deaf while Aurafall talks, so "stop" can't be said over it; add echo cancellation if replies get long.
+        // shortcut: the mic is deaf while Aurafall talks, so "stop" can't be said over it. Listening anyway finds it at most 7 times in 12; that needs echo cancellation.
         Voice.shared.setMuted(true)
         guard let voice = NaturalVoice.id(chosen: AppSettings.shared.voiceID), NaturalVoice.shared.state == .ready else { return speakWithMacVoice(text) }
         playback = Task {

@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Self.needsSetup { showOnboarding() } else { BarController.shared.show() }
         Speaker.shared.warmUp()
         Task { await Parakeet.shared.loadIfDownloaded() }
+        Voice.shared.updateStandby()
     }
 
     /// The access page opens on every launch until Screen Recording and Accessibility are granted.

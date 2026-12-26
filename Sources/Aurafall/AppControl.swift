@@ -172,10 +172,14 @@ enum AppControl {
         return bestName(name, among: regularApps().compactMap(\.localizedName) + onDisk)
     }
 
-    /// The exact name, else the only one ending in that word ("chrome" → "Google Chrome").
+    private static let nicknames = ["vscode": "visualstudiocode"]
+    private static func joined(_ name: String) -> String { name.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+    /// The exact name, give or take spaces ("chat GPT"), else the only one ending in that word ("chrome" → "Google Chrome").
     static func bestName(_ name: String, among names: [String]) -> String? {
-        let q = name.lowercased()
+        let q = name.lowercased(), said = joined(q)
         if let exact = names.first(where: { $0.lowercased() == q }) { return exact }
+        if !said.isEmpty, let same = names.first(where: { joined($0) == (nicknames[said] ?? said) }) { return same }
         let endings = Set(names.filter { $0.lowercased().hasSuffix(" " + q) })
         return endings.count == 1 ? endings.first : nil
     }

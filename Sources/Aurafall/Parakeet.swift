@@ -49,7 +49,7 @@ actor Parakeet {
         guard !samples.isEmpty else { return nil }
         do {
             let text = try await Self.text(samples + [Float](repeating: 0, count: max(0, Self.shortest - samples.count)), model)
-            return text.isEmpty ? nil : text
+            return text.isEmpty ? nil : HeardNames.correct(text)
         } catch {
             NSLog("Aurafall voice: Parakeet error: \(error)")
             return nil

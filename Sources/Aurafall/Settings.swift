@@ -35,6 +35,8 @@ final class AppSettings: ObservableObject {
     @AppStorage("replyBackground") var replyBackgroundHex = ""      // empty = glass
     @AppStorage("replyText") var replyTextHex = ""                  // empty = primary
     @AppStorage("voiceAutoSend") var voiceAutoSend = true
+    @AppStorage("wakeByName") var wakeByName = false                 // the microphone stays on, so only if asked for
+    @AppStorage("wakeName") var wakeName = WakeName.standard
     @AppStorage("speakReplies") var speakReplies = true
     @AppStorage("voiceID") var voiceID = ""                          // empty = best installed voice
     @AppStorage("onboarded") var onboarded = false

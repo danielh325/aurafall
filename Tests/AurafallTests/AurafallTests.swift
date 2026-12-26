@@ -365,6 +365,25 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         #expect(settings.memory.count == Tools.memoryLimit)
     }
 
+    @MainActor @Test func waitsForWhatAnotherAISays() async {
+        let mac = PretendMac()
+        Tools.standIn = { await mac.run($0, $1) }
+        defer { Tools.standIn = nil; Tools.lastTyped = nil }
+        func steps(_ steps: (String, [String: Any])...) async -> ToolResult { await Tools.call("do_steps", ["look": false, "steps": steps.map { ["tool": $0.0, "args": $0.1] }]) }
+        let answer = ("wait", ["until": "answer", "seconds": 30] as [String: Any]), enter = ("press_keys", ["keys": "return"] as [String: Any])
+        var start = Date()
+        let asked = await steps(("open_app", ["name": "ChatGPT"]), ("press_keys", ["keys": "cmd+n"]), ("type_text", ["text": "three names for a habit app"]), enter, answer)
+        #expect(asked.text.contains("Streakly") && Date().timeIntervalSince(start) < 8, "\(asked.text)")
+        start = Date()
+        let session = await steps(("open_app", ["name": "Terminal"]), ("type_text", ["text": "claude \"why is the cart total wrong\""]), enter, answer)
+        #expect(session.text.contains("qty") && mac.shell.claude?.asked.count == 1 && Date().timeIntervalSince(start) < 9, "\(session.text)")
+        // Words that never come don't hold everything up.
+        (start, mac.front, Tools.lastTyped) = (Date(), "Google Chrome", nil)
+        let never = await steps(("wait", ["until": "no such words", "seconds": 15]))
+        #expect(never.isError && Date().timeIntervalSince(start) < 5, "\(never.text)")
+        #expect(WaitRule.isAnswering("Stop streaming") && WaitRule.isAnswering("Attach\nStop \nSend") && WaitRule.isAnswering("✻ Baking… (esc to interrupt)") && !WaitRule.isAnswering("Stop the server, then think again"))
+    }
+
     @Test @MainActor func doStepsRejectsBadBatches() async {
         let empty = await Tools.call("do_steps", ["steps": []])
         #expect(empty.isError)
@@ -381,6 +400,39 @@ func e2eEarlyStartWaitsForTheUser() async throws {
             await Tools.call("do_steps", ["look": false, "steps": [["tool": "clear_annotations"], ["tool": "move_mouse", "args": ["x": 1, "y": 1]]]])
         }
         #expect(result.isError && result.text.contains("step 2") && result.text.contains("stopped this request"))
+    }
+
+    /// "Stop" ends whatever is under way, however it is put, and never reaches Claude as a request.
+    @MainActor @Test func stopWorksInEveryState() async throws {
+        let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared, path = settings.claudePath
+        let silentClaude = try makeSilentClaude()
+        (settings.claudePath, settings.speakReplies) = (silentClaude.path, false)
+        agent.interrupt()
+        defer {
+            agent.interrupt(); Agent.clearHistory()
+            (settings.claudePath, settings.speakReplies, session.phase) = (path, true, .idle)
+            try? FileManager.default.removeItem(at: silentClaude)
+        }
+        for said in ["stop", "Okay, stop it.", "No, that's the wrong file. Stop."] {
+            session.phase = .thinking
+            let turn = agent.turn
+            #expect(session.isInstant(said))
+            session.submit(said)
+            #expect(session.phase == .idle && agent.turn != turn, "\(said)")
+            #expect(Tools.$turn.withValue(turn) { Tools.isStopped })
+        }
+        // While it asks something, "stop" isn't the answer.
+        let asked = Task { await session.ask("Which file?") }
+        #expect(await AppControl.waitUntil(3) { session.phase == .asking("Which file?") })
+        session.submit("Stop.")
+        #expect(await asked.value.contains("stopped the session") && session.phase == .idle)
+        // With nothing to stop, nothing happens; other uses of the word are requests.
+        let turn = agent.turn
+        session.submit("stop")
+        #expect(session.phase == .idle && agent.turn == turn)
+        #expect(!session.isInstant("Write hi. Stop."))
+        session.phase = .thinking
+        #expect(!session.isInstant("Then stop the server"))
     }
 
     /// Claude's steps run as they arrive, once each, and a reply that breaks off doesn't cause repeats.
@@ -425,9 +477,7 @@ func e2eEarlyStartWaitsForTheUser() async throws {
     /// The reply written along with the steps is given at once, Claude's check can still correct it, and the same words later need no Claude.
     @MainActor @Test func replyComesBeforeTheCheck() async throws {
         let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared, path = settings.claudePath
-        let silentClaude = FileManager.default.temporaryDirectory.appendingPathComponent("silent-claude-\(UUID().uuidString)")
-        try "#!/bin/sh\nexec cat > /dev/null\n".write(to: silentClaude, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: silentClaude.path)
+        let silentClaude = try makeSilentClaude()
         var mac = PretendMac()
         Tools.standIn = { await mac.run($0, $1) }
         (settings.claudePath, settings.speakReplies) = (silentClaude.path, false)
@@ -480,4 +530,12 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         try pipe.fileHandleForWriting.close()
         #expect(await AppControl.waitUntil(3) { pipe.fileHandleForReading.readabilityHandler == nil })
     }
+}
+
+/// Stands in for the Claude CLI: takes every request and never answers.
+func makeSilentClaude() throws -> URL {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("silent-claude-\(UUID().uuidString)")
+    try "#!/bin/sh\nexec cat > /dev/null\n".write(to: file, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+    return file
 }

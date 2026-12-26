@@ -83,6 +83,8 @@ final class Session: ObservableObject {
     }
 
     func submit(_ text: String) {
+        if obeyStop(text) { return }
+        if Voice.isGoodbye(text) { return leave() }
         Speaker.shared.stop()
         ComputerControl.shared.requestWasSent()
         if isOpen { BarController.shared.releaseFocus() }   // typed or spoken, what follows must reach the user's app
@@ -114,7 +116,7 @@ final class Session: ObservableObject {
 
     /// Gives Claude a head start on what the user has probably finished saying.
     func startEarly(_ text: String) {
-        guard isFree, !isInstant(text), !Voice.isStopCommand(text) else { return }
+        guard isFree, !isInstant(text) else { return }
         Agent.shared.startEarly(text)
     }
 
@@ -126,7 +128,7 @@ final class Session: ObservableObject {
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { quickRoutes(text) != nil || (isFree && Routine.find(text) != nil) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || quickRoutes(text) != nil || (isFree && Routine.find(text) != nil) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -200,6 +202,35 @@ final class Session: ObservableObject {
         }
     }
 
+    /// Something is under way that "stop" can end, if only a question, a check of the last result or background agents.
+    private var isBusy: Bool { !isFree || Agent.shared.isChecking || !AgentJobs.shared.running.isEmpty }
+
+    /// "No, that's wrong. Stop." counts too, but only while there is something to stop.
+    private func asksToStop(_ text: String) -> Bool {
+        let lastSentence = text.split { ".!?".contains($0) }.last.map(String.init) ?? ""
+        return Voice.isStopCommand(text) || (isBusy && Voice.isStopCommand(lastSentence))
+    }
+
+    /// Never leaves "stop" to Claude, which would take it for the next request.
+    private func obeyStop(_ text: String) -> Bool {
+        guard asksToStop(text) else { return false }
+        Agent.shared.cancelEarly()
+        if isBusy { AgentJobs.shared.cancelAll(); stop() } else { Speaker.shared.stop() }
+        return true
+    }
+
+    /// "Bye" puts the bar away and ends the listening. Work under way carries on, but nothing that still needed the user's word.
+    func leave() {
+        switch phase {
+        case .asking, .confirming: return stop()
+        default: break
+        }
+        Voice.shared.stop()
+        Speaker.shared.stop()
+        if !isWorking { isOpen = false }   // Esc Esc still stops what is under way
+        BarController.shared.hide()
+    }
+
     /// Stops everything immediately: agent, pending prompts, overlays.
     func stop() {
         if isWorking { AgentJobs.shared.cancelAll() }   // stopping mid-task means everything; just closing the bar doesn't
@@ -221,6 +252,7 @@ final class Session: ObservableObject {
         reply = question
         phase = .asking(question)
         Speaker.shared.say(question)
+        BarController.shared.reveal()
         BarController.shared.focusInput()
         return await withCheckedContinuation { askContinuation = $0 }
     }
@@ -229,6 +261,7 @@ final class Session: ObservableObject {
     func confirm(_ description: String, seconds: Double) async -> Bool {
         phase = .confirming(description)
         confirmRemaining = seconds
+        BarController.shared.reveal()   // it goes ahead by itself, so the user has to see it
         Hotkey.shared.setTabCaptured(true)
         confirmTask?.cancel()
         confirmTask = Task { [weak self] in
