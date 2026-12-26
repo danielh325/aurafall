@@ -22,7 +22,7 @@ extension SharedAgentTests {
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
     func e2eAndroidApp() async throws {
         try await serve { base, code in
-            let p = Process(), folder = Self.repo.appendingPathComponent("Android")
+            let p = Process(), folder = Self.repo.appendingPathComponent("Android/archive/Aurafall")
             (p.executableURL, p.currentDirectoryURL) = (folder.appendingPathComponent("gradlew"), folder)
             p.arguments = ["testDebugUnitTest", "--tests", "*RealMacTest", "--rerun", "--console=plain"]
             let sdk = ["ANDROID_HOME": NSHomeDirectory() + "/Library/Android/sdk"]
