@@ -70,7 +70,7 @@ struct Chain: CustomTestStringConvertible, Sendable {
 /// Real Claude, pretend Mac: is each chain done right, and how long does it take?
 /// Opt-in: AURAFALL_E2E=1 swift test --filter e2eVibeCoding   (AURAFALL_CHAINS=dev-server,docs-note runs only those)
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"), .serialized,
-                 arguments: (Chain.all + Chain.daily).filter { chain in ProcessInfo.processInfo.environment["AURAFALL_CHAINS"].map { $0.split(separator: ",").contains { $0 == chain.id } } ?? true })
+                 arguments: (Chain.all + Chain.daily + Chain.pointing).filter { chain in ProcessInfo.processInfo.environment["AURAFALL_CHAINS"].map { $0.split(separator: ",").contains { $0 == chain.id } } ?? true })
 func e2eVibeCoding(_ chain: Chain) async throws {
     AppSettings.shared.speakReplies = false
     let mac = PretendMac()

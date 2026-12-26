@@ -20,6 +20,7 @@ final class PretendMac {
     var channel = "general", draft = "", sent: [(channel: String, text: String)] = []
     // Notes
     var notes: [String] = []
+    var pointed: [[String: Any]] = []
     // Agents and approvals
     var agents: [(kind: String, task: String, folder: String, done: Date)] = [], approvals: [String] = []
     // ChatGPT and Claude, each the same chat in its app and on its site
@@ -43,7 +44,8 @@ final class PretendMac {
             switch name {
             case "screenshot": break
             case "set_status", "quick": return ToolResult(text: "ok")
-            case "remember", "show_text", "annotate", "clear_annotations", "move_mouse", "scroll", "set_reply_style": return ToolResult(text: "Done.")
+            case "annotate": pointed.append(a); return ToolResult(text: "Drawn.")
+            case "remember", "show_text", "clear_annotations", "move_mouse", "scroll", "set_reply_style": return ToolResult(text: "Done.")
             case "open_app", "activate_app": try await open(s("name") + s("app"))
             case "click_dock_item": try await open(s("title"))
             case "spotlight": await pause(1); if a["open"] as? Bool == true { try await open(s("query")) }

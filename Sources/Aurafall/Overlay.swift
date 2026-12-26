@@ -2,8 +2,8 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Click-through, full-screen windows (one per display) that draw annotations,
-/// floating text, and a glow around the cursor while the agent drives it.
+/// Click-through, full-screen windows (one per display) that draw what is pointed out,
+/// and a glow around the cursor while the agent drives it.
 @MainActor
 final class OverlayController {
     static let shared = OverlayController()
@@ -17,10 +17,19 @@ final class OverlayController {
         NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { track($0); return $0 }
         let press: (NSEvent) -> Void = { e in
             let synthetic = e.cgEvent?.getIntegerValueField(.eventSourceUserData) == ComputerControl.syntheticMarker
-            MainActor.assumeIsolated { OverlayController.shared.ripple(at: CGEvent(source: nil)?.location ?? .zero, agent: synthetic) }
+            MainActor.assumeIsolated {
+                let at = CGEvent(source: nil)?.location ?? .zero
+                OverlayController.shared.ripple(at: at, agent: synthetic)
+                if !synthetic { Session.shared.dismiss { $0.outline.contains(at) } }   // the user did what was shown
+            }
         }
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: press)
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { press($0); return $0 }
+        // A drawing that has nothing to follow would now point at the wrong thing.
+        NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { _ in MainActor.assumeIsolated { Session.shared.dismiss { $0.element == nil } } }
+        // Only the text boxes take clicks; what they point at has to stay clickable.
+        Session.shared.$hoveredOverlayItem.sink { item in MainActor.assumeIsolated { OverlayController.shared.windows.forEach { $0.ignoresMouseEvents = item == nil } } }
+            .store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { _ in Task { @MainActor in OverlayController.shared.rebuild() } }
             .store(in: &bag)
@@ -29,17 +38,8 @@ final class OverlayController {
     func updateHover() {
         let session = Session.shared
         let mouse = CGEvent(source: nil)?.location ?? .zero
-        let pad: CGFloat = 24
-        // shortcut: floating-text hit area is approximated as 340×(lines×size) above its anchor.
-        let hit = session.isWorking ? nil :
-            session.annotations.first { $0.rect.insetBy(dx: -pad, dy: -pad).contains(mouse) }?.id ??
-            session.floatingTexts.first { ft in
-                guard let at = ft.at else { return false }
-                let h = CGFloat(ft.text.split(separator: "\n").count) * ft.size * 1.4 + 20
-                return CGRect(x: at.x - 170, y: at.y - 34 - h / 2, width: 340, height: h).insetBy(dx: -pad, dy: -pad).contains(mouse)
-            }?.id
+        let hit = session.isWorking ? nil : session.annotations.first { $0.text != nil && $0.box.insetBy(dx: -8, dy: -8).contains(mouse) }?.id
         if session.hoveredOverlayItem != hit { session.hoveredOverlayItem = hit }
-        windows.forEach { $0.ignoresMouseEvents = hit == nil }
     }
 
     /// Coral ring that bursts from clicks only while Aurafall is actively running a task.
@@ -61,7 +61,7 @@ final class OverlayController {
 
     private func rebuild() {
         windows.forEach { $0.close() }
-        windows = NSScreen.screens.map { screen in
+        windows = zip(NSScreen.screens, Pointing.screens).map { screen, place in
             let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.level = .floating
@@ -70,35 +70,25 @@ final class OverlayController {
             w.backgroundColor = .clear
             w.hasShadow = false
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            w.contentView = NSHostingView(rootView: OverlayView(screenRect: Self.cgRect(of: screen)).environmentObject(Session.shared).environmentObject(AppSettings.shared))
+            w.contentView = NSHostingView(rootView: OverlayView(screenRect: place.whole).environmentObject(Session.shared).environmentObject(AppSettings.shared))
             w.setFrame(screen.frame, display: false)
             return w
         }
         refresh()
     }
-
-    /// Screen frame in global CG coordinates (top-left origin of the primary display).
-    static func cgRect(of screen: NSScreen) -> CGRect {
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
-        return CGRect(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
-    }
 }
 
 struct OverlayView: View {
     @EnvironmentObject var session: Session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let screenRect: CGRect
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(session.annotations.filter { onScreen($0.rect.center) }) { a in
-                AnnotationView(annotation: a, origin: screenRect.origin)
-                RemoveButton(id: a.id).position(local(a.rect.origin) - CGPoint(x: 14, y: 14))
-            }
-            ForEach(session.floatingTexts.filter { $0.at.map(onScreen) ?? false }) { ft in
-                FloatingTextView(text: ft.text, size: ft.size)
-                    .overlay(alignment: .topLeading) { RemoveButton(id: ft.id) }
-                    .position(local(ft.at!) + CGPoint(x: 0, y: -34))
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            ForEach(session.annotations.filter { onScreen($0.target.center) }) { a in
+                PointerView(annotation: a)
+                    .offset(x: a.target.minX - screenRect.minX, y: a.target.minY - screenRect.minY)
+                    .transition(.opacity)
             }
             ForEach(session.ripples.filter { onScreen($0.at) }) { r in
                 ClickRippleView().position(local(r.at))
@@ -106,8 +96,7 @@ struct OverlayView: View {
             if session.isWorking { AgentCursorGlow(origin: screenRect.origin) }
         }
         .frame(width: screenRect.width, height: screenRect.height, alignment: .topLeading)
-        .animation(.spring(duration: 0.4), value: session.annotations)
-        .animation(.spring(duration: 0.4), value: session.floatingTexts)
+        .animation(reduceMotion ? nil : .spring(duration: 0.35), value: session.annotations)
     }
 
     private func onScreen(_ p: CGPoint) -> Bool { screenRect.contains(p) }
@@ -130,81 +119,87 @@ struct ClickRippleView: View {
     }
 }
 
-struct FloatingTextView: View {
-    @EnvironmentObject var settings: AppSettings
-    let text: String
-    var size: CGFloat = 14
-    var body: some View {
-        Text(text.plainText)
-            .font(.system(size: size, weight: .medium))
-            .foregroundStyle(settings.replyText)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .frame(maxWidth: 320)
-            .fixedSize()
-            .glassEffect(settings.replyBackground.map { .regular.tint($0.opacity(0.85)) } ?? .regular, in: .rect(cornerRadius: 14))
-    }
-}
-
-struct AnnotationView: View {
+/// Draws around the target, with the text box beside it and an arrow between them. Its origin is the target's top left corner.
+struct PointerView: View {
     let annotation: Annotation
-    let origin: CGPoint
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drawn: CGFloat = 0
+    @State private var textShown = false
 
     var body: some View {
-        let r = annotation.rect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let origin = annotation.target.origin, box = annotation.box.offsetBy(dx: -origin.x, dy: -origin.y)
         ZStack(alignment: .topLeading) {
-            shape(in: r)
-                .trim(from: 0, to: drawn)
-                .stroke(annotation.color, style: .init(lineWidth: 4, lineCap: .round, lineJoin: .round))
-                .shadow(color: annotation.color.opacity(0.6), radius: 6)
-            if annotation.kind == .dot {
-                Circle().fill(annotation.color).frame(width: 16, height: 16).position(r.center)
-            }
-            if let label = annotation.label {
-                Text(label)
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .fixedSize()
-                    .glassEffect(.regular.tint(annotation.color.opacity(0.35)), in: .capsule)
-                    .position(x: r.midX, y: r.maxY + 22)
+            ink(shape(annotation.outline.offsetBy(dx: -origin.x, dy: -origin.y)))
+            if let arrow = Pointing.arrow(annotation) { ink(path(arrow, from: origin)) }
+            if let text = annotation.text {
+                PointerText(annotation: annotation)
+                    .overlay(alignment: .topLeading) { RemoveButton(id: annotation.id).offset(x: -8, y: -8) }
+                    .scaleEffect(textShown || reduceMotion ? 1 : 0.92)
+                    .opacity(textShown ? 1 : 0)
+                    .frame(width: Pointing.width(for: text), alignment: .leading)   // what it was measured with, so its lines break the same
+                    .offset(x: box.minX, y: box.minY)
             }
         }
-        .onAppear { withAnimation(.easeOut(duration: 0.5)) { drawn = 1 } }
+        .onAppear {
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { textShown = true }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.45).delay(0.08)) { drawn = 1 }
+        }
     }
 
-    private func shape(in r: CGRect) -> Path {
-        var p = Path()
-        switch annotation.kind {
-        case .circle: p.addEllipse(in: r.insetBy(dx: -8, dy: -8))
-        case .rect: p.addRoundedRect(in: r.insetBy(dx: -6, dy: -6), cornerSize: CGSize(width: 8, height: 8))
-        case .underline:
-            p.move(to: CGPoint(x: r.minX, y: r.maxY)); p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-        case .dot: break
-        case .arrow:
-            let tip = r.center
-            let tail = (annotation.arrowFrom ?? CGPoint(x: tip.x - 100, y: tip.y - 80)) - origin
-            p.move(to: tail); p.addLine(to: tip)
-            let angle = atan2(tip.y - tail.y, tip.x - tail.x)
+    /// A coloured line with a light edge, so it shows on any background.
+    private func ink(_ path: Path) -> some View {
+        ZStack {
+            path.trim(from: 0, to: drawn).stroke(.white.opacity(0.9), style: .init(lineWidth: 5, lineCap: .round, lineJoin: .round))
+            path.trim(from: 0, to: drawn).stroke(annotation.color, style: .init(lineWidth: 3, lineCap: .round, lineJoin: .round))
+        }
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.28), radius: 4, y: 1)
+        .allowsHitTesting(false)
+    }
+
+    private func shape(_ r: CGRect) -> Path {
+        switch annotation.shape {
+        case .rect: Path(roundedRect: r, cornerRadius: min(12, r.height / 3), style: .continuous)
+        case .circle, .dot: Path(ellipseIn: r)
+        case .underline: Path { $0.move(to: CGPoint(x: r.minX, y: r.midY)); $0.addLine(to: CGPoint(x: r.maxX, y: r.midY)) }
+        case .arrow, .text: Path()
+        }
+    }
+
+    private func path(_ arrow: (tail: CGPoint, bend: CGPoint, tip: CGPoint), from origin: CGPoint) -> Path {
+        let tail = arrow.tail - origin, bend = arrow.bend - origin, tip = arrow.tip - origin
+        return Path { p in
+            p.move(to: tail)
+            p.addQuadCurve(to: tip, control: bend)
+            let angle = atan2(tip.y - bend.y, tip.x - bend.x), length: CGFloat = 12
             for side in [-1.0, 1.0] {
-                p.move(to: tip)
-                p.addLine(to: CGPoint(x: tip.x - 18 * cos(angle + side * .pi / 7), y: tip.y - 18 * sin(angle + side * .pi / 7)))
+                p.move(to: CGPoint(x: tip.x - length * cos(angle + side * .pi / 5.5), y: tip.y - length * sin(angle + side * .pi / 5.5)))
+                p.addLine(to: tip)
             }
         }
-        return p
     }
 }
 
-/// The × that appears at an annotation's upper-left while the mouse hovers it.
+/// The text box of something pointed out: the same glass as a reply, only as wide as its text.
+struct PointerText: View {
+    let annotation: Annotation
+    var body: some View {
+        ReplyCard(text: annotation.step?.text ?? annotation.text ?? "", size: annotation.fontSize, step: annotation.step?.number, width: nil)
+    }
+}
+
+/// The × that appears at a text box's upper left while the mouse is on it.
 struct RemoveButton: View {
     @EnvironmentObject var session: Session
     let id: UUID
     var body: some View {
         if session.hoveredOverlayItem == id {
-            Button { session.removeOverlayItem(id) } label: {
+            Button { session.dismiss { $0.id == id } } label: {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 20, height: 20)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("Close")
             .transition(.scale.combined(with: .opacity))
         }
     }

@@ -74,8 +74,9 @@ final class Agent {
     in one short sentence, e.g. "I emailed Sam and moved the meeting to three." Use two sentences (under 30 words) only if the task had several parts. \
     No URLs, file paths or symbols, and don't list the clicks you made. \
     Say it is done only if the latest result shows it; if something is still wrong, fix it or say so.
-    - When teaching or pointing something out, use annotate (circle/arrow + label) and show_text \
-    next to the element instead of clicking for the user. Clear old drawings when they're stale.
+    - When they ask where something is, how to do something here, what something on the screen is or what is wrong, show them: \
+    annotate it with done true, so your answer sits right next to it. Don't click it for them. Several places at once: one annotate \
+    for each in a do_steps with look false, and the short version as say.
     - If you need information only the user has (e.g. what an email should say), call ask_user.
     - ALWAYS call confirm_action right before: sending a message/email/post/comment, submitting a \
     purchase or payment, or permanently deleting files/data. If it returns cancelled, don't do it.
