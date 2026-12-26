@@ -331,11 +331,14 @@ func e2eSpokenRequestActsAtOnce() async throws {
 /// Spoken parts with the silences between them, at 24 kHz.
 func audio(_ parts: [(String, silence: Double)], by voice: String = "Samantha") throws -> (samples: [Float], voiceEnd: Double) {
     var samples: [Float] = [], voiceEnd = 0.0
-    for (i, part) in parts.enumerated() {
-        let path = "/tmp/af-part\(i).wav", say = Process()
+    for part in parts {
+        let path = NSTemporaryDirectory() + "aurafall-\(UUID()).wav", say = Process()
+        defer { try? FileManager.default.removeItem(atPath: path) }
         say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
         say.arguments = ["-v", voice, "-o", path, "--data-format=LEF32@24000", part.0]
-        try say.run(); say.waitUntilExit()
+        try say.run()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20) { if say.isRunning { say.terminate() } }   // it can freeze on an overloaded Mac
+        say.waitUntilExit()
         let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
         try file.read(into: buffer)
