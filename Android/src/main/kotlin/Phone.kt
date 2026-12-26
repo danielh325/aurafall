@@ -70,7 +70,7 @@ data class Ui(
         state?.phase == "error" -> label ?: "Something went wrong"
         state?.isWorking == true -> label ?: "Working"
         !isConnected -> if (isMacReady) "Looking for your Mac" else "Aurafall isn't open on your Mac"
-        else -> "Ready"
+        else -> label ?: "Ready"
     }
 }
 

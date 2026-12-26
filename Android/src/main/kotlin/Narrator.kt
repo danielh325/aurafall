@@ -48,6 +48,7 @@ class Narrator {
         val speech = state.speech?.takeIf { it != saidSpeech }
         val confirm = state.confirm?.takeIf { it.id != saidConfirm }
         val text = text(state)
+        if (text == null) saidText = null   // the Mac has moved on, so the same words again are news
         val isNewText = state.speech == null && text != null && if (mayRepeat) !state.isWorking || text != before?.reply else text != saidText
         if (!state.isWorking) waiting = false
         if (confirm == null && speech == null && !isNewText) return null

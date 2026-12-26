@@ -55,6 +55,14 @@ class NarratorTest {
         assertNull(narrator.next(MacState(8, "error", label = "Something went wrong")))   // of someone else's request
     }
 
+    @Test fun `speaks up when the user has left the Mac and it hands over`() {
+        val narrator = narrator(old.copy(speech = null))
+        assertNull(narrator.next(MacState(6, "acting", label = "Opening Mail")))   // asked at the Mac, so far nothing for this phone
+        assertEquals(Line("Send it? Say yes or no."), narrator.next(MacState(7, "confirming", confirm = Confirm("c1", "Send it"))))
+        assertNull(narrator.next(MacState(8, "acting")))
+        assertEquals(Line("Done."), narrator.next(MacState(9, "idle", reply = "Done.")))   // the same words as last time
+    }
+
     @Test fun `asks for a yes once, then says the result`() {
         val narrator = narrator().apply { sent() }
         // As the Mac does it: the question is also the reply, until it is answered.
