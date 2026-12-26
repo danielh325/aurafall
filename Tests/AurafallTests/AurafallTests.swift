@@ -438,7 +438,7 @@ func e2eEarlyStartWaitsForTheUser() async throws {
     /// Someone quicker than the warm-up doesn't cancel it before Claude has begun, which would make Claude forget what was said before.
     @MainActor @Test func aWarmUpIsLeftToBegin() async throws {
         let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared
-        let claude = try makeClaude("while read -r line; do echo \"$line\" >> \"$0.heard\"; echo '{\"type\":\"result\"}'; done")
+        let claude = try makeClaude("while read -r line; do printf '%s\\n' \"$line\" >> \"$0.heard\"; echo '{\"type\":\"result\"}'; done")
         agent.interrupt()
         (settings.claudePath, settings.speakReplies, Agent.sharesScreen, session.phase) = (claude.path, false, false, .idle)
         defer {
@@ -454,20 +454,36 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         #expect(heard.count == 2 && heard[0].contains("starting up") && heard[1].contains("haiku"), "\(heard)")
     }
 
-    @MainActor @Test func itSaysWhenItReconnects() async throws {
-        let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared, silentClaude = try makeSilentClaude()
+    /// Without a connection the request isn't lost: it carries on by itself, for a while.
+    @MainActor @Test func aRequestCarriesOnAfterTheConnectionBreaks() async throws {
+        let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared
+        let claude = try makeClaude("exec cat >> \"$0.heard\"")
         agent.interrupt()
-        (settings.claudePath, Agent.sharesScreen, session.phase) = (silentClaude.path, false, .idle)
+        (settings.claudePath, settings.speakReplies, Agent.sharesScreen, session.phase, session.reply) = (claude.path, false, false, .idle, nil)
         defer {
             agent.interrupt(); Agent.clearHistory()
-            (settings.claudePath, Agent.sharesScreen, session.phase) = ("", true, .idle)
-            try? FileManager.default.removeItem(at: silentClaude)
+            (settings.claudePath, settings.speakReplies, Agent.sharesScreen, session.phase, session.reply) = ("", true, true, .idle, nil)
+            for file in [claude.path, claude.path + ".heard"] { try? FileManager.default.removeItem(atPath: file) }
+        }
+        func heard(_ text: String) -> Int { ((try? String(contentsOfFile: claude.path + ".heard", encoding: .utf8)) ?? "").components(separatedBy: text).count - 1 }
+        func breakOff() {
+            agent.handle(["type": "assistant", "error": "server_error", "message": ["content": [["type": "text", "text": "API Error: No response"]]]])
+            agent.handle(["type": "result", "is_error": true, "api_error": "no_response", "result": "API Error: No response"])
         }
         session.submit("Write a haiku about rain.")
+        #expect(await AppControl.waitUntil(3) { heard("haiku") == 1 })
         agent.handle(["type": "system", "subtype": "api_retry"])
-        #expect(session.phase == .acting("Reconnecting") && session.isWorking)
+        #expect(session.phase == .acting("Reconnecting"))
+        breakOff()
+        #expect(session.phase == .acting("Reconnecting") && session.isWorking && session.reply == nil)
+        #expect(await AppControl.waitUntil(3) { heard("Carry on") == 1 })
         agent.handle(["type": "stream_event", "event": ["type": "message_start"]])
         #expect(session.phase == .thinking)
+        for _ in 1...Agent.offlineLimit { breakOff() }
+        #expect(session.isWorking)
+        breakOff()
+        #expect(!session.isWorking && session.reply?.contains("internet") == true)
+        #expect(await AppControl.waitUntil(3) { heard("Carry on") == 1 + Agent.offlineLimit } && heard("haiku") == 1)
     }
 
     /// Claude's steps run as they arrive, once each, and a reply that breaks off doesn't cause repeats.
