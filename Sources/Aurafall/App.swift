@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Agent.shared.prewarm()
         if Self.needsSetup { showOnboarding() } else { BarController.shared.show() }
         Speaker.shared.warmUp()
-        Task { await Parakeet.shared.loadIfDownloaded() }
+        Task { await Dictation.shared.loadIfDownloaded() }
         if VoiceCheck.shared.isOn { Task { await VoiceCheck.shared.load() } }
         Voice.shared.updateStandby()
         ReactionLog.shared.applySetting()

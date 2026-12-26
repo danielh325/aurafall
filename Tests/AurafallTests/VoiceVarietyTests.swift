@@ -96,9 +96,10 @@ func record(_ clips: [(voice: String, rate: Int, words: String)]) async {
         ("Check if the last deploy on Versal worked.", "Check if the last deploy on Vercel worked."), ("Open Jit Hub.", "Open GitHub."), ("Open super base", "Open Supabase"), ("Open Zooper Base.", "Open Supabase."), ("Open versus code", "Open VS Code"),
         ("Go back to clone code and say yes", "Go back to Claude Code and say yes"), ("Tell clock code to run it", "Tell Claude Code to run it"), ("OpenChat GPT", "Open ChatGPT"),
         ("paste it into claws.", "paste it into Claude."), ("paste it into claw", "paste it into Claude"), ("Tell close code to run it", "Tell Claude Code to run it"), ("the last deploy on vessel worked", "the last deploy on Vercel worked"),
+        ("Open nodes.", "Open Notes."), ("open nodes and write milk", "open Notes and write milk"), ("Open Supobase", "Open Supabase"), ("Show my open Pool Requests", "Show my open pull Requests"),
     ] { #expect(HeardNames.correct(heard) == meant) }
     for plain in ["Back it up to the cloud", "Open the cloud console", "Open cloud storage settings", "Open Google Cloud", "Install the video codecs", "Close code", "Find a universal charger",
-                  "Get up at seven", "Is the store closed", "Rename it to cloud sync", "Open closed issues", "Ask Claude to look at the clouds", "Use code to do it", "Open clock", "Open the clock app", "Write clean code", "Look at the client code", "Close code and open Notes", "Clone code from GitHub", "Track the vessel", "Ask Cloe to review it", "Tell Clover about it", "Open Cloudflare"] {
+                  "Get up at seven", "Is the store closed", "Rename it to cloud sync", "Open closed issues", "Ask Claude to look at the clouds", "Use code to do it", "Open clock", "Open the clock app", "Write clean code", "Look at the client code", "Close code and open Notes", "Clone code from GitHub", "Track the vessel", "Ask Cloe to review it", "Tell Clover about it", "Open Cloudflare", "Open the nodes panel", "Restart both nodes", "Open the pool"] {
         #expect(HeardNames.correct(plain) == plain)
     }
     #expect(Said.app("chat GPT") == "ChatGPT" && Said.app("VS code") == "Visual Studio Code" && Said.app("x code") == "Xcode" && Said.app("chrome") == "Google Chrome" && Said.app("...") == nil)
@@ -120,7 +121,7 @@ func e2eVoicesAndRooms() async throws {
         jobs += [("fast", voice, 260, .clean), ("slow", voice, 110, .clean)] + Room.allCases.dropFirst().map { ($0.rawValue, voice, 175, $0) }
     }
     if let only = ProcessInfo.processInfo.environment["AURAFALL_VOICES"]?.components(separatedBy: ",") { jobs.removeAll { !only.contains($0.group) } }
-    #expect(await Parakeet.shared.load())
+    #expect(await Dictation.shared.load())
     await record(jobs.flatMap { job in Said.all.map { (job.voice, job.rate, $0.words) } })
     let others = try spoken("so I said we should meet on Tuesday and she wanted to bring the whole team along for lunch because the office was closed", by: "Moira")
     var score: [String: (right: Int, all: Int)] = [:], byVoice: [String: (right: Int, all: Int)] = [:]
@@ -128,7 +129,7 @@ func e2eVoicesAndRooms() async throws {
         for said in Said.all {
             let recording = try spoken(said.words, by: job.voice, rate: job.rate)
             guard recording.count > 3_000 else { Issue.record("\(job.voice) isn't installed"); break }
-            let heard = await Parakeet.shared.transcribe(job.room.apply(recording, others: others)) ?? ""
+            let heard = await Dictation.shared.transcribe(job.room.apply(recording, others: others)) ?? ""
             let right = said.isUnderstood(heard)
             score[job.group, default: (0, 0)].all += 1; score[job.group]!.right += right ? 1 : 0
             if job.room == .clean, job.rate == 175 { byVoice[job.voice, default: (0, 0)].all += 1; byVoice[job.voice]!.right += right ? 1 : 0 }
@@ -146,7 +147,7 @@ func e2eHesitantSpeakers() async throws {
     (Agent.sharesScreen, settings.speakReplies, settings.claudePath) = (false, false, silentClaude.path)
     let mac = PretendMac()
     Tools.standIn = { await mac.run($0, $1) }
-    await Parakeet.shared.load()
+    await Dictation.shared.load()
     defer { voice.stop(); Agent.shared.interrupt(); (Tools.standIn, settings.speakReplies, settings.claudePath, session.phase) = (nil, true, path, .idle); try? FileManager.default.removeItem(at: silentClaude) }
     let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512
     for (first, thinks, second) in [("ask ChatGPT", 1.2, "what this error means"), ("tell Claude Code to", 1.3, "run the tests again"), ("commit everything with the message", 1.1, "fix login"),

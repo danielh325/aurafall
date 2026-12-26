@@ -69,8 +69,8 @@ final class ChineseSpeech: ObservableObject {
     /// 16 kHz mono samples in, text out; "" if nobody spoke.
     nonisolated static func transcribe(_ samples: [Float]) async throws -> String {
         let transcriber = transcriber(), analyzer = SpeechAnalyzer(modules: [transcriber])
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]), let sound = buffer(samples, rate: Parakeet.sampleRate),
-              let converted = Parakeet.convert(sound, to: format) else { throw ToolError.failed("the Chinese model isn't there") }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]), let sound = buffer(samples, rate: Dictation.sampleRate),
+              let converted = Dictation.convert(sound, to: format) else { throw ToolError.failed("the Chinese model isn't there") }
         let text = Task { try await transcriber.results.reduce(into: "") { $0 += String($1.text.characters) } }
         let (stream, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
         input.yield(AnalyzerInput(buffer: converted))

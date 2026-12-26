@@ -19,7 +19,9 @@ enum HeardNames {
         (#"\b(?:git|jit|get)[\s-]?hub\b"#, "GitHub"),
         (#"\bver(?:s[aei]l{1,2}e?|cell)\b"#, "Vercel"),
         (#"(\bdeploy\w*\s+(?:on|to|in)\s+)vess?el\b"#, "$1Vercel"),
-        (#"\b[sz](?:u|oo)p(?:er|a)\s?base\b"#, "Supabase"),
+        (#"\b[sz](?:u|oo)p(?:er|a|o)\s?base\b"#, "Supabase"),
+        (#"\bpool(?=\s+requests?\b)"#, "pull"),
+        (#"(\b(?:open(?:\s+up)?|launch)\s+)nodes(?=\s*(?:$|[.,;:?!])|\s+(?:and|then|app)\b)"#, "$1Notes"),
         (#"\blocal\s+host\b"#, "localhost"),
     ].map { (try! NSRegularExpression(pattern: $0, options: .caseInsensitive), $1) }
 

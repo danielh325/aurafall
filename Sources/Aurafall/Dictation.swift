@@ -1,21 +1,24 @@
 import AVFoundation
 import FluidAudio
 
-/// Turns a finished recording into text with NVIDIA Parakeet 0.6B (English) on the Neural Engine, so a busy Mac doesn't slow it down.
-/// The model (about 465 MB) downloads once; no audio is sent anywhere.
-actor Parakeet {
-    static let shared = Parakeet()
+/// Turns a finished recording into text with Cohere Transcribe 2.0 Nano (English) on the Neural Engine, so a busy Mac doesn't slow it down.
+/// It also makes sense of mumbling, whispering and single words. The model (about 450 MB) downloads once; no audio is sent anywhere.
+actor Dictation {
+    static let shared = Dictation()
     static let sampleRate: Double = 16_000
-    private static let shortest = Int(sampleRate)   // the model refuses very short recordings, so "stop" is padded to 1 s
 
-    private var model: AsrManager?
-    private var loading: Task<AsrManager?, Never>?
+    private var model: CoherePipeline.LoadedModels?
+    private var loading: Task<CoherePipeline.LoadedModels?, Never>?
+    private let pipeline = CoherePipeline()
 
-    @MainActor private static var folder: URL { Agent.workDir.appendingPathComponent("Speech/parakeet-tdt-0.6b-v2-coreml") }
+    private static let repo = Repo.cohereTranscribe2NanoCoreml
+    @MainActor private static var downloads: URL { Agent.workDir.appendingPathComponent("Speech") }
+    @MainActor private static var folder: URL { downloads.appendingPathComponent(repo.folderName) }
 
     /// At launch: the first request is then as quick as later ones. Leaves the download to the first time the microphone is used.
     func loadIfDownloaded() async {
-        if AsrModels.modelsExist(at: await Self.folder, version: .v2) { await load() }
+        guard FileManager.default.fileExists(atPath: await Self.folder.appendingPathComponent("vocab.json").path), await load() else { return }   // the last file to arrive
+        try? FileManager.default.removeItem(at: await Self.downloads.appendingPathComponent("parakeet-tdt-0.6b-v2"))   // the model used before, as large as this one
     }
 
     /// Gets the model ready, downloading it the first time. False if that didn't work; the next call tries again.
@@ -24,12 +27,15 @@ actor Parakeet {
         if model != nil { return true }
         let task = loading ?? Task {
             do {
-                let manager = AsrManager(config: .default)
-                try await manager.loadModels(try await AsrModels.downloadAndLoad(to: await Self.folder, version: .v2))
-                _ = try await Self.text([Float](repeating: 0, count: Self.shortest), manager)   // the first run is slow
-                return manager
+                let model: CoherePipeline.LoadedModels
+                do { model = try await Self.model(in: Self.folder) } catch {
+                    try await ModelHub.download(Self.repo, to: Self.downloads, variant: "base")
+                    model = try await Self.model(in: Self.folder)
+                }
+                _ = try await pipeline.transcribe(audio: [Float](repeating: 0, count: Int(Self.sampleRate)), models: model)   // the first run is slow
+                return model
             } catch {
-                NSLog("Aurafall voice: Parakeet unavailable, using Apple's transcript: \(error)")
+                NSLog("Aurafall voice: speech model unavailable, using Apple's transcript: \(error)")
                 return nil
             }
         }
@@ -37,6 +43,10 @@ actor Parakeet {
         model = await task.value
         loading = nil
         return model != nil
+    }
+
+    private static func model(in folder: URL) async throws -> CoherePipeline.LoadedModels {
+        try await CoherePipeline.loadModels(encoderDir: folder, decoderDir: folder, vocabDir: folder, model: .transcribe2Nano, wordTimestamps: false)
     }
 
     /// For someone who is waiting: true as soon as the model is ready, false if it isn't after this many seconds.
@@ -53,31 +63,18 @@ actor Parakeet {
             Task { await load() }
             return nil
         }
-        let samples = Self.trimSilence(recording)
-        guard !samples.isEmpty else { return nil }
+        guard !recording.isEmpty else { return nil }
         do {
-            let text = try await Self.text(samples + [Float](repeating: 0, count: max(0, Self.shortest - samples.count)), model)
-            return text.isEmpty ? nil : HeardNames.correct(text)
+            // Rarely, it writes the same letters over and over. Nobody says that much in the time.
+            let most = 20 + Int(Double(recording.count) / Self.sampleRate * Self.mostTokensPerSecond)
+            let result = try await pipeline.transcribeLong(audio: recording, models: model, maxNewTokens: most, chunking: .pauseAligned())
+            return result.text.isEmpty || result.cappedWindows > 0 ? nil : HeardNames.correct(result.text)
         } catch {
-            NSLog("Aurafall voice: Parakeet error: \(error)")
+            NSLog("Aurafall voice: transcription failed: \(error)")
             return nil
         }
     }
-
-    private static func text(_ samples: [Float], _ model: AsrManager) async throws -> String {
-        var state = try TdtDecoderState()
-        return try await model.transcribe(samples, decoderState: &state).text
-    }
-
-    /// Only the part with a voice in it: up to 15 s takes one run of the model, longer recordings take more.
-    static func trimSilence(_ samples: [Float]) -> [Float] {
-        let window = Int(sampleRate / 50), margin = 15   // 20 ms and 0.3 s
-        let levels = stride(from: 0, to: samples.count, by: window).map { start in
-            samples[start..<min(start + window, samples.count)].reduce(0) { max($0, abs($1)) }
-        }
-        guard let peak = levels.max(), let first = levels.firstIndex(where: { $0 > peak * 0.05 }), let last = levels.lastIndex(where: { $0 > peak * 0.05 }) else { return samples }
-        return Array(samples[max(0, first - margin) * window..<min((last + margin) * window, samples.count)])
-    }
+    private static let mostTokensPerSecond = 12.0
 
     /// Resamples any PCM buffer to 16 kHz mono float32 samples for the model.
     static func resample(_ buffer: AVAudioPCMBuffer) -> [Float] {

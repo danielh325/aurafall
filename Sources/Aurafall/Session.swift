@@ -43,7 +43,7 @@ final class Session: ObservableObject {
 
     var statusLabel: String {
         switch phase {
-        case .idle: startedEarly ? "Thinking" : micOn ? "Listening" : "Ready"
+        case .idle: startedEarly ? "Thinking" : notice ?? (!micOn ? "Ready" : VoiceCheck.shared.isOn ? "Listening only to you" : "Listening")
         case .listening: "Listening"
         case .thinking: "Thinking"
         case .acting(let what): what
@@ -52,6 +52,13 @@ final class Session: ObservableObject {
         case .paused: "You're in control"
         case .error: "Something went wrong"
         }
+    }
+
+    /// Shown for a moment where it otherwise says "Listening".
+    @Published private(set) var notice: String?
+    func mention(_ text: String) {
+        notice = text
+        Task { try? await Task.sleep(for: .seconds(4)); notice = nil }
     }
 
     var isWorking: Bool {
@@ -68,7 +75,8 @@ final class Session: ObservableObject {
     }
 
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
-    func submit(_ text: String, from phone: UUID? = nil) {
+    /// `alsoHeard`: what a second speech recognizer made of it.
+    func submit(_ text: String, from phone: UUID? = nil, alsoHeard: String? = nil) {
         if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
         (phoneAsked, headStartJoined) = (phone != nil || isPhoneWork, .distantPast)
         PhoneLink.shared.origin = phone
@@ -104,7 +112,7 @@ final class Session: ObservableObject {
             return run(routine, text)
         }
         phase = .thinking
-        Agent.shared.send(text)
+        Agent.shared.send(text, alsoHeard: alsoHeard)
     }
 
     /// A phone's request is part of the work under way, so whoever asks for something meanwhile, every confirmation takes a yes until all of it is over.
@@ -120,10 +128,10 @@ final class Session: ObservableObject {
     var isFree: Bool { askContinuation == nil && !isWorking }
 
     /// Gives Claude a head start on what the user has probably finished saying.
-    func startEarly(_ text: String) {
+    func startEarly(_ text: String, alsoHeard: String? = nil) {
         guard isFree, !isInstant(text) else { return }
         if isPhoneWork { headStartJoined = Date() + Self.longestRequest }
-        Agent.shared.startEarly(text)
+        Agent.shared.startEarly(text, alsoHeard: alsoHeard)
     }
 
     /// What to do at once for this text, or nil if it needs Claude (or answers a question Claude asked).

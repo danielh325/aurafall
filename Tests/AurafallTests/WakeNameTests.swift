@@ -26,9 +26,9 @@ import Testing
 }
 
 @Test func theNearestVoiceIsFoundAmongOthers() {
-    func tone(_ seconds: Double, _ level: Float) -> [Float] { (0..<Int(seconds * Parakeet.sampleRate)).map { level * sin(Float($0) * 0.3) } }
+    func tone(_ seconds: Double, _ level: Float) -> [Float] { (0..<Int(seconds * Dictation.sampleRate)).map { level * sin(Float($0) * 0.3) } }
     let far = tone(2, 0.01), near = AudioTap.nearVoice(in: far + tone(0.5, 0.2) + tone(0.3, 0.01), latest: true)
-    #expect(abs(Double(near.start) / Parakeet.sampleRate - 1.9) < 0.05)   // a tenth of a second before it
+    #expect(abs(Double(near.start) / Dictation.sampleRate - 1.9) < 0.05)   // a tenth of a second before it
     #expect(near.samples.first == 0 && near.samples.suffix(4000).allSatisfy { $0 == 0 })
     let twoParts = tone(0.5, 0.2) + tone(0.6, 0) + tone(0.4, 0.2)
     #expect(AudioTap.nearVoice(in: twoParts).start == 0 && AudioTap.nearVoice(in: twoParts, latest: true).start > 15_000)
@@ -50,7 +50,7 @@ func e2eWakeByName() async throws {
     let mac = PretendMac()
     Tools.standIn = { await mac.run($0, $1) }
     session.phase = .idle
-    await Parakeet.shared.load()
+    await Dictation.shared.load()
     Voice.isScreenLocked = { false }
     #expect(await voice.prepare())   // as the app does at launch
     voice.stop()
@@ -112,7 +112,7 @@ func e2eOthersInTheRoom() async throws {
     (Agent.sharesScreen, settings.speakReplies, settings.claudePath, settings.wakeByName, session.phase) = (false, false, silentClaude.path, true, .idle)
     let mac = PretendMac()
     Tools.standIn = { await mac.run($0, $1) }
-    await Parakeet.shared.load()
+    await Dictation.shared.load()
     Voice.isScreenLocked = { false }
     #expect(await voice.prepare())   // as the app does at launch
     voice.stop()
@@ -154,13 +154,13 @@ func e2eOthersInTheRoom() async throws {
 func e2eNameIsRecognized() async throws {
     let speakers = ["Samantha", "Junior", "Grandpa (English (US))", "Daniel", "Karen", "Moira", "Tessa", "Rishi", "Tara", "Eddy (English (US))", "Flo (English (UK))", "Reed (English (US))", "Shelley (English (US))", "Kathy"]
     let names = ["Jarvis", "Friday", "Nova", "Computer"], talk = Said.all.map(\.words) + ["bye"]
-    #expect(await Parakeet.shared.load())
+    #expect(await Dictation.shared.load())
     await record(speakers.flatMap { speaker in (names.flatMap { ["Hi \($0)", "Hey \($0), open Cursor"] } + ["bye"]).map { (speaker, 175, $0) } })
     for name in names {
         var right = 0, all = 0
         for speaker in speakers {
             for (words, rest) in [("Hi \(name)", ""), ("Hey \(name), open Cursor", "open cursor")] {
-                let heard = await Parakeet.shared.transcribe(try spoken(words, by: speaker)) ?? ""
+                let heard = await Dictation.shared.transcribe(try spoken(words, by: speaker)) ?? ""
                 all += 1
                 if WakeName(name).rest(of: heard)?.lowercased() == rest { right += 1 } else { print("NAME missed\t\(speaker)\t\(words)\t→\t\(heard)") }
             }
@@ -171,7 +171,7 @@ func e2eNameIsRecognized() async throws {
     var byes = 0
     for speaker in speakers {
         for words in talk {
-            let heard = await Parakeet.shared.transcribe(try spoken(words, by: speaker)) ?? ""
+            let heard = await Dictation.shared.transcribe(try spoken(words, by: speaker)) ?? ""
             for name in names where WakeName(name).rest(of: heard) != nil { Issue.record("\(name) heard in: \(heard)") }
             if WakeName("Jarvis").isGoodbye(heard) != (words == "bye") { print("BYE wrong\t\(speaker)\t\(words)\t→\t\(heard)") } else if words == "bye" { byes += 1 }
         }

@@ -1,0 +1,93 @@
+[
+  {
+    "metadataOutputVersion" : "3.0",
+    "shortDescription" : "ReDimNet2+ by LAB260 (Apache-2.0), converted for Aurafall: 2 s of 16 kHz speech in, 192 numbers that describe the voice out.",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 192)",
+        "shortDescription" : "",
+        "shape" : "[1, 192]",
+        "name" : "voice",
+        "type" : "MultiArray"
+      }
+    ],
+    "storagePrecision" : "Mixed (Float16, Float32, Int8)",
+    "modelParameters" : [
+
+    ],
+    "specificationVersion" : 9,
+    "license" : "Apache-2.0",
+    "mlProgramOperationTypeHistogram" : {
+      "Ios18.expandDims" : 16,
+      "Ios18.mul" : 23,
+      "Ios18.gelu" : 30,
+      "Ios18.linear" : 37,
+      "Ios18.matmul" : 12,
+      "Ios18.batchNorm" : 50,
+      "Ios18.softmax" : 7,
+      "Ios16.reduceMean" : 19,
+      "Ios18.realDiv" : 10,
+      "Ios18.squeeze" : 7,
+      "UpsampleNearestNeighbor" : 4,
+      "Ios18.tanh" : 1,
+      "Tile" : 2,
+      "Ios18.add" : 125,
+      "Ios16.reduceSum" : 11,
+      "Ios18.layerNorm" : 12,
+      "Ios18.reshape" : 63,
+      "Pad" : 19,
+      "Ios18.conv" : 217,
+      "Ios18.clip" : 3,
+      "Ios18.log" : 1,
+      "Ios18.sub" : 12,
+      "Ios18.concat" : 33,
+      "Ios18.cast" : 3,
+      "Ios18.pow" : 11,
+      "Ios18.transpose" : 50,
+      "Ios18.square" : 2,
+      "Ios18.sqrt" : 12,
+      "Ios18.sliceByIndex" : 61,
+      "Ios18.relu" : 48,
+      "Ios18.constexprBlockwiseShiftScale" : 180
+    },
+    "computePrecision" : "Mixed (Float16, Float32, Int32)",
+    "stateSchema" : [
+
+    ],
+    "isUpdatable" : "0",
+    "availability" : {
+      "macOS" : "15.0",
+      "tvOS" : "18.0",
+      "visionOS" : "2.0",
+      "watchOS" : "11.0",
+      "iOS" : "18.0",
+      "macCatalyst" : "18.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "inputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 1 × 32000)",
+        "shortDescription" : "",
+        "shape" : "[1, 32000]",
+        "name" : "audio",
+        "type" : "MultiArray"
+      }
+    ],
+    "userDefinedMetadata" : {
+      "com.github.apple.coremltools.conversion_date" : "2026-12-26",
+      "com.github.apple.coremltools.source" : "torch==2.7.1",
+      "com.github.apple.coremltools.version" : "9.0",
+      "com.github.apple.coremltools.source_dialect" : "TorchScript"
+    },
+    "generatedClassName" : "VoiceCheck",
+    "method" : "predict"
+  }
+]

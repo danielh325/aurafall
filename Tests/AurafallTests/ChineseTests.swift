@@ -268,7 +268,7 @@ func chineseSpeechIsUnderstood() async throws {
     #expect(try await ChineseSpeech.transcribe([Float](repeating: 0, count: 32_000)).isEmpty)
     // What the phone would play, heard again.
     let read = try #require(ChineseVoice.reader()), sound = try #require(ChineseSpeech.buffer(try await read("会议已经改到四点了。"), rate: Double(ChineseVoice.rate)))
-    #expect(try await ChineseSpeech.transcribe(Parakeet.resample(sound)).contains("会议已经改到"))
+    #expect(try await ChineseSpeech.transcribe(Dictation.resample(sound)).contains("会议已经改到"))
 }
 
 extension SharedAgentTests {

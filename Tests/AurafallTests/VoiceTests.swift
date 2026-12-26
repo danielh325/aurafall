@@ -11,16 +11,16 @@ import Testing
     for ch in 0..<2 {
         for i in 0..<48_000 { buffer.floatChannelData![ch][i] = sin(Float(i) * 2 * .pi * 440 / 48_000) * 0.5 }
     }
-    let samples = Parakeet.resample(buffer)
+    let samples = Dictation.resample(buffer)
     #expect(abs(samples.count - 16_000) < 200)
     #expect(samples.map(abs).max()! > 0.3)   // signal survives the downmix
 }
 
-@Test func transcribesOnlyTheVoice() {
-    func sound(_ seconds: Double, _ level: Float) -> [Float] { (0..<Int(seconds * 16_000)).map { sin(Float($0) * 0.1) * level } }
-    let trimmed = Parakeet.trimSilence(sound(5, 0.001) + sound(1, 0.3) + sound(0.5, 0) + sound(1, 0.3) + sound(3, 0.001))
-    #expect(abs(Double(trimmed.count) / 16_000 - 3.1) < 0.1)   // both words, the gap between them and 0.3 s either side
-    #expect(Parakeet.trimSilence([]).isEmpty)
+@MainActor @Test func claudeAlsoGetsWhatTheOtherRecognizerHeard() {
+    #expect(Voice.other("Pull the review", than: "Pool the review.") == "Pull the review")
+    #expect(Voice.other("pull the review", than: "Pull the review.") == nil)
+    #expect(Voice.other("Pull", than: "Pull the review and merge it.") == nil)   // the rest is only late
+    #expect(Voice.other("", than: "Stop.") == nil)
 }
 
 @MainActor @Test func recognizesSpokenStop() {
@@ -32,9 +32,9 @@ import Testing
     }
 }
 
-/// Real Parakeet on synthesized speech: what it hears and how long it takes. Opt-in: AURAFALL_E2E=1 swift test --filter e2eParakeet
+/// The real model on synthesized speech: what it hears and how long it takes. Opt-in: AURAFALL_E2E=1 swift test --filter e2eDictation
 @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
-func e2eParakeetTranscribesSpeech() async throws {
+func e2eDictationTranscribesSpeech() async throws {
     let sentences: [(say: String, words: [String])] = [
         ("stop", ["stop"]), ("undo that", ["undo"]), ("scroll down", ["scroll", "down"]), ("open notes", ["open", "notes"]),
         ("open safari and go to apple dot com", ["safari", "apple.com"]),
@@ -44,13 +44,13 @@ func e2eParakeetTranscribesSpeech() async throws {
         ("find the email from Maya about the budget and tell me what she wants me to do by Friday, and if it is urgent write a short reply that says I will look at it tonight, and then put a reminder in my calendar for tomorrow morning at nine",
          ["maya", "budget", "friday", "urgent", "reply", "tonight", "reminder", "calendar", "tomorrow"]),
     ]
-    #expect(await Parakeet.shared.load())
+    #expect(await Dictation.shared.load())
     var missed = 0, times: [Double] = []
     for voice in ["Samantha", "Daniel", "Karen"] {
         for noise in [Float(0), 0.02] {
             for (say, words) in sentences {
                 let samples = try spoken(say, by: voice).map { $0 + Float.random(in: -1...1) * noise }
-                let start = Date(), text = await Parakeet.shared.transcribe(samples)?.lowercased() ?? ""
+                let start = Date(), text = await Dictation.shared.transcribe(samples)?.lowercased() ?? ""
                 times.append(Date().timeIntervalSince(start))
                 let gone = words.filter { !text.contains($0) }
                 missed += gone.count
@@ -63,8 +63,10 @@ func e2eParakeetTranscribesSpeech() async throws {
 }
 
 /// 16 kHz samples of a Mac voice saying something.
-func spoken(_ text: String, by voice: String, rate: Int = 175) throws -> [Float] {
-    // Kept for the next run, as the Mac takes a second or more for each.
+func spoken(_ text: String, by voice: String, rate: Int = 175) throws -> [Float] { Dictation.resample(try recording(of: text, by: voice, rate: rate)) }
+
+/// Kept for the next run, as the Mac takes a second or more for each, and much longer when it is overloaded.
+private func recording(of text: String, by voice: String, rate: Int) throws -> AVAudioPCMBuffer {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aurafall-voices")
     let url = folder.appendingPathComponent("\(voice) \(rate) \(text.prefix(180)).aiff".replacingOccurrences(of: "/", with: "-"))
     if !FileManager.default.fileExists(atPath: url.path) {
@@ -73,13 +75,16 @@ func spoken(_ text: String, by voice: String, rate: Int = 175) throws -> [Float]
         let say = Process()
         say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
         say.arguments = ["-v", voice, "-r", "\(rate)", "-o", draft.path, text]
-        try say.run(); say.waitUntilExit()
+        try say.run()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) { if say.isRunning { say.terminate() } }   // it can freeze on an overloaded Mac
+        say.waitUntilExit()
+        try #require(say.terminationStatus == 0, "the Mac's voice froze")
         try? FileManager.default.moveItem(at: draft, to: url)
     }
     let file = try AVAudioFile(forReading: url)
     let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
     try file.read(into: buffer)
-    return Parakeet.resample(buffer)
+    return buffer
 }
 
 @Test func bestVoiceWins() {
@@ -119,7 +124,7 @@ func spoken(_ text: String, by voice: String, rate: Int = 175) throws -> [Float]
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eKokoroSpeaksClearly() async throws {
     let clock = ContinuousClock()
-    await Parakeet.shared.load()
+    await Dictation.shared.load()
     print("Kokoro load: \(await clock.measure { await NaturalVoice.shared.load() })")
     #expect(NaturalVoice.shared.state == .ready)
     for (text, voice) in [("I replied to Sam and moved the meeting to 3:30.", "af_heart"), ("Done.", "af_bella"),
@@ -130,7 +135,7 @@ func e2eKokoroSpeaksClearly() async throws {
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frameCapacity: AVAudioFrameCount(samples.count)))
         buffer.frameLength = buffer.frameCapacity
         buffer.floatChannelData![0].update(from: samples, count: samples.count)
-        let heard = await Parakeet.shared.transcribe(Parakeet.resample(buffer))
+        let heard = await Dictation.shared.transcribe(Dictation.resample(buffer))
         print("Kokoro \(voice): first sound \(first!), all \(clock.now - start), \(Double(samples.count) / 24_000) s, peak \(samples.map(abs).max()!), heard: \(heard ?? "nil")")
         #expect(samples.count > 6_000)
     }
@@ -184,12 +189,12 @@ func e2eSoundDeviceChangesAreSurvived() async throws {
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eRepliesAreAudible() async throws {
     await NaturalVoice.shared.load()
-    #expect(await Parakeet.shared.load())
+    #expect(await Dictation.shared.load())
     try Voice.shared.openMicrophone()
     defer { Voice.shared.stop() }
     Voice.shared.tap.keepEverything()
     try await NaturalVoice.shared.play("I replied to Sam and moved the meeting to three thirty.", voice: "af_bella")
-    let heard = await Parakeet.shared.transcribe(Voice.shared.tap.takeSamples()) ?? ""
+    let heard = await Dictation.shared.transcribe(Voice.shared.tap.takeSamples()) ?? ""
     print("AUDIBLE heard: \(heard)")
     // A noisy room garbles a word or two. If nothing is heard, check whether the Mac is muted or silent in every app.
     #expect(heard.contains("replied") && heard.contains("meeting"))
@@ -235,6 +240,31 @@ private func sound(_ level: Float) throws -> AVAudioPCMBuffer {
     #expect(tap.quietTime < 0.1)
 }
 
+/// The end of a sentence is often mumbled. That still belongs to it, unless it may be others in the background.
+@MainActor @Test func aMumbledEndBelongsToTheSentence() async throws {
+    let request = "open the calendar for next week", remark = "did you see the game last night"
+    await record([("Samantha", 175, request), ("Fred", 175, remark)])
+    let clip = try spoken(request, by: "Samantha"), voice = clip.prefix((clip.lastIndex { abs($0) > 0.03 } ?? 0) + 1), loud = voice.count * 3 / 5, mumbled = voice.prefix(loud) + voice.dropFirst(loud).map { $0 * 0.1 }
+    let others = try spoken(remark, by: "Fred").map { $0 * 0.1 }
+    /// Where the voice was last taken for talking, in seconds after the loud part of the request.
+    func end(after before: [Float]) throws -> Double {
+        let tap = AudioTap(), sound = before + mumbled + [Float](repeating: 0, count: 16_000), format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        tap.onVoice = { [weak tap] in tap?.keepEverything() }   // as when it follows a request
+        var end = 0
+        for start in stride(from: 0, to: sound.count - 512, by: 512) {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)), last = tap.lastLoud
+            buffer.frameLength = 512
+            for i in 0..<512 { buffer.floatChannelData![0][i] = sound[start + i] }
+            tap.ingest(buffer)
+            if tap.lastLoud != last { end = start + 512 }
+        }
+        return Double(end - before.count - loud) / 16_000
+    }
+    let quiet = [Float](repeating: 0, count: 32_000), whole = Double(voice.count - loud) / 16_000
+    #expect(abs(try end(after: quiet) - whole) < 0.1)
+    #expect(try end(after: others) < 0.1)
+}
+
 /// Speech played into the recognizer in real time: how soon the live text and the quiet follow the voice. Opt-in: AURAFALL_E2E=1 swift test --filter e2eLiveSpeech
 @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"), arguments: [
     "open notes", "star the email from Maya", "find the email from Maya about the budget and tell me what she wants me to do by Friday",
@@ -268,9 +298,9 @@ func e2eLiveSpeechKeepsUp(_ sentence: String) async throws {
         try await Task.sleep(for: .seconds(max(0, Double(n) / 47 - Date().timeIntervalSince(began))))
     }
     let clock = ContinuousClock()
-    await Parakeet.shared.load()
+    await Dictation.shared.load()
     var final: String?
-    let took = await clock.measure { final = await Parakeet.shared.transcribe(tap.samplesSoFar()) }
+    let took = await clock.measure { final = await Dictation.shared.transcribe(tap.samplesSoFar()) }
     print("LIVE \"\(sentence)\" voice \(voiceEnds) s, longest quiet inside \(longestQuiet)\nLIVE   texts \(texts.all.map { String(format: "%+.2f", $0.0) + " " + $0.1.suffix(24) })\nLIVE   transcript \(took) \(final ?? "nil")")
     #expect(longestQuiet < 0.5 && tap.quietTime > 2)
 }
@@ -332,16 +362,7 @@ func e2eSpokenRequestActsAtOnce() async throws {
 func audio(_ parts: [(String, silence: Double)], by voice: String = "Samantha") throws -> (samples: [Float], voiceEnd: Double) {
     var samples: [Float] = [], voiceEnd = 0.0
     for part in parts {
-        let path = NSTemporaryDirectory() + "aurafall-\(UUID()).wav", say = Process()
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        say.arguments = ["-v", voice, "-o", path, "--data-format=LEF32@24000", part.0]
-        try say.run()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 20) { if say.isRunning { say.terminate() } }   // it can freeze on an overloaded Mac
-        say.waitUntilExit()
-        let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
-        try file.read(into: buffer)
+        let buffer = try #require(Dictation.convert(recording(of: part.0, by: voice, rate: 175), to: AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!))
         let voice = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
         let spoken = voice[...(voice.lastIndex { abs($0) > 0.02 } ?? 0)]
         samples += spoken
@@ -390,7 +411,7 @@ func e2eShortCommandsActAtOnce() async throws {
     Tools.standIn = { await mac.run($0, $1) }
     Routine.learn(Routine(request: command, steps: [["tool": "open_app", "args": ["name": "Notes"]]], say: "Here they are."))
     session.phase = .idle
-    await Parakeet.shared.load()
+    await Dictation.shared.load()
     #expect(await voice.prepare())
     session.micOn = true
     defer { voice.stop(); Agent.shared.interrupt(); Routine.forget(command); Tools.standIn = nil; AppSettings.shared.speakReplies = true; session.phase = .idle }

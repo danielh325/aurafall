@@ -40,9 +40,9 @@ final class PhoneLink: ObservableObject {
     private var switching: Task<Void, Never>?, watching: Task<Void, Never>?, pulse: Task<Void, Never>?
 
     // Tests replace these.
-    var hear: ([Float]) async -> String? = { await Parakeet.shared.transcribe($0) }
+    var hear: ([Float]) async -> String? = { await Dictation.shared.transcribe($0) }
     var whose: ([Float]) async -> VoiceCheck.Verdict = { await VoiceCheck.shared.verdict($0) }
-    var canHear: () async -> Bool = { await Parakeet.shared.isLoaded(within: 15) }
+    var canHear: () async -> Bool = { await Dictation.shared.isLoaded(within: 15) }
     var voice: () -> ((String) async throws -> [Float])? = PhoneLink.kokoro
     var hearChinese: ([Float]) async throws -> String = { try await ChineseSpeech.transcribe($0) }
     var chineseProblem: () async -> String? = { await ChineseSpeech.shared.problem() }
@@ -83,7 +83,7 @@ final class PhoneLink: ObservableObject {
             problem = "Another app is using what \(AppName.current) needs for this (port \(PhoneServer.port)). Quit it, then turn this off and on again."
             return
         }
-        Task { await Parakeet.shared.load() }
+        Task { await Dictation.shared.load() }
         Task { await NaturalVoice.shared.load() }
         ChineseSpeech.shared.applySetting()
         watching = Task {
@@ -251,7 +251,7 @@ final class PhoneLink: ObservableObject {
             }
             let session = Session.shared, isWaiting = session.confirmID != nil
             // A no is as harmless as a stop, so both count from anyone.
-            if await who == .someoneElse, !session.asksToStop(said), !(isWaiting && Self.isNo(said)) { return .json(["status": "notYou", "heard": ""]) }
+            if await !who.isObeyed, !session.asksToStop(said), !(isWaiting && Self.isNo(said)) { return .json(["status": "notYou", "heard": ""]) }
             if isWaiting, language == .zh, Chinese.canBeNoise(said) { return .json(["status": "nothing", "heard": ""]) }   // keeps waiting
         case "application/json":
             guard let text = Self.object(r.body)?["text"] as? String, text.count <= Self.maxText else { return .error(400, "That text is missing or too long.") }

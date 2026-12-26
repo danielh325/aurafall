@@ -28,12 +28,12 @@ enum ChineseVoice {
         for await buffer in parts {
             guard let buffer else { isWhole = true; break }
             let plain = AVAudioFormat(standardFormatWithSampleRate: buffer.format.sampleRate, channels: 1)!
-            guard let sound = Parakeet.convert(buffer, to: plain), let channel = sound.floatChannelData else { continue }
+            guard let sound = Dictation.convert(buffer, to: plain), let channel = sound.floatChannelData else { continue }
             voiceRate = plain.sampleRate
             samples += UnsafeBufferPointer(start: channel[0], count: Int(sound.frameLength))
         }
         // All at once: changing the rate piece by piece would click at every seam.
-        guard isWhole, let all = ChineseSpeech.buffer(samples, rate: voiceRate), let out = Parakeet.convert(all, to: AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1)!),
+        guard isWhole, let all = ChineseSpeech.buffer(samples, rate: voiceRate), let out = Dictation.convert(all, to: AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1)!),
               let channel = out.floatChannelData else { throw ToolError.failed("the Mac's Chinese voice said nothing") }
         return Array(UnsafeBufferPointer(start: channel[0], count: Int(out.frameLength)))
     }
