@@ -194,6 +194,6 @@ final class Teaching: ObservableObject {
         return reply
     }
 
-    private static func save<T: Encodable>(_ value: T, _ key: String) { UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: key) }
-    private static func load<T: Decodable>(_ key: String) -> T? { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+    private static func save<T: Encodable>(_ value: T, _ key: String) { UserDefaults.app.set(try? JSONEncoder().encode(value), forKey: key) }
+    private static func load<T: Decodable>(_ key: String) -> T? { UserDefaults.app.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
 }

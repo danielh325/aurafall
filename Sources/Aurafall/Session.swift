@@ -11,26 +11,9 @@ enum Phase: Equatable {
     case error(String)
 }
 
-struct Annotation: Identifiable, Equatable {
-    enum Kind: String { case circle, rect, arrow, underline, dot }
-    let id = UUID()
-    var kind: Kind
-    var rect: CGRect          // global CG points (top-left origin)
-    var arrowFrom: CGPoint?   // for arrows
-    var label: String?
-    var color: Color
-}
-
 struct ClickRipple: Identifiable, Equatable {
     let id = UUID()
     var at: CGPoint           // global CG points
-}
-
-struct FloatingText: Identifiable, Equatable {
-    let id = UUID()
-    var text: String
-    var at: CGPoint?          // global CG points; nil = under the bar
-    var size: CGFloat = 14
 }
 
 /// Single source of truth for one assistant session, observed by the bar and overlay.
@@ -42,15 +25,16 @@ final class Session: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var ripples: [ClickRipple] = []
     @Published var input = ""
-    @Published var reply: String?                   // latest on-screen text reply
+    @Published var reply: String? { didSet { startReading() } }   // the latest, kept after it has gone from the screen
     @Published var replySize: CGFloat = 14
     @Published var transcript: [String] = []        // short log of what it did
-    @Published var annotations: [Annotation] = []
-    @Published var floatingTexts: [FloatingText] = []
+    @Published private(set) var annotations: [Annotation] = []
+    @Published private(set) var replyIsRead = false
     @Published var confirmRemaining: Double = 0
     @Published var micOn = false
     @Published var startedEarly = false             // Claude has a head start, but the user may still be talking
-    @Published var hoveredOverlayItem: UUID?        // annotation/floating text showing its × button
+    @Published var hoveredOverlayItem: UUID?        // the text box showing its × button
+    var isPointerOnBar = false
 
     private var askContinuation: CheckedContinuation<String, Never>?
     private var confirmContinuation: CheckedContinuation<Bool, Never>?
@@ -87,6 +71,7 @@ final class Session: ObservableObject {
         if Voice.isGoodbye(text) { return leave() }
         if learnTaste(text) { return }
         Speaker.shared.stop()
+        lastRequest = Date()
         ComputerControl.shared.requestWasSent()
         if isOpen { BarController.shared.releaseFocus() }   // typed or spoken, what follows must reach the user's app
         if let c = askContinuation {
@@ -95,6 +80,7 @@ final class Session: ObservableObject {
             c.resume(returning: text)
             return
         }
+        dismiss { _ in true }
         reply = nil
         if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
@@ -253,8 +239,7 @@ final class Session: ObservableObject {
         Speaker.shared.stop()
         resolveConfirm(false)
         if let c = askContinuation { askContinuation = nil; c.resume(returning: "[The user stopped the session.]") }
-        annotations = []
-        floatingTexts = []
+        dismiss { _ in true }
         phase = .idle
         isOpen = false
         BarController.shared.hide()
@@ -298,10 +283,86 @@ final class Session: ObservableObject {
         c.resume(returning: approved)
     }
 
-    func removeOverlayItem(_ id: UUID) {
-        annotations.removeAll { $0.id == id }
-        floatingTexts.removeAll { $0.id == id }
+    // MARK: Text that goes away once it has been read
+
+    /// What the bar shows: the last reply, unless it has been read or a box on the screen says it already.
+    var visibleReply: String? { replyIsRead || reply?.isEmpty != false || annotations.contains { $0.text == reply } ? nil : reply }
+
+    private var reading: Task<Void, Never>?
+    private var lastRequest = Date()
+    private var frontApp: pid_t?
+    static var readingTime = Pointing.readingTime
+    static var find: (Annotation) -> CGRect? = { a in a.element.flatMap { AX.visibleFrame($0, in: a.around) } }
+    private static let afterSpeech = 1.5, awayAfter: TimeInterval = 60
+
+    func point(at new: Annotation) {
+        var new = new
+        new.fontSize = replySize
+        new.box.size = Pointing.size(of: new)
+        // Not under the mouse either, or the box would catch the user's next click.
+        let mouse = CGEvent(source: nil)?.location ?? .zero
+        annotations = Pointing.arrange(annotations + [new], avoiding: [BarController.shared.frame, CGRect(x: mouse.x - 20, y: mouse.y - 20, width: 40, height: 40)])
+        frontApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        startReading()
+    }
+
+    /// Takes drawings away. What they said counts as read, so it doesn't turn up under the bar instead.
+    func dismiss(_ isGone: (Annotation) -> Bool) {
+        let left = annotations.filter { !isGone($0) }
+        guard left.count < annotations.count else { return }
+        if annotations.contains(where: { $0.text == reply }), !left.contains(where: { $0.text == reply }) { replyIsRead = true }
+        annotations = left
         hoveredOverlayItem = nil
+    }
+
+    /// Shows what there is to read, and takes it all away after the time that needs. Also brings back the last reply.
+    func startReading() {
+        reading?.cancel()
+        if replyIsRead { replyIsRead = false }
+        guard reply?.isEmpty == false || !annotations.isEmpty else { return }
+        let texts = Set([reply] + annotations.map(\.text)).compactMap { $0 }
+        reading = Task {
+            var left = Self.readingTime(texts.joined(separator: " "))
+            while left > 0 || Speaker.shared.isSpeaking {
+                let tick = annotations.isEmpty ? 0.5 : 0.1   // often enough to follow a page that scrolls
+                try? await Task.sleep(for: .seconds(tick))
+                if Task.isCancelled { return }
+                followTargets()
+                if canBeRead { left -= tick }
+                if Speaker.shared.isSpeaking { left = max(left, Self.afterSpeech) }
+            }
+            dismiss { _ in true }
+            replyIsRead = true
+        }
+    }
+
+    /// The clock stands still while there is more to come, while the mouse rests on the text and while nobody is there.
+    private var canBeRead: Bool {
+        isFree && !isPointerOnBar && hoveredOverlayItem == nil && !NSWorkspace.shared.isVoiceOverEnabled
+            && Date().timeIntervalSince(max(lastRequest, ComputerControl.shared.lastHumanInput)) < Self.awayAfter
+    }
+
+    /// Drawings move along when a page scrolls or a window moves, and go when what they show is gone.
+    private func followTargets() {
+        guard !annotations.isEmpty else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if front != frontApp {   // the user went to another app
+            frontApp = front
+            dismiss { a in a.element.map(AX.pid) != front }
+        }
+        var gone: Set<UUID> = []
+        let moved = annotations.map { a -> Annotation in
+            guard a.element != nil else { return a }
+            guard let now = Self.find(a) else { gone.insert(a.id); return a }
+            var a = a
+            a.box = a.box.offsetBy(dx: now.minX - a.target.minX, dy: now.minY - a.target.minY)
+            a.target = now
+            return a
+        }
+        if !gone.isEmpty { return dismiss { gone.contains($0.id) } }
+        guard moved != annotations else { return }
+        let fits = moved.allSatisfy { a in !a.needsPlace || Pointing.screens.contains { $0.free.contains(a.box) } }
+        annotations = fits ? moved : Pointing.arrange(moved, avoiding: [BarController.shared.frame])
     }
 
     func log(_ line: String) {

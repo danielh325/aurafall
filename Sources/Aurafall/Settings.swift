@@ -22,34 +22,39 @@ enum SpeedTier: String, CaseIterable, Identifiable {
     }
 }
 
+extension UserDefaults {
+    /// Everything the app remembers. Each test run has its own: those running at the same time would change each other's.
+    static let app = Bundle.main.bundleIdentifier != nil ? standard
+        : UserDefaults(suiteName: NSTemporaryDirectory() + "aurafall-\(ProcessInfo.processInfo.processIdentifier)")!
+}
+
 @MainActor
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
-    private let defaults = UserDefaults.standard
 
-    @AppStorage("mouseSpeed") var mouseSpeed: Double = 0.85          // 0 = slow, 1 = instant
-    @AppStorage("actionSpeed") var actionSpeedRaw = ActionSpeed.fast.rawValue
-    @AppStorage("speedTier") var speedTierRaw = SpeedTier.standard.rawValue
-    @AppStorage("customInstructions") var customInstructions = ""
-    @AppStorage("confirmSeconds") var confirmSeconds: Double = 4
-    @AppStorage("replyBackground") var replyBackgroundHex = ""      // empty = glass
-    @AppStorage("replyText") var replyTextHex = ""                  // empty = primary
-    @AppStorage("voiceAutoSend") var voiceAutoSend = true
-    @AppStorage("wakeByName") var wakeByName = false                 // the microphone stays on, so only if asked for
-    @AppStorage("wakeName") var wakeName = WakeName.standard
-    @AppStorage("speakReplies") var speakReplies = true
-    @AppStorage("voiceID") var voiceID = ""                          // empty = best installed voice
-    @AppStorage("onboarded") var onboarded = false
-    @AppStorage("claudePath") var claudePath = ""
-    @AppStorage("reportGuide") var reportGuide = ""                  // how the user wants to be told things, learned by `Teaching`
-    @AppStorage("briefReplies") var briefReplies = Teaching.Brief.full.rawValue
-    @AppStorage("memory") var memory = ""                            // notes the agent saved via `remember`
-    @AppStorage("barAnchor") var barAnchor = "center"               // left | center | right (top of screen)
-    @AppStorage("shortcut") var shortcutRaw = ShortcutPreset.controlSpace.rawValue
-    @AppStorage("usageWeekStart") var usageWeekStart: Double = 0
-    @AppStorage("usageWeekSeconds") var usageWeekSeconds: Double = 0
-    @AppStorage("usageWeekCost") var usageWeekCost: Double = 0
-    @AppStorage("usageWeekTokens") var usageWeekTokens: Int = 0
+    @AppStorage("mouseSpeed", store: .app) var mouseSpeed: Double = 0.85          // 0 = slow, 1 = instant
+    @AppStorage("actionSpeed", store: .app) var actionSpeedRaw = ActionSpeed.fast.rawValue
+    @AppStorage("speedTier", store: .app) var speedTierRaw = SpeedTier.standard.rawValue
+    @AppStorage("customInstructions", store: .app) var customInstructions = ""
+    @AppStorage("confirmSeconds", store: .app) var confirmSeconds: Double = 4
+    @AppStorage("replyBackground", store: .app) var replyBackgroundHex = ""      // empty = glass
+    @AppStorage("replyText", store: .app) var replyTextHex = ""                  // empty = primary
+    @AppStorage("voiceAutoSend", store: .app) var voiceAutoSend = true
+    @AppStorage("wakeByName", store: .app) var wakeByName = false                 // the microphone stays on, so only if asked for
+    @AppStorage("wakeName", store: .app) var wakeName = WakeName.standard
+    @AppStorage("speakReplies", store: .app) var speakReplies = true
+    @AppStorage("voiceID", store: .app) var voiceID = ""                          // empty = best installed voice
+    @AppStorage("onboarded", store: .app) var onboarded = false
+    @AppStorage("claudePath", store: .app) var claudePath = ""
+    @AppStorage("reportGuide", store: .app) var reportGuide = ""                  // how the user wants to be told things, learned by `Teaching`
+    @AppStorage("briefReplies", store: .app) var briefReplies = Teaching.Brief.full.rawValue
+    @AppStorage("memory", store: .app) var memory = ""                            // notes the agent saved via `remember`
+    @AppStorage("barAnchor", store: .app) var barAnchor = "center"               // left | center | right (top of screen)
+    @AppStorage("shortcut", store: .app) var shortcutRaw = ShortcutPreset.controlSpace.rawValue
+    @AppStorage("usageWeekStart", store: .app) var usageWeekStart: Double = 0
+    @AppStorage("usageWeekSeconds", store: .app) var usageWeekSeconds: Double = 0
+    @AppStorage("usageWeekCost", store: .app) var usageWeekCost: Double = 0
+    @AppStorage("usageWeekTokens", store: .app) var usageWeekTokens: Int = 0
 
     var actionSpeed: ActionSpeed { ActionSpeed(rawValue: actionSpeedRaw) ?? .fast }
     var speedTier: SpeedTier { SpeedTier(rawValue: speedTierRaw) ?? .standard }
