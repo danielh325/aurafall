@@ -18,8 +18,8 @@ struct VoiceCheckSettings: View {
             Section {
                 Toggle("Only my voice", isOn: $settings.onlyMyVoice)
                     .onChange(of: settings.onlyMyVoice) { if settings.onlyMyVoice { Task { await check.load() } } else { listening?.cancel() } }
-                note("Aurafall ignores requests from other people in the room. “Stop” still works for everyone.")
-                note("This isn't a lock. It keeps others from using Aurafall by accident, but someone who sounds like you, a recording or an AI copy of your voice can get through.")
+                note("\(AppName.current) ignores requests from other people in the room. “Stop” still works for everyone.")
+                note("This isn't a lock. It keeps others from using \(AppName.current) by accident, but someone who sounds like you, a recording or an AI copy of your voice can get through.")
                 if settings.onlyMyVoice { status }
             }
             if settings.onlyMyVoice, check.state == .ready {
@@ -38,10 +38,10 @@ struct VoiceCheckSettings: View {
 
     @ViewBuilder private var status: some View {
         switch check.state {
-        case .ready: if check.profiles.isEmpty { note("Record your voice to start. Until then Aurafall listens to everyone.") }
+        case .ready: if check.profiles.isEmpty { note("Record your voice to start. Until then \(AppName.current) listens to everyone.") }
         case .failed:
             HStack {
-                note("Couldn't get ready, so Aurafall listens to everyone. Check your internet connection.")
+                note("Couldn't get ready, so \(AppName.current) listens to everyone. Check your internet connection.")
                 Spacer()
                 Button("Try again") { Task { await check.load() } }
             }
@@ -62,7 +62,7 @@ struct VoiceCheckSettings: View {
             Button("Test my voice") { listen(test) }.disabled(check.profiles.isEmpty)
         }
         note(check.profiles.isEmpty ? "You read \(Self.sentences.count) short sentences aloud, which takes about half a minute. Start with the microphone you use most. Only numbers that describe your voice are saved on this Mac, never a recording."
-            : "You sound different through other headphones. If Aurafall doesn't recognize you with them, connect them and choose Record again; it remembers your voice for each microphone.")
+            : "You sound different through other headphones. If \(AppName.current) doesn't recognize you with them, connect them and choose Record again; it remembers your voice for each microphone.")
     }
 
     @ViewBuilder private var reading: some View {
@@ -89,7 +89,7 @@ struct VoiceCheckSettings: View {
             heard.append(try await VoiceCheck.nextSentence(from: Voice.shared.tap))
         }
         try await check.learn(heard, microphone: microphone)
-        result = ("Done. Aurafall now knows your voice.", "checkmark.circle")
+        result = ("Done. \(AppName.current) now knows your voice.", "checkmark.circle")
     }
 
     private func test() async throws {
@@ -107,7 +107,7 @@ struct VoiceCheckSettings: View {
         listening = Task {
             defer { listening = nil }
             guard await Voice.requestAuthorization() else {
-                result = ("Aurafall needs Microphone access in System Settings › Privacy & Security.", "mic.slash")
+                result = ("\(AppName.current) needs Microphone access in System Settings › Privacy & Security.", "mic.slash")
                 return
             }
             Voice.shared.stop()

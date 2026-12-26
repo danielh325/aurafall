@@ -111,7 +111,7 @@ final class ComputerControl {
     /// Clicks where the user is pointing.
     func clickHere(_ button: CGMouseButton, count: Int) async throws {
         try AX.ensureTrusted()
-        guard !pointerIsOverBar else { throw ToolError.failed("The pointer is over Aurafall's own bar") }
+        guard !pointerIsOverBar else { throw ToolError.failed("The pointer is over \(AppName.current)'s own bar") }
         await click(at: cursor, button: button, count: count)
     }
 

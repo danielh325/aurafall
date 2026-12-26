@@ -1,10 +1,14 @@
 #!/bin/bash
 # Builds build/Aurafall.app (release, ad-hoc signed). Usage: scripts/bundle.sh
+# AURAFALL_APP_NAME and AURAFALL_BUNDLE_ID make a copy under another name, with its own settings and permissions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+NAME="${AURAFALL_APP_NAME:-Aurafall}"
+BUNDLE_ID="${AURAFALL_BUNDLE_ID:-local.aurafall.app}"
+[[ "$NAME" =~ ^[A-Za-z0-9][A-Za-z0-9\ -]*$ && "$BUNDLE_ID" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "The name may only have letters, digits, spaces and -, and the bundle id letters, digits, . and -" >&2; exit 1; }
 swift build -c release
 BIN=.build/release/Aurafall
-APP=build/Aurafall.app
+APP="build/$NAME.app"
 rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Aurafall"
 
@@ -23,9 +27,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Aurafall</string>
-  <key>CFBundleDisplayName</key><string>Aurafall</string>
-  <key>CFBundleIdentifier</key><string>local.aurafall.app</string>
+  <key>CFBundleName</key><string>$NAME</string>
+  <key>CFBundleDisplayName</key><string>$NAME</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleExecutable</key><string>Aurafall</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -33,10 +37,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Aurafall listens when you speak a request, and for its name if you turn that on.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>Aurafall turns your speech into requests, on this Mac.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Aurafall controls your browser tabs and pages when you ask it to.</string>
-  <key>NSScreenCaptureUsageDescription</key><string>Aurafall sees your screen so it can act on it.</string>
+  <key>NSMicrophoneUsageDescription</key><string>$NAME listens when you speak a request, and for its name if you turn that on.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>$NAME turns your speech into requests, on this Mac.</string>
+  <key>NSAppleEventsUsageDescription</key><string>$NAME controls your browser tabs and pages when you ask it to.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>$NAME sees your screen so it can act on it.</string>
 </dict></plist>
 PLIST
 # Ad-hoc signatures change every build, so macOS forgets permission grants; set AURAFALL_SIGN_ID to a stable identity to keep them.

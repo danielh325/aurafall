@@ -6,7 +6,7 @@ import ApplicationServices
 enum AX {
     static func ensureTrusted() throws {
         guard AXIsProcessTrusted() else {
-            throw ToolError.permission("Accessibility permission is not granted. Ask the user to enable Aurafall in System Settings › Privacy & Security › Accessibility.")
+            throw ToolError.permission("Accessibility permission is not granted. Ask the user to enable \(AppName.current) in System Settings › Privacy & Security › Accessibility.")
         }
     }
 
@@ -153,7 +153,7 @@ enum AXTree {
     static func find(app: NSRunningApplication, maxNodes: Int, until deadline: Date = .distantFuture) throws -> Found {
         try AX.ensureTrusted()
         guard !PasswordApps.matches(app.bundleIdentifier) else {
-            throw ToolError.permission("Aurafall never looks inside password apps. Ask the user to do this part.")
+            throw ToolError.permission("\(AppName.current) never looks inside password apps. Ask the user to do this part.")
         }
         enableManualAccessibility(app)
         let appEl = AX.app(app.processIdentifier, timeout: AX.messagingTimeout)
@@ -235,7 +235,7 @@ enum AXTree {
     static func setValue(_ index: Int, _ text: String) throws {
         try AX.ensureTrusted()
         let (info, el) = try checked(index)
-        if info.role == "AXSecureTextField" { throw ToolError.invalid("Aurafall never types into password fields; ask the user.") }
+        if info.role == "AXSecureTextField" { throw ToolError.invalid("\(AppName.current) never types into password fields; ask the user.") }
         AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFString)
         guard err == .success else {

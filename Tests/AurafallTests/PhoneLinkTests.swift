@@ -417,7 +417,7 @@ extension SharedAgentTests {
         let mine = try await state(phone.token), theirs = try await state(other.token)
         #expect(mine["phase"] as? String == "idle" && mine["heard"] as? String == "make a haiku" && mine["reply"] as? String == "Here it is.")
         #expect(theirs["reply"] is NSNull && theirs["heard"] is NSNull && theirs["speech"] is NSNull)
-        #expect(Set(mine.keys) == ["seq", "phase", "label", "heard", "reply", "question", "confirm", "speech", "away"])
+        #expect(Set(mine.keys) == ["seq", "phase", "label", "lang", "heard", "reply", "question", "confirm", "speech", "away"])
         let id = try #require(mine["speech"] as? String), sound = try await scene.ask("GET", "/v1/speech/\(id)", phone.token)
         #expect(sound.status == 200 && sound.body.prefix(4) == Data("RIFF".utf8) && sound.body.count == 44 + 2 * "Here it is.".count)
         #expect(try await scene.ask("GET", "/v1/speech/\(id)", other.token).status == 404)
@@ -515,7 +515,8 @@ extension SharedAgentTests {
         _ = try await scene.say("delete it", phone.token)
         let silence = Task { await session.confirm("Delete it", seconds: 0.1) }
         #expect(await !silence.value)
-        // At the Mac it still goes ahead by itself, unless the user has left or leaves now.
+        // At the Mac it still goes ahead by itself, once what the phone asked for is over, unless the user has left or leaves now.
+        session.stop()
         session.submit("make a haiku")
         #expect(await session.confirm("Send it", seconds: 0.2))
         let left = Task { await session.confirm("Send it", seconds: 0.3) }
@@ -536,6 +537,159 @@ extension SharedAgentTests {
             #expect(answer.json["status"] as? String == status, "\(said)")
         }
         #expect(scene.requests == ["You: make a haiku"])
+    }
+
+    /// Work a phone has a part in never goes ahead by itself, whoever asks for something meanwhile. What is only the Mac's still does.
+    @MainActor @Test func aPhonesPartInTheWorkCountsToTheEnd() async throws {
+        let scene = try await PhoneScene()
+        defer { scene.end() }
+        let phone = try scene.pair(), other = try scene.pair("Other"), session = scene.session, agent = scene.agent
+        /// Whether a confirmation goes ahead with nobody answering.
+        func goesAhead() async -> Bool {
+            let answer = Task { await session.confirm("Send it", seconds: 0.1) }
+            _ = await AppControl.waitUntil(1) { session.confirmID != nil }
+            if await AppControl.waitUntil(0.5, { session.confirmID == nil }) { return await answer.value }
+            session.resolveConfirm(false)
+            return await answer.value
+        }
+        func fresh() { session.stop(); session.submit("make a haiku") }
+        fresh()
+        #expect(await goesAhead())
+
+        // Typed at the Mac while the phone's request is being done.
+        session.stop()
+        _ = try await scene.say("tell Sam I'm late", phone.token)
+        session.submit("make a limerick")
+        #expect(scene.link.origin == nil)
+        #expect(await !goesAhead())
+        // Claude may take the second message for a turn of its own, after a moment in which nothing seems to go on.
+        scene.claudeReplies("Done.")
+        #expect(session.phase == .idle)
+        #expect(await !goesAhead())
+        session.phase = .idle
+        session.submit("make a sonnet")
+        #expect(await !goesAhead())
+        fresh()
+        session.stop()
+
+        // The other way round: the phone joins in with what was asked at the Mac, and then the Mac again.
+        session.submit("make a haiku")
+        _ = try await scene.say("tell Sam I'm late", phone.token)
+        session.submit("make a limerick")
+        #expect(await !goesAhead())
+
+        // While Claude checks what it did for the phone: typed, and spoken with a pause in the middle.
+        for isSpoken in [false, true] {
+            session.stop()
+            _ = try await scene.say("tell Sam I'm late", phone.token)
+            _ = agent.tell("I told Sam.")
+            #expect(agent.isChecking && session.isFree)
+            if isSpoken {
+                session.startEarly("make a")
+                #expect(!agent.isChecking)
+                agent.cancelEarly()
+                session.startEarly("make a limerick")
+            }
+            session.submit("make a limerick")
+            #expect(await !goesAhead(), "spoken: \(isSpoken)")
+        }
+
+        // It can be answered at the Mac, but not by a phone that isn't shown it.
+        for (said, token, isYes) in [("yes", nil, true), ("no", nil, false), ("yes", phone.token, false), ("yes", other.token, false)] as [(String, String?, Bool)] {
+            session.stop()
+            _ = try await scene.say("tell Sam I'm late", phone.token)
+            session.submit("make a limerick")
+            let answer = Task { await session.confirm("Send it", seconds: 0.1) }
+            #expect(await AppControl.waitUntil(3) { session.confirmID != nil })
+            #expect(scene.link.state(for: phone.id)["confirm"] is NSNull)
+            if let token { _ = try await scene.say(said, token) } else { session.submit(said) }
+            #expect(await answer.value == isYes, "\(said)")
+        }
+    }
+
+    /// After the phone's work is over, the Mac's own requests are as before.
+    @MainActor @Test func theMacsOwnRequestsStillGoAhead() async throws {
+        let scene = try await PhoneScene()
+        defer { scene.end() }
+        let phone = try scene.pair(), session = scene.session
+        for isChecked in [false, true] {
+            _ = try await scene.say("tell Sam I'm late", phone.token)
+            if isChecked { _ = scene.agent.tell("I told Sam."); scene.claudeReplies("ok") } else { scene.claudeReplies("I told Sam.") }
+            #expect(session.phase == .idle && !scene.agent.isAtWork)
+            for _ in 1...2 {
+                session.submit("make a haiku")
+                #expect(await session.confirm("Send it", seconds: 0.1))
+                scene.claudeReplies("Done.")
+            }
+        }
+        // Spoken at the Mac during Claude's check, that request takes a yes, and the next one doesn't.
+        PhoneLink.confirmSeconds = 0.3
+        _ = try await scene.say("tell Sam I'm late", phone.token)
+        _ = scene.agent.tell("I told Sam.")
+        session.startEarly("make a haiku")
+        session.submit("make a haiku")
+        #expect(await !session.confirm("Send it", seconds: 0.1))
+        scene.claudeReplies("Done.")
+        session.submit("make a sonnet")
+        #expect(await session.confirm("Send it", seconds: 0.1))
+    }
+
+    /// What is done without Claude has nobody else to ask first.
+    @MainActor @Test func shortcutsFromAPhoneNeedAYesToo() async throws {
+        let scene = try await PhoneScene(), session = scene.session
+        var done: [String] = []
+        Tools.standIn = { name, a in if name != "front_app" { done.append(name == "quick" ? a["route"] as? String ?? "" : name) }; return ToolResult(text: "Done.") }
+        defer { Tools.standIn = nil; Routine.forgetAll(); scene.end() }
+        let phone = try scene.pair()
+        for (said, count) in [("Ask Sentient to buy milk", 1), ("Sentient: buy milk", 1), ("hey tell OS Sentient to plan my week", 1), ("press return", 1), ("hit enter", 1), ("press command enter", 1), ("press control m", 1),
+                              ("type \"rm notes.txt\n\"", 1), ("press command L and press return", 2)] {
+            for isYes in [false, true] {
+                (done, session.phase) = ([], .idle)
+                _ = try await scene.say(said, phone.token)
+                #expect(await AppControl.waitUntil(3) { session.confirmID != nil }, "\(said)")
+                #expect(done.count == count - 1, "\(said)")
+                #expect(try await scene.say(isYes ? "yes" : "no", phone.token).status == 200)
+                #expect(await AppControl.waitUntil(3) { session.phase == .idle }, "\(said)")
+                #expect(done.count == (isYes ? count : count - 1), "\(said)")
+            }
+        }
+        // "Stop" and something else instead are both a no.
+        for said in ["stop", "make a haiku"] {
+            (done, session.phase) = ([], .idle)
+            _ = try await scene.say("Ask Sentient to buy milk", phone.token)
+            #expect(await AppControl.waitUntil(3) { session.confirmID != nil })
+            _ = try await scene.say(said, phone.token)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(!done.contains { $0.contains("askSentient") })
+            #expect(session.phase == (said == "stop" ? .idle : .thinking))
+            session.stop()
+        }
+        // What only shows something needs no yes, and nothing does at the Mac.
+        for (said, isPhone) in [("press command L", true), ("type hello", true), ("Ask Sentient to buy milk", false), ("press return", false)] {
+            (done, session.phase) = ([], .idle)
+            if isPhone { _ = try await scene.say(said, phone.token) } else { session.submit(said) }
+            #expect(await AppControl.waitUntil(3) { !done.isEmpty }, "\(said)")
+            #expect(session.confirmID == nil)
+            #expect(await AppControl.waitUntil(3) { session.phase == .idle })
+        }
+
+        // A learned routine that presses return goes to Claude when a phone asks, and runs at once at the Mac.
+        func step(_ tool: String, _ args: [String: Any]) -> [String: Any] { ["tool": tool, "args": args] }
+        let open = step("open_app", ["name": "Slack"])
+        for (last, isCareful) in [(step("press_keys", ["keys": "return"]), true), (step("type_text", ["text": "hi\n"]), true), (step("press_keys", ["keys": "cmd+k"]), false)] {
+            Routine.forgetAll()
+            Routine.learn(Routine(request: "greet the channel", steps: [open, last], say: "Done."))
+            #expect(Routine.count == 1)
+            (done, session.phase) = ([], .idle)
+            _ = try await scene.say("greet the channel", phone.token)
+            _ = await AppControl.waitUntil(0.5) { done.count == 2 }
+            #expect(done.isEmpty == isCareful && (session.phase == .thinking) == isCareful)
+            session.stop()
+            done = []
+            session.submit("greet the channel")
+            #expect(await AppControl.waitUntil(3) { done.count == 2 })
+            session.stop()
+        }
     }
 
     @MainActor @Test func aRemovedPhoneIsOutAtOnce() async throws {

@@ -107,15 +107,15 @@ final class AwayCheck: ObservableObject {
         }
         let awake = f.slept < 1
             ? Line(good: true, text: "Your Mac stayed awake for all \(seconds(f.closedFor)) with the lid closed.")
-            : Line(good: false, text: "Your Mac slept for \(seconds(f.slept)) of the \(seconds(f.closedFor)), so Aurafall couldn't work then.")
+            : Line(good: false, text: "Your Mac slept for \(seconds(f.slept)) of the \(seconds(f.closedFor)), so \(AppName.current) couldn't work then.")
         guard let during = f.during else { return [awake, Line(good: false, text: "It ended too soon to see whether screenshots work."), lock(f, seconds)] }
         let screen = switch during.screen {
         case .builtIn: Line(good: true, text: "The built-in screen stayed available.")
         case .standIn: Line(good: true, text: "The built-in screen went away, and a stand-in screen took its place.")
-        case .none: Line(good: false, text: "There was no screen with the lid closed, so Aurafall can't click or see anything then.")
+        case .none: Line(good: false, text: "There was no screen with the lid closed, so \(AppName.current) can't click or see anything then.")
         }
         let seen = during.look.isBlank
-            ? Line(good: false, text: "Screenshots came out empty, so Aurafall can't see your apps with the lid closed.")
+            ? Line(good: false, text: "Screenshots came out empty, so \(AppName.current) can't see your apps with the lid closed.")
             : Line(good: true, text: "Screenshots worked" + (f.before.map { $0.size == during.look.size } ?? true ? "." : ", in a different size than with the lid open."))
         return [awake, screen, seen, lock(f, seconds)]
     }

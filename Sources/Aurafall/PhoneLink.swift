@@ -9,7 +9,8 @@ final class PhoneLink: ObservableObject {
     static var confirmSeconds: Double = 120
     static let answersKept: TimeInterval = 10 * 60
     private static let heartbeat: TimeInterval = 15, quickestUpdate: Duration = .milliseconds(80)
-    private static let maxText = 4000, maxSpoken = 600, maxStreamsEach = 4, speechesKept = 4
+    private nonisolated static let maxSpoken = 600, maxSpokenChinese = 200   // about equally long when read out
+    private static let maxText = 4000, maxStreamsEach = 4, speechesKept = 4
 
     let server = PhoneServer(), tailscale = Tailscale()
     let phones = PairedPhones()
@@ -24,6 +25,8 @@ final class PhoneLink: ObservableObject {
             reply = nil
         }
     }
+    /// The language of the phone that asked last; English for requests made at the Mac.
+    var language: Language { phones.language(of: origin) }
     private var heard: String?
     /// What the phone was told last. Without `speech`, it reads the text itself.
     private var reply: (text: String, speech: String?)? { didSet { update() } }
@@ -41,11 +44,14 @@ final class PhoneLink: ObservableObject {
     var whose: ([Float]) async -> VoiceCheck.Verdict = { await VoiceCheck.shared.verdict($0) }
     var canHear: () async -> Bool = { await Parakeet.shared.isLoaded(within: 15) }
     var voice: () -> ((String) async throws -> [Float])? = PhoneLink.kokoro
+    var hearChinese: ([Float]) async throws -> String = { try await ChineseSpeech.transcribe($0) }
+    var chineseProblem: () async -> String? = { await ChineseSpeech.shared.problem() }
+    var chineseVoice: () -> ((String) async throws -> [Float])? = ChineseVoice.reader
 
     init() {
         phonesChange = phones.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
-        server.admit = { [unowned self] in admit($0, $1) }
-        server.answer = { [unowned self] in await answer($0, on: $1) }
+        server.admit = { [unowned self] r, connection in admit(r, connection).mapError { PhoneRefusal(answer: translated($0.answer, for: r)) } }
+        server.answer = { [unowned self] r, connection in await answer(r, on: connection).map { translated($0, for: r) } }
     }
 
     var macName: String { Host.current().localizedName ?? "your Mac" }
@@ -74,11 +80,12 @@ final class PhoneLink: ObservableObject {
         guard !server.isRunning else { return }
         do { try await open(port: PhoneServer.port) } catch {
             NSLog("Aurafall phone: couldn't listen: \(error)")
-            problem = "Another app is using what Aurafall needs for this (port \(PhoneServer.port)). Quit it, then turn this off and on again."
+            problem = "Another app is using what \(AppName.current) needs for this (port \(PhoneServer.port)). Quit it, then turn this off and on again."
             return
         }
         Task { await Parakeet.shared.load() }
         Task { await NaturalVoice.shared.load() }
+        ChineseSpeech.shared.applySetting()
         watching = Task {
             while !Task.isCancelled {
                 await look().value
@@ -118,7 +125,7 @@ final class PhoneLink: ObservableObject {
         server.stop()
         pulse?.cancel()
         session = nil
-        origin = nil
+        endItsWork()
         phones.endCode()
         speeches.forEach { $0.sound.cancel() }
         speeches = []
@@ -128,8 +135,12 @@ final class PhoneLink: ObservableObject {
     func remove(_ id: UUID) {
         phones.remove(id)
         server.drop(id)
-        guard origin == id else { return }
-        if !Session.shared.isFree { Session.shared.stop() }
+        if origin == id { endItsWork() }
+    }
+
+    /// Work that outlived its phone would count as asked for at the Mac, where a confirmation goes ahead by itself.
+    private func endItsWork() {
+        if origin != nil, !Session.shared.isFree || Agent.shared.isChecking { Session.shared.stop() }
         origin = nil
     }
 
@@ -166,6 +177,17 @@ final class PhoneLink: ObservableObject {
     private func phone(for r: HTTPRequest) -> PairedPhone? {
         guard let sent = r.headers["authorization"], sent.hasPrefix("Bearer ") else { return nil }
         return phones.phone(withToken: String(sent.dropFirst("Bearer ".count)))
+    }
+
+    /// The language a request says it is in, else the one its phone spoke last.
+    private func language(of r: HTTPRequest) -> Language {
+        if let named = r.headers["x-language"] { return Language(rawValue: named.lowercased()) ?? .en }
+        return r.path == "/v1/say" ? .en : phones.language(of: phone(for: r)?.id)
+    }
+
+    private func translated(_ answer: PhoneAnswer, for r: HTTPRequest) -> PhoneAnswer {
+        guard answer.status >= 400, let why = Self.object(answer.body)?["error"] as? String else { return answer }
+        return .error(answer.status, language(of: r).own(why))
     }
 
     private func answer(_ r: HTTPRequest, on connection: PhoneConnection) async -> PhoneAnswer? {
@@ -213,14 +235,22 @@ final class PhoneLink: ObservableObject {
     }
 
     private func run(_ r: HTTPRequest, by phone: UUID) async -> PhoneAnswer {
-        let said: String
+        let said: String, language = language(of: r)
         switch r.headers["content-type"]?.prefix(while: { $0 != ";" }).lowercased() {
         case "audio/wav":
             guard let samples = Wave.decode(r.body) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
-            guard await canHear() else { return .error(503, "Your Mac is still getting ready to understand speech. Try again in a minute, or type.") }
+            if language == .zh { if let problem = await chineseProblem() { return .error(503, problem) } } else {
+                guard await canHear() else { return .error(503, "Your Mac is still getting ready to understand speech. Try again in a minute, or type.") }
+            }
             async let who = whose(samples)
-            said = await hear(samples) ?? ""
-            if await who == .someoneElse, !Session.shared.asksToStop(said) { return .json(["status": "notYou", "heard": ""]) }
+            do { said = language == .zh ? try await hearChinese(samples) : await hear(samples) ?? "" } catch {
+                NSLog("Aurafall phone: Chinese speech recognition failed: \(error)")
+                return .error(503, ChineseSpeech.didNotWork)
+            }
+            let session = Session.shared, isWaiting = session.confirmID != nil
+            // A no is as harmless as a stop, so both count from anyone.
+            if await who == .someoneElse, !session.asksToStop(said), !(isWaiting && Self.isNo(said)) { return .json(["status": "notYou", "heard": ""]) }
+            if isWaiting, language == .zh, Chinese.canBeNoise(said) { return .json(["status": "nothing", "heard": ""]) }   // keeps waiting
         case "application/json":
             guard let text = Self.object(r.body)?["text"] as? String, text.count <= Self.maxText else { return .error(400, "That text is missing or too long.") }
             said = text
@@ -229,8 +259,9 @@ final class PhoneLink: ObservableObject {
         let trimmed = said.trimmingCharacters(in: .whitespacesAndNewlines), text = WakeName(AppSettings.shared.wakeName).rest(of: trimmed) ?? trimmed
         guard !text.isEmpty else { return .json(["status": "nothing", "heard": ""]) }
         guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed meanwhile
+        phones.noteLanguage(language, of: phone)
 
-        if settlesConfirm(text) { return .json(["status": "accepted", "heard": text]) }
+        if settlesConfirm(text, from: phone) { return .json(["status": "accepted", "heard": text]) }
         let session = Session.shared, isStop = session.asksToStop(text)
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
         session.submit(text, from: phone)
@@ -240,17 +271,19 @@ final class PhoneLink: ObservableObject {
     }
 
     /// While the Mac waits for a yes, anything but a yes is a no, and more than "no" is a new request. True if the text was only an answer.
-    func settlesConfirm(_ text: String) -> Bool {
+    /// A phone that isn't shown what is waiting can't say yes to it.
+    func settlesConfirm(_ text: String, from phone: UUID? = nil) -> Bool {
         let session = Session.shared
         guard session.confirmID != nil, !session.asksToStop(text) else { return false }
-        let isYes = Self.isYes(text)
+        if session.keepComment(text) { return true }   // "too long" is neither
+        let isYes = Self.isYes(text) && (phone == nil || phone == origin)
         session.resolveConfirm(isYes)
         return isYes || Self.isNo(text)
     }
 
     /// Only a plain yes counts. "Okay" doesn't, as a mere noise can be heard as that.
-    static func isYes(_ text: String) -> Bool { isOnly(text, #"yes(?: please)?|(?:yes )?(?:go ahead|do it|send it|continue|confirm|approve)(?: please)?"#) }
-    static func isNo(_ text: String) -> Bool { isOnly(text, #"(?:no|nope|don't|cancel|no thanks|no thank you|(?:no )?(?:don't(?: do it| send it)?|cancel(?: it| that)?))"#) }
+    static func isYes(_ text: String) -> Bool { Chinese.isYes(text) || isOnly(text, #"yes(?: please)?|(?:yes )?(?:go ahead|do it|send it|continue|confirm|approve)(?: please)?"#) }
+    static func isNo(_ text: String) -> Bool { Chinese.isNo(text) || isOnly(text, #"(?:no|nope|don't|cancel|no thanks|no thank you|(?:no )?(?:don't(?: do it| send it)?|cancel(?: it| that)?))"#) }
     private static func isOnly(_ text: String, _ pattern: String) -> Bool {
         let words = text.lowercased().replacingOccurrences(of: "’", with: "'").split { !$0.isLetter && $0 != "'" }.joined(separator: " ")
         return words.range(of: "^(?:\(pattern))$", options: .regularExpression) != nil
@@ -281,10 +314,11 @@ final class PhoneLink: ObservableObject {
 
     /// Tells the phone that asked, instead of saying it aloud at the Mac.
     func say(_ text: String?) {
-        guard let phone = origin, let text = text?.plainText, !text.isEmpty else { return }
+        guard let phone = origin, let text = (text?.plainText).map(language.own), !text.isEmpty else { return }
         var speech: String?
-        if let voice = voice() {
-            let id = UUID().uuidString, spoken = Self.shortened(text)
+        let isChinese = Language.of(text, expecting: language) == .zh
+        if let voice = isChinese ? chineseVoice() : voice() {
+            let id = UUID().uuidString, spoken = Self.shortened(text, to: isChinese ? Self.maxSpokenChinese : Self.maxSpoken)
             speeches.append((id, phone, Task {
                 do { return Wave.encode(try await voice(spoken), rate: Self.speechRate) } catch {
                     if !Task.isCancelled { NSLog("Aurafall phone: no speech, so the phone reads the reply itself: \(error)") }
@@ -317,10 +351,10 @@ final class PhoneLink: ObservableObject {
     }
 
     /// Long results, as from background agents, are only read out up to the end of a sentence.
-    static func shortened(_ text: String) -> String {
-        guard text.count > maxSpoken else { return text }
-        let start = text.prefix(maxSpoken)
-        return start.lastIndex { ".!?".contains($0) }.map { String(start[...$0]) } ?? String(start)
+    static func shortened(_ text: String, to limit: Int = maxSpoken) -> String {
+        guard text.count > limit else { return text }
+        let start = text.prefix(limit)
+        return start.lastIndex { ".!?。！？".contains($0) }.map { String(start[...$0]) } ?? String(start)
     }
 
     private static let speechRate = 24_000
@@ -356,8 +390,9 @@ final class PhoneLink: ObservableObject {
         case .error: (phase, text) = ("error", reply?.text ?? session.reply)
         }
         if !isMine, question != nil || waiting != nil { label = "Waiting for an answer at the Mac" }
+        let own = phones.language(of: phone), shown = question ?? waiting?["what"] as? String ?? text.map(own.own)
         func mine(_ value: Any?) -> Any { isMine ? value ?? NSNull() : NSNull() }
-        return ["phase": phase, "label": label, "heard": mine(heard), "reply": mine(text), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isOn]
+        return ["phase": phase, "label": own.own(label), "lang": mine(shown.map { Language.of($0, expecting: own).rawValue }), "heard": mine(heard), "reply": mine(text.map(own.own)), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isOn]
     }
 
     private func numbered(_ state: [String: Any]) -> [String: Any] {

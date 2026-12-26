@@ -142,10 +142,10 @@ struct PermissionGuideView: View {
 
     private var steps: (title: String, detail: String) {
         switch guide.target {
-        case .screen: ("Switch on Aurafall in the list above", "Then press Reopen. Not listed? Drag this up into it.")
+        case .screen: ("Switch on \(AppName.current) in the list above", "Then press Reopen. Not listed? Drag this up into it.")
         case _ where Permissions.perAppControl:
-            ("Click + above, then choose Aurafall", "Pick Override System Protections, read and OK each item, then Allow. This gives Aurafall full control of your Mac.")
-        default: ("Switch on Aurafall in the list above", "Not listed? Drag this up into it.")
+            ("Click + above, then choose \(AppName.current)", "Pick Override System Protections, read and OK each item, then Allow. This gives \(AppName.current) full control of your Mac.")
+        default: ("Switch on \(AppName.current) in the list above", "Not listed? Drag this up into it.")
         }
     }
 

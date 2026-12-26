@@ -70,6 +70,7 @@ final class Session: ObservableObject {
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
     func submit(_ text: String, from phone: UUID? = nil) {
         if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
+        (phoneAsked, headStartJoined) = (phone != nil || isPhoneWork, .distantPast)
         PhoneLink.shared.origin = phone
         if obeyStop(text) { return }
         if Voice.isGoodbye(text) { return leave() }
@@ -93,7 +94,7 @@ final class Session: ObservableObject {
             Agent.shared.dropCheck()
             return run(quick, text)
         }
-        if let routine = Routine.find(text), !isWorking {
+        if let routine = Routine.find(text), !isWorking, !(phoneAsked && routine.pressesReturn) {   // that may send something, so Claude has another look
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
             return run(routine, text)
@@ -102,12 +103,22 @@ final class Session: ObservableObject {
         Agent.shared.send(text)
     }
 
+    /// A phone's request is part of the work under way, so whoever asks for something meanwhile, every confirmation takes a yes until all of it is over.
+    private var phoneAsked = false
+    private var isPhoneWork: Bool { phoneAsked && (!isFree || Agent.shared.isAtWork || Date() < max(phoneWorkMayGoOn, headStartJoined)) }
+    /// Until then Claude may still begin on a message, although nothing shows it.
+    var phoneWorkMayGoOn = Date.distantPast
+    /// A head start ends Claude's check of what the phone asked for, before the request it belongs to is complete.
+    private var headStartJoined = Date.distantPast
+    private static let longestRequest: TimeInterval = 60
+
     /// Nothing is under way and Claude isn't waiting for an answer, so what the user says is a new request.
     var isFree: Bool { askContinuation == nil && !isWorking }
 
     /// Gives Claude a head start on what the user has probably finished saying.
     func startEarly(_ text: String) {
         guard isFree, !isInstant(text) else { return }
+        if isPhoneWork { headStartJoined = Date() + Self.longestRequest }
         Agent.shared.startEarly(text)
     }
 
@@ -123,7 +134,7 @@ final class Session: ObservableObject {
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
-        text.range(of: #"^\W*(?:no|nope|wrong|not|undo|that'?s\s+(?:not|wrong)|that\s+(?:is\s+(?:not|wrong)|didn'?t))\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        text.range(of: #"^\W*(?:no|nope|wrong|not|undo|that'?s\s+(?:not|wrong)|that\s+(?:is\s+(?:not|wrong)|didn'?t))\b|^(?:不对|不是|错了|撤销)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Does again what Claude did for the same words before. If a step fails, Claude takes over.
@@ -174,6 +185,17 @@ final class Session: ObservableObject {
             do {
                 for step in steps {
                     guard case .acting = phase else { return }   // stopped meanwhile
+                    if phoneAsked, let what = step.needsYes(PhoneLink.shared.language) {
+                        let asked = lastRequest
+                        guard await confirm(what, seconds: AppSettings.shared.confirmSeconds) else {
+                            Agent.shared.note("\"\(text)\" → the user didn't agree to this, so it was not done: \(what)")
+                            guard lastRequest == asked, phase == .thinking else { return }   // stopped, or on to something else
+                            finish(text, (done + [PhoneLink.shared.language.own("Okay, I didn't do it.")]).joined(separator: " "))
+                            phase = .idle
+                            return
+                        }
+                        if isOpen { BarController.shared.releaseFocus() }   // the yes may have been a click on the bar
+                    }
                     phase = .acting(step.label)
                     done.append(try await step.run())
                     if case .openURL = step, step != steps.last { await AppControl.waitUntil(1.5) { Browser.isFront } }
@@ -200,7 +222,7 @@ final class Session: ObservableObject {
 
     /// "No, that's wrong. Stop." counts too, but only while there is something to stop.
     func asksToStop(_ text: String) -> Bool {
-        let lastSentence = text.split { ".!?".contains($0) }.last.map(String.init) ?? ""
+        let lastSentence = text.split { ".!?。！？".contains($0) }.last.map(String.init) ?? ""
         return Voice.isStopCommand(text) || (isBusy && Voice.isStopCommand(lastSentence))
     }
 
@@ -209,6 +231,14 @@ final class Session: ObservableObject {
         guard asksToStop(text) else { return false }
         Agent.shared.cancelEarly()
         if isBusy { AgentJobs.shared.cancelAll(); stop() } else { Speaker.shared.stop() }
+        return true
+    }
+
+    /// "Too long" while something waits for a yes: it goes on waiting, as that was no answer.
+    func keepComment(_ text: String) -> Bool {
+        guard case .confirming(let what) = phase, Teaching.isCorrection(text) else { return false }
+        Teaching.shared.correct(text, request: transcript.last { $0.hasPrefix("You: ") }.map { String($0.dropFirst(5)) } ?? what, reply: what)
+        Speaker.shared.say("Got it. I'm still waiting for a yes or a no.")
         return true
     }
 
@@ -264,11 +294,11 @@ final class Session: ObservableObject {
     /// Whoever asked by phone may not be looking, and nobody is once the user has left, so then it takes a yes, and no answer is a no.
     func confirm(_ description: String, seconds: Double) async -> Bool {
         resolveConfirm(false)   // only one at a time
-        let needsYes = PhoneLink.shared.origin != nil || Away.isUserGone(), seconds = needsYes ? PhoneLink.confirmSeconds : seconds
+        let needsYes = phoneAsked || PhoneLink.shared.origin != nil || Away.isUserGone(), seconds = needsYes ? PhoneLink.confirmSeconds : seconds
         (confirmLimit, confirmNeedsYes, confirmID) = (seconds, needsYes, UUID())
         phase = .confirming(description)
         confirmRemaining = seconds
-        if needsYes { Speaker.shared.say("Should I go ahead? \(description)") }
+        if needsYes { Speaker.shared.say("\(Language.of(description, expecting: PhoneLink.shared.language).own("Should I go ahead?")) \(description)") }
         BarController.shared.reveal()   // it goes ahead by itself, so the user has to see it
         if !needsYes { Hotkey.shared.setTabCaptured(true) }   // two minutes is long enough to press Tab for something else
         confirmTask?.cancel()

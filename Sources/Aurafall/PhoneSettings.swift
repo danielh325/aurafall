@@ -11,9 +11,9 @@ struct PhoneSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Use Aurafall from my phone", isOn: $settings.phoneLink)
+                Toggle("Use \(AppName.current) from my phone", isOn: $settings.phoneLink)
                     .onChange(of: settings.phoneLink) { link.applySetting() }
-                Text("A paired phone can do everything Aurafall can: see your screen, and click and type on this Mac. Only pair your own phones. Requests travel over your private Tailscale network, never the open internet.")
+                Text("A paired phone can do everything \(AppName.current) can: see your screen, and click and type on this Mac. Only pair your own phones. Requests travel over your private Tailscale network, never the open internet.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if settings.phoneLink {
@@ -21,6 +21,7 @@ struct PhoneSettings: View {
                     if let problem = link.problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember) } else { ConnectionRow(state: link.connection) }
                 }
                 if link.connection == .ready { Section("Pair a phone") { PairingCard(link: link, phones: link.phones) } }
+                ChineseSettings()
             }
             if !link.phones.all.isEmpty {
                 Section("Paired phones") { ForEach(link.phones.all) { row($0) } }
@@ -82,7 +83,7 @@ private struct ConnectionRow: View {
         case .needsApproval: ("This Mac is waiting for approval", "Approve it in Tailscale's admin page.", ("Open the page", URL(string: "https://login.tailscale.com/admin/machines")!))
         case .needsHTTPS(let page): ("One switch is left", "Turn on HTTPS certificates for your Tailscale network. Without them, phones don't allow a microphone. Your Mac's name will then be listed publicly, as with every certificate.",
                                      ("Turn on HTTPS", page))
-        case .taken: ("Tailscale already shares something else", "This Mac's address leads to another app, and Aurafall won't replace it. To see it, run “tailscale serve status” in Terminal.", nil)
+        case .taken: ("Tailscale already shares something else", "This Mac's address leads to another app, and \(AppName.current) won't replace it. To see it, run “tailscale serve status” in Terminal.", nil)
         case .failed(let why): ("Tailscale couldn't connect", why, ("Open Tailscale", Self.app))
         case .ready: ("Ready", "Phones with Tailscale on reach this Mac from anywhere, as long as it's awake.", nil)
         }

@@ -134,6 +134,7 @@ final class Agent {
         Tools.lastTyped?.isLeft = true   // from now on it only counts if its window is in front
         // Mid-turn, a new capture could remap the coordinates Claude is already using, so only look when idle.
         let look = !turnActive
+        joinedTurn = turnActive
         turnActive = true
         if warming {   // the user is quicker than the warm-up
             warming = false
@@ -143,6 +144,7 @@ final class Agent {
         let id = turn, target = stdin
         let first = QuickRoute.firstApp(in: text, appNamed: AppControl.installedName), before = glance
         glance = nil
+        let inChinese = early == nil && PhoneLink.shared.language == .zh ? Chinese.noteForClaude : nil   // a head start is always from the Mac's microphone
         let screenTask: Task<ToolResult?, Never>? = !look ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen() } : Task {
             // Better a picture of the app Aurafall is opening than of the one being left, if it's there soon.
             if await before?.value != nil { Tools.lastImageHash = nil }
@@ -156,8 +158,8 @@ final class Agent {
                 return
             }
             let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
-            let begun = first.map { "[Aurafall itself is bringing \($0) to the front, so don't open it again.\(early != nil ? " The picture may be from just before that." : "")]" }
-            let full = [past, cutOff, takeNotes(), text, begun, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
+            let begun = first.map { "[\(AppName.current) itself is bringing \($0) to the front, so don't open it again.\(early != nil ? " The picture may be from just before that." : "")]" }
+            let full = [past, cutOff, takeNotes(), text, inChinese, begun, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
                 try target.write(contentsOf: Self.userMessage(full, screen: screen))
                 historyOwed = false
@@ -168,6 +170,11 @@ final class Agent {
     }
 
     private var turnActive = false
+    /// A message sent in the middle of a turn may get a turn of its own, which begins when nothing seems to be under way any more.
+    private var joinedTurn = false, isReplying = false
+    /// Claude is doing something for the user; a head start doesn't count until the user has finished.
+    var isAtWork: Bool { turnActive && early == nil || isReplying }
+
     private static let reconnecting = Phase.acting("Reconnecting")
     /// How often in a row a request may be carried on without reaching Claude. Each time, Claude Code itself tries for one to three minutes.
     static let offlineLimit = 10
@@ -198,7 +205,7 @@ final class Agent {
         told = say
         routine = steps.flatMap { Routine(request: request, steps: $0, say: say) }
         Self.record("Aurafall: \(say)")
-        Session.shared.log("Aurafall: \(say)")
+        Session.shared.log("\(AppName.current): \(say)")
         Session.shared.reply = say
         Session.shared.phase = .idle
         Speaker.shared.say(say)
@@ -210,7 +217,7 @@ final class Agent {
         guard told != nil else { return }
         told = nil
         turn += 1
-        turnActive = false
+        (turnActive, joinedTurn, isReplying) = (false, false, false)
         beforeReply = true
         unseenReplies += 1
         Tools.lastImageHash = nil   // Claude may never see the picture it was about to check
@@ -218,7 +225,7 @@ final class Agent {
     }
 
     private static func isOK(_ text: String) -> Bool {
-        ["ok", "okay"].contains(text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)))
+        ["ok", "okay", "好", "好的"].contains(text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)))
     }
 
     /// Changes whenever a turn is thrown away, so work still under way for it can tell.
@@ -356,7 +363,7 @@ final class Agent {
         guard let current = opening else { return }
         let problem = await current.problem.value
         opening = nil
-        if let problem { throw ToolError.failed("Aurafall couldn't open \(current.app) (\(problem)). Start with that.") }
+        if let problem { throw ToolError.failed("\(AppName.current) couldn't open \(current.app) (\(problem)). Start with that.") }
     }
 
     /// Asks Claude to end its current reply; it still sends that reply's result.
@@ -419,7 +426,7 @@ final class Agent {
         guard !isRunning else { return }
         do {
             try launch()
-            let hello = [Self.pastConversation, "Aurafall is starting up; this is not a request. Reply with just: ok"].compactMap { $0 }.joined(separator: "\n\n")
+            let hello = [Self.pastConversation, "\(AppName.current) is starting up; this is not a request. Reply with just: ok"].compactMap { $0 }.joined(separator: "\n\n")
             try stdin?.write(contentsOf: Self.userMessage(hello, screen: nil))
             warming = true
             unseenReplies = 1
@@ -453,8 +460,10 @@ final class Agent {
     static func record(_ turn: String) {
         UserDefaults.app.set(Array((history + [String(turn.prefix(400))]).suffix(historyLimit)), forKey: historyKey)
     }
+    /// Kept under the original name, whatever this copy is called.
+    static func named(_ turn: String) -> String { turn.hasPrefix("Aurafall: ") ? AppName.current + turn.dropFirst(AppName.original.count) : turn }
     private static var pastConversation: String? {
-        history.isEmpty ? nil : "[Recent conversation, oldest first. It is context; follow-ups like \"do it again\" refer to it.\n\(history.joined(separator: "\n"))]"
+        history.isEmpty ? nil : "[Recent conversation, oldest first. It is context; follow-ups like \"do it again\" refer to it.\n\(history.map(named).joined(separator: "\n"))]"
     }
     static func clearHistory() { UserDefaults.app.removeObject(forKey: historyKey) }
 
@@ -475,7 +484,8 @@ final class Agent {
         turn += 1
         contextTokens = 0
         countedCost = 0
-        turnActive = false
+        Session.shared.phoneWorkMayGoOn = .distantPast
+        (turnActive, joinedTurn, isReplying) = (false, false, false)
         warming = false
         unseenReplies = 0
         beforeReply = true
@@ -502,7 +512,7 @@ final class Agent {
             "headers": ["Authorization": "Bearer \(MCPServer.shared.token)"],
         ]]]
         let mcpJSON = String(data: try JSONSerialization.data(withJSONObject: mcp), encoding: .utf8) ?? "{}"
-        var prompt = Self.systemPrompt
+        var prompt = AppName.put(in: Self.systemPrompt)
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
         }
@@ -626,6 +636,7 @@ final class Agent {
             followSteps(ev)
             if ev["type"] as? String == "message_start" {
                 streamingText = ""
+                isReplying = true
                 timesOffline = 0
                 if session.phase == Self.reconnecting { session.phase = .thinking }
             }
@@ -644,7 +655,7 @@ final class Agent {
                     if told != nil, Self.isOK(t) { continue }
                     told = nil
                     session.reply = t
-                    session.log("Aurafall: \(t)")
+                    session.log("\(AppName.current): \(t)")
                 } else if block["type"] as? String == "tool_use", let name = block["name"] as? String {
                     if let id = block["id"] as? String, id == headStart?.id { headStart?.isComplete = true }
                     let short = name.replacingOccurrences(of: "mcp__aurafall__", with: "")
@@ -655,7 +666,8 @@ final class Agent {
                 }
             }
         case "result":
-            turnActive = false
+            if joinedTurn { session.phoneWorkMayGoOn = Date() + Self.nextTurnWait }
+            (turnActive, joinedTurn, isReplying) = (false, false, false)
             headStart = nil
             recordUsage(e, seconds: Date().timeIntervalSince(turnStart))
             if told != nil {   // checked, and right
@@ -682,6 +694,7 @@ final class Agent {
             break
         }
     }
+    private static let nextTurnWait: TimeInterval = 15   // longer than Claude Code waits for a first word
 
     static func label(for tool: String) -> String {
         switch tool {

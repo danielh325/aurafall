@@ -38,7 +38,7 @@ final class Away: ObservableObject {
             case .lowBattery: "the battery got low"
             case .tooHot: "the Mac got too hot"
             case .timeUp: "the time was up"
-            case .lostHold: "macOS stopped letting Aurafall keep the Mac awake"
+            case .lostHold: "macOS stopped letting \(AppName.current) keep the Mac awake"
             }
         }
     }
@@ -73,7 +73,7 @@ final class Away: ObservableObject {
     func start() throws {
         if isOn { return }
         guard phase == .off else { throw ToolError.failed("The Mac is being locked. Sign in, then turn away mode on again.") }
-        if hw.isLocked() { throw ToolError.failed("Your Mac is locked, so Aurafall can't use your apps. Sign in on it first, then turn on away mode.") }
+        if hw.isLocked() { throw ToolError.failed("Your Mac is locked, so \(AppName.current) can't use your apps. Sign in on it first, then turn on away mode.") }
         if let problem = hw.cannotLock() { throw ToolError.failed(problem) }
         until = hw.now().addingTimeInterval(settings.awayHours * 3600)
         switch limit() {
@@ -84,7 +84,7 @@ final class Away: ObservableObject {
         // The watchdog comes first, so from here on a crash can't leave the Mac awake.
         if !hw.watchdog(.here) { return try giveUp("Couldn't start the helper that keeps away mode safe.") }
         if let problem = listen(all: true) { return try giveUp(problem) }
-        if !hw.holdAwake(true) { return try giveUp("macOS didn't let Aurafall keep the Mac awake.") }
+        if !hw.holdAwake(true) { return try giveUp("macOS didn't let \(AppName.current) keep the Mac awake.") }
         sleeping?.cancel()
         (lidClosed, usesStandIn, ended, lastTouch) = (hw.lidClosed(), false, nil, hw.now())
         seenBrightness = owedBrightness ?? hw.brightness()

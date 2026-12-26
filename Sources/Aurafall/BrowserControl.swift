@@ -141,7 +141,7 @@ enum BrowserScript {
     /// Maps AppleScript failures to guidance the model can act on.
     static func explain(_ message: String, number: Int, browser: Browser) -> String {
         if number == -1743 || message.localizedCaseInsensitiveContains("not authorized") {
-            return "macOS blocked Aurafall from controlling \(browser.name). Ask the user to allow it in System Settings › Privacy & Security › Automation, or fall back to keyboard/mouse."
+            return "macOS blocked \(AppName.current) from controlling \(browser.name). Ask the user to allow it in System Settings › Privacy & Security › Automation, or fall back to keyboard/mouse."
         }
         let lower = message.lowercased()
         if lower.contains("javascript") && (lower.contains("allow") || lower.contains("turned off") || lower.contains("enable")) {
