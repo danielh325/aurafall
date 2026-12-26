@@ -14,8 +14,8 @@ final class Agent {
     private var turnStart = Date()
     /// Tokens the last model call read (prompt + history); every later step re-reads all of it.
     private(set) var contextTokens = 0
-    /// Past this, the next task starts in a fresh Claude so old screenshots stop being re-sent.
-    static let contextRecycleTokens = 120_000   // Claude's window is 200k; recycle well before auto-compaction
+    /// Past this, the next task starts in a fresh Claude, as every step reads the whole history again. It takes about 17 requests to get here.
+    static let contextRecycleTokens = 60_000
     /// Closing the bar is a free moment to restart, so there a smaller history is enough reason.
     private static let idleRecycleTokens = 40_000
     static let historyKey = "recentTurns"
@@ -523,7 +523,7 @@ final class Agent {
         p.environment = Self.cliEnvironment.merging([
             "MCP_TOOL_TIMEOUT": "900000", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "900000",   // ask_user / confirm_action wait on the human
             // When a connection dies, Claude Code would wait three minutes and then ten more. The first limit grows with what there is to upload.
-            "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "30000", "API_TIMEOUT_MS": "60000",
+            "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "30000", "API_TIMEOUT_MS": "30000",
         ]) { $1 }
 
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
