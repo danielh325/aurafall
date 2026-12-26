@@ -339,7 +339,7 @@ final class PhoneLink: ObservableObject {
         let session = Session.shared, isMine = origin == phone
         var phase = "idle", label = session.statusLabel, question: String?, waiting: [String: Any]?, text = reply?.text
         switch session.phase {
-        case .idle, .listening: label = "Ready"
+        case .idle, .listening: label = Voice.isScreenLocked() ? "Your Mac is locked" : "Ready"   // then there is little it can do on the screen
         case .thinking: phase = "thinking"
         case .acting: phase = "acting"
         case .asking(let what): (phase, question) = ("asking", what)

@@ -435,6 +435,41 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         #expect(!session.isInstant("Then stop the server"))
     }
 
+    /// Someone quicker than the warm-up doesn't cancel it before Claude has begun, which would make Claude forget what was said before.
+    @MainActor @Test func aWarmUpIsLeftToBegin() async throws {
+        let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared
+        let claude = try makeClaude("while read -r line; do echo \"$line\" >> \"$0.heard\"; echo '{\"type\":\"result\"}'; done")
+        agent.interrupt()
+        (settings.claudePath, settings.speakReplies, Agent.sharesScreen, session.phase) = (claude.path, false, false, .idle)
+        defer {
+            agent.interrupt(); Agent.clearHistory()
+            (settings.claudePath, settings.speakReplies, Agent.sharesScreen, session.phase) = ("", true, true, .idle)
+            for file in [claude.path, claude.path + ".heard"] { try? FileManager.default.removeItem(atPath: file) }
+        }
+        agent.prewarm()
+        session.submit("Write a haiku about rain.")
+        #expect(session.isWorking && !agent.warming)
+        #expect(await AppControl.waitUntil(6) { session.phase == .idle })
+        let heard = try String(contentsOfFile: claude.path + ".heard", encoding: .utf8).split(separator: "\n")
+        #expect(heard.count == 2 && heard[0].contains("starting up") && heard[1].contains("haiku"), "\(heard)")
+    }
+
+    @MainActor @Test func itSaysWhenItReconnects() async throws {
+        let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared, silentClaude = try makeSilentClaude()
+        agent.interrupt()
+        (settings.claudePath, Agent.sharesScreen, session.phase) = (silentClaude.path, false, .idle)
+        defer {
+            agent.interrupt(); Agent.clearHistory()
+            (settings.claudePath, Agent.sharesScreen, session.phase) = ("", true, .idle)
+            try? FileManager.default.removeItem(at: silentClaude)
+        }
+        session.submit("Write a haiku about rain.")
+        agent.handle(["type": "system", "subtype": "api_retry"])
+        #expect(session.phase == .acting("Reconnecting") && session.isWorking)
+        agent.handle(["type": "stream_event", "event": ["type": "message_start"]])
+        #expect(session.phase == .thinking)
+    }
+
     /// Claude's steps run as they arrive, once each, and a reply that breaks off doesn't cause repeats.
     @MainActor @Test func stepsStartBeforeTheListIsComplete() async throws {
         let mac = PretendMac(), agent = Agent.shared
@@ -533,9 +568,11 @@ func e2eEarlyStartWaitsForTheUser() async throws {
 }
 
 /// Stands in for the Claude CLI: takes every request and never answers.
-func makeSilentClaude() throws -> URL {
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent("silent-claude-\(UUID().uuidString)")
-    try "#!/bin/sh\nexec cat > /dev/null\n".write(to: file, atomically: true, encoding: .utf8)
+func makeSilentClaude() throws -> URL { try makeClaude("exec cat > /dev/null") }
+
+func makeClaude(_ script: String) throws -> URL {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("claude-\(UUID().uuidString)")
+    try "#!/bin/sh\n\(script)\n".write(to: file, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
     return file
 }

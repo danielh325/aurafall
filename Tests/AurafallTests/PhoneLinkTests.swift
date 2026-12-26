@@ -183,7 +183,7 @@ struct Answer {
 /// A Mac with a silent Claude and phones that can talk to it over real sockets.
 @MainActor final class PhoneScene {
     let link = PhoneLink.shared, session = Session.shared, agent = Agent.shared, settings = AppSettings.shared
-    private let silentClaude: URL, claudePath: String
+    private let silentClaude: URL, claudePath: String, isScreenLocked = Voice.isScreenLocked
     /// Everything that reached Claude or was done at once.
     var requests: [String] { session.transcript.filter { $0.hasPrefix("You: ") } }
 
@@ -194,6 +194,7 @@ struct Answer {
         agent.interrupt()
         (session.phase, session.reply, session.transcript) = (.idle, nil, [])
         link.tailscale.run = { PretendTailscale().run($0) }
+        Voice.isScreenLocked = { false }
         link.canHear = { true }
         link.hear = { _ in nil }
         link.voice = { voice ? { text in [Float](repeating: 0.1, count: text.count) } : nil }
@@ -205,6 +206,7 @@ struct Answer {
         link.close()
         link.phones.all.forEach { link.remove($0.id) }
         agent.interrupt(); Agent.clearHistory()
+        Voice.isScreenLocked = isScreenLocked
         (settings.claudePath, settings.speakReplies, session.phase, session.reply, link.server.deadlines, PhoneLink.confirmSeconds) = (claudePath, true, .idle, nil, .init(), 120)
         try? FileManager.default.removeItem(at: silentClaude)
     }
@@ -347,7 +349,9 @@ extension SharedAgentTests {
         #expect(both.0.status == 200 && both.1.status == 403)
         let token = try #require(both.0.json["token"] as? String)
         #expect(token.count == 64 && both.0.json["mac"] as? String != nil)
-        #expect(try await scene.ask("GET", "/v1/state", token).status == 200)
+        #expect(try await scene.ask("GET", "/v1/state", token).json["label"] as? String == "Ready")
+        Voice.isScreenLocked = { true }
+        #expect(try await scene.ask("GET", "/v1/state", token).json["label"] as? String == "Your Mac is locked")
         phones.newCode()
         for i in 1...7 { #expect(try await pair("aaaaaaaaa\(i)").status == (i < 5 ? 403 : 429)) }
         #expect(phones.code == nil && phones.all.count == 1)

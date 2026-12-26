@@ -29,7 +29,7 @@ final class PairedPhones: ObservableObject {
     @Published private(set) var isBlocked = false
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .app) {
         self.defaults = defaults
         do { all = try defaults.data(forKey: Self.key).map { try JSONDecoder().decode([PairedPhone].self, from: $0) } ?? [] } catch {
             NSLog("Aurafall phone: couldn't read the paired phones, so they have to pair again: \(error)")
