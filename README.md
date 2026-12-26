@@ -82,7 +82,7 @@ Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <k
 
 - **Codex jobs** need the [Codex CLI](https://github.com/openai/codex), signed in.
 - **Spoken replies** use [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) through [FluidAudio](https://github.com/FluidInference/FluidAudio) (both Apache-2.0). Change the voice or turn it off in Settings › General.
-- **Voice** shows your words live with Apple's speech recognition, then gets the final text from [NVIDIA Parakeet](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml) (English, CC BY 4.0) on the Neural Engine, also through FluidAudio. It downloads once, the first time you use the mic (about 465 MB); until then Apple's text is used. Your words go to Claude as soon as you pause, so it can answer sooner; nothing is done until you have finished.
+- **Voice** shows your words live with Apple's speech recognition, then gets the final text from [NVIDIA Parakeet](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml) (English, CC BY 4.0) on the Neural Engine, also through FluidAudio. It downloads once, the first time you use the mic (about 465 MB); until then Apple's text is used. Your words go to Claude as soon as you pause, so it can answer sooner. If you start with an app ("open Terminal and…"), it opens while you are still talking; everything else waits until you have finished.
 
 ## Development
 

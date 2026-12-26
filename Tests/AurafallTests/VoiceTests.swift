@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 import Testing
 @testable import Aurafall
@@ -58,7 +59,7 @@ func e2eParakeetTranscribesSpeech() async throws {
 }
 
 /// 16 kHz samples of a Mac voice saying something.
-private func spoken(_ text: String, by voice: String) throws -> [Float] {
+func spoken(_ text: String, by voice: String) throws -> [Float] {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("aurafall-\(UUID().uuidString).aiff")
     defer { try? FileManager.default.removeItem(at: url) }
     let say = Process()
@@ -130,14 +131,87 @@ func e2eKokoroSpeaksClearly() async throws {
     print("Kokoro stop: \(await clock.measure { _ = await playing.result })")
 }
 
+/// Changes the speakers' sample rate and back, which stops every sound engine just as connecting AirPods does.
+private func disturbOutput() async throws {
+    func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress { .init(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0) }
+    var output = AudioObjectID(0), size = UInt32(MemoryLayout<AudioObjectID>.size), device = address(kAudioHardwarePropertyDefaultOutputDevice)
+    try #require(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &device, 0, nil, &size, &output) == noErr)
+    var rate = address(kAudioDevicePropertyNominalSampleRate), original = 0.0, other = 44_100.0
+    size = UInt32(MemoryLayout<Double>.size)
+    try #require(AudioObjectGetPropertyData(output, &rate, 0, nil, &size, &original) == noErr && original != other)
+    AudioObjectSetPropertyData(output, &rate, 0, nil, size, &other)
+    try await Task.sleep(for: .milliseconds(300))
+    AudioObjectSetPropertyData(output, &rate, 0, nil, size, &original)
+}
+
+/// Needs a microphone; what it hears is thrown away. Opt-in: AURAFALL_E2E=1 swift test --filter e2eSoundDevice
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+func e2eSoundDeviceChangesAreSurvived() async throws {
+    let clock = ContinuousClock(), text = "This is the first sentence of the reply. This is the second sentence of the reply. And this is the last one."
+    await NaturalVoice.shared.load()
+    let whole = try await clock.measure { try await NaturalVoice.shared.play(text, voice: "af_heart", volume: 0) }
+    let playing = Task { try await clock.measure { try await NaturalVoice.shared.play(text, voice: "af_heart", volume: 0) } }
+    try await Task.sleep(for: .seconds(3))
+    try await disturbOutput()
+    let disturbed = try await playing.value
+    print("DEVICE reply: \(whole) undisturbed, \(disturbed) disturbed")
+    #expect(disturbed > whole && disturbed < whole * 2)
+
+    try Voice.shared.openMicrophone()
+    defer { Voice.shared.stop() }
+    try await Task.sleep(for: .seconds(1))
+    #expect(!Voice.shared.tap.takeSamples().isEmpty)
+    try await disturbOutput()
+    try await Task.sleep(for: .seconds(1.5))
+    _ = Voice.shared.tap.takeSamples()
+    try await Task.sleep(for: .milliseconds(500))
+    let after = Voice.shared.tap.takeSamples().count
+    print("DEVICE mic: \(after) samples in 0.5 s after the change")
+    #expect(after > 4_000)
+}
+
+/// Says a reply out loud and checks that the microphone hears the words. Opt-in: AURAFALL_E2E=1 swift test --filter e2eRepliesAreAudible
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+func e2eRepliesAreAudible() async throws {
+    await NaturalVoice.shared.load()
+    #expect(await Parakeet.shared.load())
+    try Voice.shared.openMicrophone()
+    defer { Voice.shared.stop() }
+    Voice.shared.tap.keepEverything()
+    try await NaturalVoice.shared.play("I replied to Sam and moved the meeting to three thirty.", voice: "af_bella")
+    let heard = await Parakeet.shared.transcribe(Voice.shared.tap.takeSamples()) ?? ""
+    print("AUDIBLE heard: \(heard)")
+    // A noisy room garbles a word or two. If nothing is heard, check whether the Mac is muted or silent in every app.
+    #expect(heard.contains("replied") && heard.contains("meeting"))
+}
+
+/// A tenth of a second of tone.
+private func sound(_ level: Float) throws -> AVAudioPCMBuffer {
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!, frameCapacity: 4800))
+    buffer.frameLength = 4800
+    for i in 0..<4800 { buffer.floatChannelData![0][i] = sin(Float(i) * 0.05) * level }
+    return buffer
+}
+
+@Test func noticesWhenSomeoneStartsTalking() throws {
+    let tap = AudioTap(), calls = LiveTexts()
+    tap.onVoice = { calls.add("voice") }
+    for _ in 0..<20 { tap.ingest(try sound(0.02)) }   // a loud fan
+    #expect(calls.all.isEmpty)
+    for _ in 0..<5 { tap.ingest(try sound(0.3)) }
+    #expect(calls.all.count == 1)
+    _ = tap.takeSamples()                             // that request was sent; the next one counts again
+    tap.ingest(try sound(0.02)); tap.ingest(try sound(0.3))
+    #expect(calls.all.count == 2)
+}
+
+@MainActor @Test func secondLookOnlyMattersIfTheWordsDiffer() {
+    #expect(Voice.sameWords("Open localhost3000 in Chrome.", "open localhost 3000 in Chrome"))
+    #expect(!Voice.sameWords("Run the tests.", "Run the test."))
+    #expect(!Voice.sameWords("Open Notes", nil))
+}
+
 @Test func quietStartsWhenTheVoiceStops() async throws {
-    let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-    func sound(_ level: Float) throws -> AVAudioPCMBuffer {
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800))
-        buffer.frameLength = 4800
-        for i in 0..<4800 { buffer.floatChannelData![0][i] = sin(Float(i) * 0.05) * level }
-        return buffer
-    }
     let tap = AudioTap()
     for _ in 0..<300 { tap.ingest(try sound(0.001)) }   // 30 s with the mic on before anyone speaks
     #expect(tap.samplesSoFar().count <= 16 * 16_000)
@@ -292,4 +366,49 @@ func e2eSpokenChainIsDoneQuickly() async throws {
     print("SPOKENCHAIN heard \(session.transcript.filter { $0.hasPrefix("You:") })\nSPOKENCHAIN after the voice ended:",
           mac.log.map { String(format: "%+.2f ", $0.at.timeIntervalSince(began) - voiceEnd) + $0.name + " " + $0.detail.prefix(24) }, session.reply ?? "nil")
     #expect(mac.shell.isServing && mac.page.contains("localhost:3000"))
+}
+
+/// Short spoken commands and "stop", which must not wait for the live text, and noises, which must do nothing. Opt-in: AURAFALL_E2E=1 swift test --filter e2eShortCommands
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+func e2eShortCommandsActAtOnce() async throws {
+    Agent.sharesScreen = false
+    AppSettings.shared.speakReplies = false
+    let mac = PretendMac(), session = Session.shared, voice = Voice.shared, command = "check my notes"
+    Tools.standIn = { await mac.run($0, $1) }
+    Routine.learn(Routine(request: command, steps: [["tool": "open_app", "args": ["name": "Notes"]]], say: "Here they are."))
+    session.phase = .idle
+    await Parakeet.shared.load()
+    #expect(await voice.prepare())
+    session.micOn = true
+    defer { voice.stop(); Routine.forget(command); Tools.standIn = nil; AppSettings.shared.speakReplies = true; session.phase = .idle }
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512
+    /// Plays it with room noise in real time; returns when `isDone` first held, in seconds after the voice ended.
+    func play(_ samples: [Float], voiceEnd: Double, until isDone: () -> Bool) async throws -> Double? {
+        let began = Date()
+        var at: Double?
+        for n in 0..<samples.count / frames {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+            buffer.frameLength = AVAudioFrameCount(frames)
+            for i in 0..<frames { buffer.floatChannelData![0][i] = samples[n * frames + i] + Float.random(in: -0.002...0.002) }
+            voice.tap.ingest(buffer)
+            if at == nil, isDone() { at = Date().timeIntervalSince(began) - voiceEnd }
+            try await Task.sleep(for: .seconds(max(0.001, Double((n + 1) * frames) / 24_000 - Date().timeIntervalSince(began))))
+        }
+        return at
+    }
+    var times: [Double] = []
+    for lead in [1.0, 0.3, 0.55, 0.8] {   // the live text comes about once a second, so start at different moments
+        let (spoken, end) = try audio([(command, silence: 3)])
+        times.append(try #require(try await play([Float](repeating: 0, count: Int(lead * 24_000)) + spoken, voiceEnd: lead + end) { session.isWorking }))
+    }
+    // Knocks and a hiss: nothing may be sent.
+    let sent = session.transcript
+    let noises = [0.05, 0.4, 0.15].flatMap { seconds in (0..<Int(seconds * 24_000)).map { _ in Float.random(in: -0.3...0.3) } + [Float](repeating: 0, count: 26_400) }
+    #expect(try await play(noises, voiceEnd: 0) { session.transcript != sent || session.isWorking || session.startedEarly } == nil)
+    // "Stop" while it works.
+    session.phase = .thinking
+    let (stop, stopEnd) = try audio([("stop", silence: 1.5)])
+    let stopped = try await play(stop, voiceEnd: stopEnd) { !session.isWorking }
+    print("SHORT command", times.map { String(format: "%+.2f", $0) }, "stop", stopped.map { String(format: "%+.2f", $0) } ?? "never")
+    #expect(times.max()! < 0.8 && stopped ?? 9 < 0.6)
 }

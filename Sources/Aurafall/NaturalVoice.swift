@@ -36,30 +36,46 @@ final class NaturalVoice: ObservableObject {
 
     /// Plays each sentence as soon as it is ready and returns once the last has been heard, or at once if cancelled.
     func play(_ text: String, voice: String, volume: Float = 1) async throws {
-        // A new engine each time always follows the current output, such as AirPods connected a moment ago.
+        var heard = 0
+        for _ in 0..<Self.maxOutputs {
+            guard let more = try await playOnCurrentOutput(text, voice: voice, volume: volume, skipping: heard) else { return }
+            heard += more
+            try await Task.sleep(for: Speaker.deviceSettles)
+        }
+        throw ToolError.failed("the sound output kept changing")
+    }
+    private static let maxOutputs = 4
+
+    /// Returns nil when all has been heard. If the output changes meanwhile, such as AirPods connecting, returns how many sentences were heard.
+    private func playOnCurrentOutput(_ text: String, voice: String, volume: Float, skipping: Int) async throws -> Int? {
+        // A new engine each time always follows the current output.
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()
         let format = AVAudioFormat(standardFormatWithSampleRate: Double(KokoroAneConstants.sampleRate), channels: 1)!
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
         engine.mainMixerNode.outputVolume = volume
+        let (events, signal) = AsyncStream<Void>.makeStream()
+        // Changing the output device stops the engine; without this the wait below, and the muted mic, would never end.
+        let change = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in signal.finish() }
+        defer { NotificationCenter.default.removeObserver(change) }
         try engine.start()
         defer { player.stop(); engine.stop() }
         player.play()
 
-        let (heard, signal) = AsyncStream<Void>.makeStream()
-        // Changing the output device stops the engine; without this the wait below, and the muted mic, would never end.
-        let change = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in signal.finish() }
-        defer { NotificationCenter.default.removeObserver(change) }
-
-        var waiting = 0
+        var parts = 0, scheduled = 0, heard = 0
         for try await part in synthesize(text, voice: voice) {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part.samples.count)), !part.samples.isEmpty else { continue }
+            parts += 1
+            guard parts > skipping else { continue }
             buffer.frameLength = buffer.frameCapacity
             buffer.floatChannelData![0].update(from: part.samples, count: part.samples.count)
-            player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in signal.yield() }
-            waiting += 1
+            // When the output changes, everything still waiting is reported as played too, but by then the engine has stopped.
+            player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in if engine.isRunning { signal.yield() } }
+            scheduled += 1
         }
-        guard waiting > 0 else { return }
-        for await _ in heard { waiting -= 1; if waiting == 0 { break } }
+        guard scheduled > 0 else { return nil }
+        for await _ in events { heard += 1; if heard == scheduled { return nil } }
+        try Task.checkCancellation()
+        return heard
     }
 }

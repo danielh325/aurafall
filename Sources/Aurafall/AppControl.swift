@@ -79,7 +79,18 @@ enum AppControl {
         return force ? "Force-quit \(name)." : "Asked \(name) to quit (it may show a save dialog)."
     }
 
+    private static var beingOpened: [String: Task<Void, Error>] = [:]
+
+    /// Asked again while an app is still launching, it waits for that launch: a second one could give it two windows.
     static func open(_ target: String) async throws {
+        if let launch = beingOpened[target] { return try await launch.value }
+        let launch = Task { try await launchOrActivate(target) }
+        beingOpened[target] = launch
+        defer { beingOpened[target] = nil }
+        try await launch.value
+    }
+
+    private static func launchOrActivate(_ target: String) async throws {
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         let ws = NSWorkspace.shared

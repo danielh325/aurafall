@@ -154,6 +154,10 @@ func e2eVibeCoding(_ chain: Chain) async throws {
     #expect(first("Run the tests in the terminal, and if they fail have Claude fix them") == "Terminal")
     for text in ["what is running in the terminal, and why", "put it in a note and run it", "I don't like typing in the terminal"] { #expect(first(text) == nil, "\(text)") }
     for text in ["Open Cursor", "open the pull request and merge it", "don't open Cursor, just tell me", "Commit this and open Cursor"] { #expect(first(text) == nil, "\(text)") }
+    func soFar(_ s: String) -> String? { QuickRoute.firstApp(in: s, soFar: true) { ["cursor": "Cursor", "terminal": "Terminal"][$0.lowercased()] } }
+    #expect(soFar("Open the terminal.") == "Terminal")
+    #expect(soFar("In the terminal") == "Terminal")
+    for text in ["Open the", "Open the terminals of", "Don't open Cursor", "Close Cursor"] { #expect(soFar(text) == nil, "\(text)") }
 }
 
 @Test func stepsAreReadWhileTheyAreWritten() throws {

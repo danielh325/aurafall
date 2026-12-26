@@ -14,22 +14,27 @@ final class Voice {
         return unfinishedEndings.contains(words(text).last ?? "") ? unfinishedPause : 0.7
     }
     private static let unfinishedPause: TimeInterval = 1.8
-    /// Quiet this long is worth transcribing and giving Claude a head start.
-    private static let earlyPause: TimeInterval = 0.2
+    /// How long it has to be quiet for each look at the words. The first gives Claude a head start, but can miss a soft last letter
+    /// ("tests" → "test"); the second is what counts.
+    private static let looks: [TimeInterval] = [0.1, 0.25]
     /// Where it is never quiet, live text that has stopped changing for this long ends the request.
     private static let noisyPause: TimeInterval = 2.5
+    /// Real speech has live text by now; without any it was only a noise.
+    private static let noWordsLimit: TimeInterval = 2
 
     private static func words(_ text: String) -> [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
     }
     private static let unfinishedEndings: Set<String> = ["um", "uh", "er", "hmm", "and", "or", "but", "then", "so", "because", "the", "a", "an", "my", "to", "for", "of", "from", "with"]
 
-    private let engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
+    private var deviceChange: NSObjectProtocol?
     let tap = AudioTap()
     private var partials: PartialRecognizer?
     private var utterance = 0   // bumped per utterance so a finished recognizer's late results are ignored
     private var follower: Task<Void, Never>?   // waits for the end of the current request
     private var liveText = "", liveTextChanged = Date()
+    private var openedAhead: String?   // the app already opened for the current request
 
     func toggle() {
         if Session.shared.micOn { stop() } else { Task { await start() } }
@@ -46,17 +51,43 @@ final class Voice {
             session.reply = "Speech recognition isn't available right now."
             return
         }
-        let input = engine.inputNode
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [tap] buffer, _ in
-            tap.ingest(buffer)
-        }
         do {
-            engine.prepare()
-            try engine.start()
+            try openMicrophone()
             session.micOn = true
         } catch {
-            session.reply = "Couldn't start the microphone: \(error.localizedDescription)"
+            session.reply = "Couldn't start the microphone: \((error as? ToolError)?.message ?? error.localizedDescription)"
+        }
+    }
+
+    func openMicrophone() throws {
+        closeMicrophone()
+        let engine = AVAudioEngine()   // a used one keeps the last device's format, which crashes with another device
+        let input = engine.inputNode
+        guard input.outputFormat(forBus: 0).sampleRate > 0 else { throw ToolError.failed("no microphone is connected") }
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [tap] buffer, _ in
+            tap.ingest(buffer)
+        }
+        engine.prepare()
+        try engine.start()
+        self.engine = engine
+        // macOS stops the microphone whenever a sound device changes, such as AirPods connecting.
+        deviceChange = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in
+            Task { @MainActor in await Voice.shared.reopenMicrophone() }
+        }
+    }
+
+    private func closeMicrophone() {
+        if let deviceChange { NotificationCenter.default.removeObserver(deviceChange) }
+        engine?.stop()
+        (engine, deviceChange) = (nil, nil)
+    }
+
+    private func reopenMicrophone() async {
+        try? await Task.sleep(for: Speaker.deviceSettles)
+        guard let engine, !engine.isRunning else { return }
+        do { try openMicrophone() } catch {
+            stop()
+            Session.shared.reply = "The microphone stopped: \((error as? ToolError)?.message ?? error.localizedDescription)"
         }
     }
 
@@ -65,6 +96,7 @@ final class Voice {
         guard let recognizer = await makePartials() else { return false }
         Task { await Parakeet.shared.load() }
         partials = recognizer
+        tap.onVoice = { Task { @MainActor in Voice.shared.follow() } }
         tap.reset(sink: recognizer)
         return true
     }
@@ -76,10 +108,12 @@ final class Voice {
         follower?.cancel()
         follower = nil
         Agent.shared.cancelEarly()
-        if engine.isRunning { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
+        closeMicrophone()
         utterance += 1
         partials?.cancel()
         partials = nil
+        openedAhead = nil
+        liveText = ""
         tap.reset(sink: nil)
         Session.shared.micOn = false
     }
@@ -105,47 +139,89 @@ final class Voice {
         guard AppSettings.shared.voiceAutoSend, !text.isEmpty else { return }
         if Self.words(text) != Self.words(liveText) { liveTextChanged = Date() }
         liveText = text
-        guard follower == nil else { return }
+        openAhead(text)
+        follow()
+    }
+
+    private func follow() {
+        guard follower == nil, Session.shared.micOn, AppSettings.shared.voiceAutoSend else { return }
         tap.keepEverything()
-        follower = Task { await followRequest() }
+        follower = Task(priority: .userInitiated) { await followRequest() }
     }
 
     /// Goes by the microphone, not the live text, which arrives in lumps up to a second after the words.
     /// The pause itself is used to transcribe and to let Claude begin; talking again takes that back.
     private func followRequest() async {
-        var transcript: String?, transcribedAt: Date?
+        let session = Session.shared, began = Date()
+        var transcript: String?, isInstant = false, looked = 0, hasBegun = false
+        func startOver() {
+            (transcript, isInstant, looked, hasBegun) = (nil, false, 0, false)
+            Agent.shared.cancelEarly()
+        }
         while true {
-            try? await Task.sleep(for: .milliseconds(30))
+            try? await Task.sleep(for: .milliseconds(15))
             guard !Task.isCancelled else { return }
-            if tap.quietTime < Self.earlyPause {
-                if transcribedAt != nil {
-                    (transcript, transcribedAt) = (nil, nil)
-                    Agent.shared.cancelEarly()
-                }
-                if Date().timeIntervalSince(liveTextChanged) > Self.noisyPause { return await endRequest(nil) }
+            if tap.quietTime < Self.looks[0] {
+                if looked > 0 { startOver() }
+                if liveText.isEmpty { if Date().timeIntervalSince(began) > Self.noWordsLimit { return ignoreNoise() } }
+                else if Date().timeIntervalSince(liveTextChanged) > Self.noisyPause { return await endRequest(nil) }
                 continue
             }
-            if transcribedAt == nil {
+            if looked < Self.looks.count, tap.quietTime >= Self.looks[looked] {
                 let voiceEnd = tap.lastLoud
-                Agent.shared.glanceAhead()
+                if !liveText.isEmpty { Agent.shared.glanceAhead() }
                 let text = await Parakeet.shared.transcribe(tap.samplesSoFar())?.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !Task.isCancelled else { return }
                 guard tap.lastLoud == voiceEnd else {   // they went on talking
-                    Agent.shared.cancelEarly()
+                    startOver()
                     continue
                 }
-                (transcript, transcribedAt) = (text, Date())
-                if let text, Self.pause(after: text, instant: false) < Self.unfinishedPause { Session.shared.startEarly(text) }
+                looked += 1
+                if let text, !Self.sameWords(text, transcript) {
+                    if hasBegun { Agent.shared.cancelEarly() }
+                    // Without Parakeet the live text may still be missing the last words, so it never counts as an instant command.
+                    (transcript, isInstant, hasBegun) = (text, session.isInstant(text), false)
+                    if Self.isStopCommand(text), session.isWorking {
+                        session.input = ""
+                        return session.stop()
+                    }
+                    openAhead(text, atPause: true)
+                }
             }
-            // Without Parakeet the live text may still be missing the last words, so it never counts as an instant command.
-            let instant = transcript.map(Session.shared.isInstant) ?? false
-            if tap.quietTime >= Self.pause(after: transcript ?? liveText, instant: instant) { return await endRequest(transcript) }
+            // A noise can be transcribed as "Okay.", so before Apple's recognizer has heard words too only a known command counts.
+            if let transcript, !hasBegun, !liveText.isEmpty, Self.pause(after: transcript, instant: false) < Self.unfinishedPause {
+                hasBegun = true
+                session.startEarly(transcript)
+            }
+            guard looked == Self.looks.count else { continue }
+            if isInstant || !liveText.isEmpty {
+                if tap.quietTime >= Self.pause(after: transcript ?? liveText, instant: isInstant) { return await endRequest(transcript) }
+            } else if tap.quietTime > Self.noWordsLimit { return ignoreNoise() }
         }
     }
+
+    private func ignoreNoise() {
+        follower = nil
+        openedAhead = nil
+        Agent.shared.cancelEarly()
+        tap.waitForVoice()
+    }
+
+    /// Brings the first app of a request to the front while the user is still saying the rest.
+    /// `atPause`: the last word is complete, so "open Notes" will do; else something has to follow the name.
+    private func openAhead(_ text: String, atPause: Bool = false) {
+        guard Session.shared.isFree, let app = QuickRoute.firstApp(in: text, soFar: atPause, appNamed: AppControl.installedName), app != openedAhead else { return }
+        openedAhead = app
+        Agent.shared.startOpening(app)
+    }
+
+    /// Whether two transcripts differ only in spacing, case or punctuation.
+    static func sameWords(_ a: String, _ b: String?) -> Bool { b.map { words(a).joined() == words($0).joined() } ?? false }
 
     /// Sends the finished request and starts listening afresh. Without a transcript, Apple's final text is used.
     private func endRequest(_ transcript: String?) async {
         utterance += 1   // late results for this request must not count towards the next
+        openedAhead = nil
         let session = Session.shared, finished = partials, samples = tap.takeSamples(), live = liveText
         follower = nil
         liveText = ""
@@ -187,13 +263,21 @@ final class AudioTap: @unchecked Sendable {
     private var loudness: Float = 0
     private var lastLoudAt = Date.distantPast
     private var isWaiting = true   // nothing said yet, so old silence can go
+    private var isAnnounced = false     // onVoice was called for what is being said now
+    private var background: Float = 1   // how loud it is when nobody talks
     private static let waitingSamples = Int(Parakeet.sampleRate) * 8
     private static let quietShare: Float = 0.15, loudnessFade: Float = 0.998
+    /// A voice is this loud and stands out this much. One that doesn't is still followed once there is live text.
+    private static let voiceLevel: Float = 0.005, voiceOverBackground: Float = 4, backgroundRise: Float = 1.002
+
+    /// Called on the audio thread when someone starts talking.
+    var onVoice: (@Sendable () -> Void)?
 
     /// Seconds since the microphone last heard anything close to the speaker's own loudness.
     var quietTime: TimeInterval { Date().timeIntervalSince(lastLoud) }
     var lastLoud: Date { lock.withLock { lastLoudAt } }
     func keepEverything() { lock.withLock { isWaiting = false } }
+    func waitForVoice() { lock.withLock { (isWaiting, isAnnounced) = (true, false) } }
 
     func setMuted(_ value: Bool) { lock.lock(); muted = value; lock.unlock() }
 
@@ -206,10 +290,15 @@ final class AudioTap: @unchecked Sendable {
         samples += resampled
         if isWaiting, samples.count > 2 * Self.waitingSamples { samples = Array(samples.suffix(Self.waitingSamples)) }
         loudness = max(level, loudness * Self.loudnessFade)
-        if level > loudness * Self.quietShare { lastLoudAt = Date() }
+        let isLoud = level > loudness * Self.quietShare
+        if isLoud { lastLoudAt = Date() }
+        if level > 0 { background = min(level, background * Self.backgroundRise) }
+        let isVoice = isLoud && isWaiting && !isAnnounced && level > max(Self.voiceLevel, background * Self.voiceOverBackground)
+        if isVoice { isAnnounced = true }
         let sink = self.sink
         lock.unlock()
         sink?.append(buffer)
+        if isVoice { onVoice?() }
     }
 
     func samplesSoFar() -> [Float] { lock.withLock { samples } }
@@ -218,14 +307,14 @@ final class AudioTap: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let taken = samples
         samples = []
-        isWaiting = true
+        (isWaiting, isAnnounced) = (true, false)
         return taken
     }
 
     func reset(sink: PartialRecognizer?, keepSamples: Bool = false) {
         lock.lock(); defer { lock.unlock() }
         self.sink = sink
-        if !keepSamples { samples = [] }
+        if !keepSamples { (samples, isWaiting, isAnnounced) = ([], true, false) }
     }
 }
 
@@ -242,13 +331,18 @@ final class AnalyzerPartials: PartialRecognizer, @unchecked Sendable {
     private let format: AVAudioFormat
     private let input: AsyncStream<AnalyzerInput>.Continuation
     private let results: Task<String, Never>
+    private static let locale = Locale(identifier: "en-US")
+    /// macOS wants an app to claim a language before using it, and will refuse otherwise in a later version. Once is enough.
+    private static let claimed = Task {
+        do { try await AssetInventory.reserve(locale: locale) } catch { NSLog("Aurafall voice: couldn't reserve en-US: \(error)") }
+    }
 
     private init(analyzer: SpeechAnalyzer, format: AVAudioFormat, input: AsyncStream<AnalyzerInput>.Continuation, results: Task<String, Never>) {
         self.analyzer = analyzer; self.format = format; self.input = input; self.results = results
     }
 
     static func make(onText: @escaping @Sendable (String) -> Void) async -> AnalyzerPartials? {
-        let locale = Locale(identifier: "en-US")
+        await claimed.value
         // Without fastResults the last words show up about 3 s after they were said.
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
         let status = await AssetInventory.status(forModules: [transcriber])

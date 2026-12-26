@@ -65,11 +65,12 @@ enum QuickRoute: Equatable {
 
     private static let doing = "run|start|stop|restart|install|commit|push|pull|type|write|make|create|add|search|find|open|ask|close|check|build"
     /// The app to open straight away in a longer request, like Cursor in "open Cursor and ask the chat to…" or "in Cursor, open…".
-    static func firstApp(in text: String, appNamed: (String) -> String?) -> String? {
+    /// `soFar`: the user may still say more, so just "open Cursor" or "in Cursor" counts too.
+    static func firstApp(in text: String, soFar: Bool = false, appNamed: (String) -> String?) -> String? {
         let parts = parts(text)
         guard let first = parts.first else { return nil }
-        if parts.count > 1, case .openApp(let app) = parse(first, appNamed: appNamed) { return app }
-        if parts.count > 1, let app = capture(#"^in\s+(?:the\s+)?(.+)$"#, first).flatMap(appNamed) { return app }
+        if parts.count > 1 || soFar, case .openApp(let app) = parse(first, appNamed: appNamed) { return app }
+        if parts.count > 1 || soFar, let app = capture(#"^in\s+(?:the\s+)?(.+)$"#, first).flatMap(appNamed) { return app }
         return (capture(#"^in\s+(?:the\s+)?(\S+(?:\s+\S+){0,2}?)\s+(?:"# + doing + #")\b"#, first)
             ?? capture("^(?:" + doing + #")\b.*\sin\s+(?:the\s+)?(.+)$"#, first)).flatMap(appNamed)
     }

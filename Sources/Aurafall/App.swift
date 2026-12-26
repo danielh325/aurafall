@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Agent.shared.prewarm()
         if Self.needsSetup { showOnboarding() } else { BarController.shared.show() }
         Speaker.shared.warmUp()
+        Task { await Parakeet.shared.loadIfDownloaded() }
     }
 
     /// The access page opens on every launch until Screen Recording and Accessibility are granted.

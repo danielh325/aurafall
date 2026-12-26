@@ -109,21 +109,24 @@ final class Session: ObservableObject {
         Agent.shared.send(text)
     }
 
+    /// Nothing is under way and Claude isn't waiting for an answer, so what the user says is a new request.
+    var isFree: Bool { askContinuation == nil && !isWorking }
+
     /// Gives Claude a head start on what the user has probably finished saying.
     func startEarly(_ text: String) {
-        guard askContinuation == nil, !isWorking, !isInstant(text), !Voice.isStopCommand(text) else { return }
+        guard isFree, !isInstant(text), !Voice.isStopCommand(text) else { return }
         Agent.shared.startEarly(text)
     }
 
     /// What to do at once for this text, or nil if it needs Claude (or answers a question Claude asked).
     func quickRoutes(_ text: String) -> [QuickRoute]? {
-        guard askContinuation == nil, !isWorking else { return nil }
+        guard isFree else { return nil }
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         return QuickRoute.chain(text, inBrowser: Browser(rawValue: front) != nil, lastScroll: recentScroll, appNamed: AppControl.installedName)
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { quickRoutes(text) != nil || (askContinuation == nil && !isWorking && Routine.find(text) != nil) }
+    func isInstant(_ text: String) -> Bool { quickRoutes(text) != nil || (isFree && Routine.find(text) != nil) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {

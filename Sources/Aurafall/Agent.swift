@@ -135,7 +135,7 @@ final class Agent {
         let id = turn, target = stdin
         let first = QuickRoute.firstApp(in: text, appNamed: AppControl.installedName), before = glance
         glance = nil
-        let screenTask: Task<ToolResult?, Never>? = !look ? nil : opening == nil ? before ?? Task { await Self.currentScreen() } : Task {
+        let screenTask: Task<ToolResult?, Never>? = !look ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen() } : Task {
             // Better a picture of the app Aurafall is opening than of the one being left, if it's there soon.
             if await before?.value != nil { Tools.lastImageHash = nil }
             await AppControl.waitUntil(Self.openingWait) { self.opening?.isOver != false }
@@ -148,7 +148,7 @@ final class Agent {
                 return
             }
             let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
-            let begun = first.map { "[Aurafall itself is bringing \($0) to the front, so don't open it again.\(early != nil ? " The picture was taken just before that." : "")]" }
+            let begun = first.map { "[Aurafall itself is bringing \($0) to the front, so don't open it again.\(early != nil ? " The picture may be from just before that." : "")]" }
             let full = [past, cutOff, takeNotes(), text, begun, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
                 try target.write(contentsOf: Self.userMessage(full, screen: screen))
@@ -316,15 +316,18 @@ final class Agent {
     private static let openingWait: TimeInterval = 0.5
 
     func openFirstApp(of text: String) {
-        opening = QuickRoute.firstApp(in: text, appNamed: AppControl.installedName).map { app in
-            (app, Task {
-                defer { opening?.isOver = true }
-                do {
-                    if let standIn = Tools.standIn { _ = await standIn("open_app", ["name": app]) } else { try await AppControl.open(app) }
-                    return nil
-                } catch { return (error as? ToolError)?.message ?? error.localizedDescription }
-            }, false)
-        }
+        opening = nil
+        if let app = QuickRoute.firstApp(in: text, appNamed: AppControl.installedName) { startOpening(app) }
+    }
+
+    func startOpening(_ app: String) {
+        opening = (app, Task {
+            defer { if opening?.app == app { opening?.isOver = true } }
+            do {
+                if let standIn = Tools.standIn { _ = await standIn("open_app", ["name": app]) } else { try await AppControl.open(app) }
+                return nil
+            } catch { return (error as? ToolError)?.message ?? error.localizedDescription }
+        }, false)
     }
 
     /// Claude's first action waits here, so it can't type into the wrong app.

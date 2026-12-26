@@ -5,6 +5,7 @@ import AVFoundation
 final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     static let shared = Speaker()
     private static let echoTail: Duration = .milliseconds(250)   // the room keeps sounding briefly after speech ends
+    nonisolated static let deviceSettles: Duration = .milliseconds(300)   // a new sound device isn't usable at once
 
     private let synthesizer = AVSpeechSynthesizer()
     private var current: AVSpeechUtterance?

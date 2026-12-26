@@ -11,15 +11,21 @@ actor Parakeet {
     private var model: AsrManager?
     private var loading: Task<AsrManager?, Never>?
 
+    @MainActor private static var folder: URL { Agent.workDir.appendingPathComponent("Speech/parakeet-tdt-0.6b-v2-coreml") }
+
+    /// At launch: the first request is then as quick as later ones. Leaves the download to the first time the microphone is used.
+    func loadIfDownloaded() async {
+        if AsrModels.modelsExist(at: await Self.folder, version: .v2) { await load() }
+    }
+
     /// Gets the model ready, downloading it the first time. False if that didn't work; the next call tries again.
     @discardableResult
     func load() async -> Bool {
         if model != nil { return true }
         let task = loading ?? Task {
             do {
-                let folder = await Agent.workDir.appendingPathComponent("Speech/parakeet-tdt-0.6b-v2-coreml")
                 let manager = AsrManager(config: .default)
-                try await manager.loadModels(try await AsrModels.downloadAndLoad(to: folder, version: .v2))
+                try await manager.loadModels(try await AsrModels.downloadAndLoad(to: await Self.folder, version: .v2))
                 _ = try await Self.text([Float](repeating: 0, count: Self.shortest), manager)   // the first run is slow
                 return manager
             } catch {
