@@ -28,15 +28,19 @@ async function start() {
   $("talking").hidden = false
   $("mac-name").textContent = macName()
   render()
-  let losing
+  let losing, reason = ""
+  const showLost = () => { lost = reason || "It stopped answering. Trying again…"; render() }
   await follow(state => {
     clearTimeout(losing)
     losing = undefined
     ;[mac, lost] = [state, ""]
     tell()
     render()
-  }, why => { losing ??= setTimeout(() => { lost = why || "It stopped answering. Trying again…"; render() }, lostAfter) })
-  location.replace("/")   // unpaired
+  }, why => {
+    reason = why
+    if (lost) showLost(); else losing ??= setTimeout(showLost, lostAfter)
+  })
+  location.reload()   // unpaired
 }
 
 function askForCode() {
@@ -57,14 +61,16 @@ function askForCode() {
       if (!typed) return $("code").focus()
       $("pair-problem").textContent = ""
       $("pairing").inert = true
-      localStorage.setItem(tried, typed.replace(/\W/g, ""))
+      const forgetCode = () => { localStorage.setItem(tried, typed.replace(/\W/g, "")); $("code").value = "" }
       try {
         await pair(typed)
+        forgetCode()
         history.replaceState(null, "", "/")
         done()
       } catch (problem) {
-        $("pair-problem").textContent = problem instanceof Refusal ? problem.message : "Can’t reach your Mac. Check that Tailscale is on, on this phone, and that your Mac is awake."
-        $("code").value = ""
+        const isRefused = problem instanceof Refusal
+        if (isRefused) forgetCode()   // else it is still good for another try
+        $("pair-problem").textContent = isRefused ? problem.message : "Can’t reach your Mac. Turn on Tailscale on this phone, and check that your Mac is awake."
       }
       $("pairing").inert = false
     }
@@ -174,7 +180,7 @@ async function send(next) {
     notice = { nothing: "I didn’t hear any words. Try again, a little closer.", notYou: "That didn’t sound like you, so nothing was done.", stopped: "Stopped" }[answer.status] ?? ""
   } catch (problem) {
     if (request !== next) return
-    if (problem.status === 401) { forget(); return location.replace("/") }
+    if (problem.status === 401) { forget(); return location.reload() }
     trouble = { title: "That didn’t work", text: problem.message }
   }
   ;[request, doing, said] = [null, "idle", ""]
@@ -291,7 +297,7 @@ $("about-close").onclick = () => $("about").close()
 $("unpair").onclick = async () => {
   await post("/v1/unpair").catch(() => {})   // if the Mac isn't there, the phone at least forgets its key
   forget()
-  location.replace("/")
+  location.reload()
 }
 
 /** Keeps the screen on while listening and while waiting for a reply; a sleeping phone couldn't play it. */
@@ -355,5 +361,6 @@ function render() {
   stayAwake(doing !== "idle" || isSpeaking || (askedAt !== null && isWorking()))
 }
 addEventListener("visibilitychange", () => { if (!document.hidden && !$("talking").hidden) render() })
+addEventListener("hashchange", () => location.reload())   // a new code was scanned while this was open
 
 start()

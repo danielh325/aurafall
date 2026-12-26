@@ -100,7 +100,7 @@ private struct PairingCard: View {
                 if left > 0 {
                     VStack(spacing: 10) {
                         QRCode(text: address).frame(width: 220, height: 220)
-                        Text("Point your phone's camera at it. Tailscale has to be on, on your phone too.").multilineTextAlignment(.center)
+                        Text("Point your phone's camera at it. Tailscale has to be on there too.").multilineTextAlignment(.center)
                         Text("Or type this code: \(Text(Self.spaced(code.text)).monospaced().bold())").textSelection(.enabled)
                         Text("Works once, for another \(left / 60):\(String(format: "%02d", left % 60))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }

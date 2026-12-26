@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import Testing
 @testable import Aurafall
@@ -114,6 +115,12 @@ import Testing
     for no in ["No.", "Don’t send it", "cancel that", "No thanks", "No, don't."] { #expect(PhoneLink.isNo(no) && !PhoneLink.isYes(no), "\(no)") }
     for other in ["Okay.", "Yeah.", "yes but change the title first", "yesterday", "Mm-hmm", "", "do it later"] { #expect(!PhoneLink.isYes(other), "\(other)") }
     #expect(PhoneLink.shortened("One. " + String(repeating: "x", count: 900)) == "One." && PhoneLink.shortened("Done") == "Done")
+}
+
+@MainActor @Test func phoneCamerasCanReadTheCode() throws {
+    let link = "https://a-mac-with-a-rather-long-name.example-tailnet.ts.net/#pair=abcdefghjk", code = CIImage(cgImage: try #require(QRCode.image(link)))
+    let found = CIDetector(ofType: CIDetectorTypeQRCode, context: nil)?.features(in: code.transformed(by: .init(scaleX: 8, y: 8))).first as? CIQRCodeFeature
+    #expect(found?.messageString == link)
 }
 
 // MARK: Over real sockets
@@ -295,6 +302,8 @@ extension SharedAgentTests {
         #expect(try await answer(to: "nonsense\r\n\r\n") == 400)
         #expect(try await answer(to: start + "Content-Type: audio/wav\r\nContent-Length: 4\r\n\r\nRIFF") == 415)
         #expect(try await answer(to: start + "Content-Type: application/json\r\nContent-Length: 4\r\n\r\nnull") == 400)
+        // Another copy of Aurafall doesn't quietly share the port.
+        await #expect(throws: (any Error).self) { try await PhoneServer().start(port: port) }
         // Endless headers.
         let endless = try scene.client()
         endless.send("GET / HTTP/1.1\r\n" + String(repeating: "X-Filler: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n", count: 1000))
@@ -471,7 +480,16 @@ extension SharedAgentTests {
             #expect(scene.requests.count == (said.count > 5 ? before + 1 : before), "\(said)")
         }
 
+        // Someone at the Mac can answer too, and the phone still hears how it ends. Asking for something else there is a no.
+        for (said, isYes) in [("Yes", true), ("make a haiku", false)] {
+            (answer, _) = try await begin()
+            session.submit(said)
+            #expect(await answer.value == isYes)
+            #expect(scene.link.origin == (isYes ? phone.id : nil))
+        }
+
         PhoneLink.confirmSeconds = 0.3
+        _ = try await scene.say("delete it", phone.token)
         let silence = Task { await session.confirm("Delete it", seconds: 0.1) }
         #expect(await !silence.value)
         // At the Mac it still goes ahead by itself.
@@ -511,6 +529,24 @@ extension SharedAgentTests {
         scene.link.close()
         #expect(await streams[5].read(for: 2).ended)
         #expect(throws: POSIXError.self) { try scene.client() }
+    }
+
+    @MainActor @Test func turningItOffTakesTheAddressDown() async throws {
+        let scene = try await PhoneScene(), pretend = PretendTailscale(), link = scene.link
+        defer { scene.end() }
+        #expect(!scene.settings.phoneLink)
+        link.tailscale.run = { arguments in try? await Task.sleep(for: .milliseconds(20)); return pretend.run(arguments) }
+        await link.look().value
+        #expect(link.connection == .ready && pretend.serving == PretendTailscale.ours)
+        // It is turned off while the connection is being looked at, and looked at once more.
+        link.look(); link.applySetting()
+        await link.look().value
+        #expect(pretend.serving == "{}" && !link.server.isRunning && link.connection == .checking)
+        // The address was left from an earlier time, when this server couldn't start.
+        pretend.serving = PretendTailscale.ours
+        link.applySetting()
+        await link.look().value
+        #expect(pretend.serving == "{}")
     }
 
     @MainActor @Test func theScreenIsOnlyForPairedPhones() async throws {

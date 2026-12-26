@@ -74,7 +74,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #pairing form { display: grid; gap: 12px; margin-top: 8px; }
 #install { display: grid; gap: 6px; padding-left: 1.3em; }
 #code { height: 60px; border-radius: 20px; padding: 0 20px; font: 600 1.375rem ui-monospace, Menlo, monospace; letter-spacing: .06em; outline-offset: 2px; }
-#code::placeholder { color: var(--soft); opacity: .55; }
+#code::placeholder { color: var(--soft); opacity: .85; }
 #code:focus { outline: 3px solid var(--ember); }
 .problem { font-weight: 600; }
 

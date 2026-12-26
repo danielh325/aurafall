@@ -29,7 +29,7 @@ const iPhone = { ...pixel, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 l
 async function phone(words, options = {}) {
   const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${voice(words.slice(0, 12), words)}`] })
   const context = await browser.newContext({ ...pixel, ...options }), page = await context.newPage(), problems = []
-  page.on("console", message => { if (/Content Security|Refused|Uncaught/i.test(message.text())) problems.push(message.text()) })
+  page.on("console", message => { if (/Content Security|Refused to|Uncaught/i.test(message.text())) problems.push(message.text()) })
   page.on("pageerror", problem => problems.push(String(problem)))
   context.on("request", request => { if (!request.url().startsWith(base) && !request.url().startsWith("blob:")) problems.push(`left the Mac: ${request.url()}`) })
   await page.addInitScript(() => {   // notes every sound that was heard to its end
@@ -45,7 +45,7 @@ async function phone(words, options = {}) {
     await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
   }
   const text = id => page.locator(`#${id}`).textContent()
-  const until = (id, pattern, timeout = 15000) => page.waitForFunction(([id, source]) => new RegExp(source, "i").test(document.getElementById(id).textContent), [id, pattern.source], { timeout })
+  const until = (id, pattern, timeout = 15000) => page.waitForFunction(([id, source]) => new RegExp(source, "i").test(document.getElementById(id)?.textContent ?? ""), [id, pattern.source], { timeout })
   const type = async words => { await page.fill("#text", words); await page.press("#text", "Enter") }
   return { browser, context, page, problems, press, text, until, type, pair: async () => { await page.goto(`${base}/#pair=${await mac("code")}`); await page.waitForSelector("#talking", { state: "visible" }); await until("doing", /ready/) } }
 }
@@ -71,7 +71,13 @@ await shoot(page, "pairing")
 await page.fill("#code", "wrong-wrong")
 await page.click("#pair-form button")
 await one.until("pair-problem", /wrong or too old/)
-await one.pair()
+await page.route("**/v1/pair", route => route.abort())   // out of reach: the code stays, so one more tap is enough
+await page.goto(`${base}/#pair=${await mac("code")}`)
+await one.until("pair-problem", /can.t reach your mac/)
+await page.unroute("**/v1/pair")
+await page.click("#pair-form button")
+await page.waitForSelector("#talking", { state: "visible" })
+await one.until("doing", /ready/)
 assert.equal(new URL(page.url()).hash, "")
 await shoot(page, "ready")
 step("paired")
@@ -159,6 +165,7 @@ step("a lost answer was done once")
 
 await mac("leave")
 await one.until("trouble-title", /can.t reach your mac/, 10000)
+await one.until("trouble-text", /tailscale/, 5000)
 await shoot(page, "unreachable")
 await one.type("Write a poem while away")
 await one.until("doing", /sending again/, 5000)
@@ -171,7 +178,7 @@ await one.until("reply", /put it in notes/, 30000)
 assert.equal((await requests()).filter(said => said.includes("on return")).length, 1)
 assert.equal(await page.locator("#trouble").isVisible(), false)
 await one.context.setOffline(true)
-await one.until("trouble-text", /offline/, 45000)
+await one.until("trouble-text", /offline/, 10000)
 await one.context.setOffline(false)
 await one.until("doing", /ready/, 10000)
 step("came back after the Mac and the network were gone")
@@ -214,6 +221,13 @@ await shoot(three.page, "iphone")
 await three.page.click("#pair-form button")
 await three.page.waitForSelector("#talking", { state: "visible" })
 step("an iPhone is told about the Home Screen")
+assert.equal(await mac("phones"), "1")
+await three.page.click("#mac")
+await three.page.click("#unpair")
+await three.page.waitForSelector("#pairing", { state: "visible" })
+assert.equal(await mac("phones"), "0")
+assert.equal(await three.page.inputValue("#code"), "")   // the used code isn't offered again
+step("unpaired from the phone")
 
 for (const { problems, browser } of [one, two, three]) { assert.deepEqual(problems, []); await browser.close() }
 step("all done")

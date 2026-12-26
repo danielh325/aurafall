@@ -87,11 +87,10 @@ final class PhoneLink: ObservableObject {
     }
 
     private func turnOff() async {
-        let wasOn = server.isRunning
         watching?.cancel()
         close()
         problem = nil
-        if wasOn { await tailscale.disconnect() }
+        await tailscale.disconnect()   // even if this server never ran: the address may be left from an earlier time
         connection = .checking
     }
 
@@ -229,18 +228,22 @@ final class PhoneLink: ObservableObject {
         guard !text.isEmpty else { return .json(["status": "nothing", "heard": ""]) }
         guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed meanwhile
 
+        if settlesConfirm(text) { return .json(["status": "accepted", "heard": text]) }
         let session = Session.shared, isStop = session.asksToStop(text)
-        // While the Mac waits for a yes, anything but a yes is a no, and more than "no" is a new request.
-        if session.confirmID != nil, !isStop {
-            let isYes = Self.isYes(text)
-            session.resolveConfirm(isYes)
-            if isYes || Self.isNo(text) { return .json(["status": "accepted", "heard": text]) }
-        }
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
         session.submit(text, from: phone)
         heard = text
         update()
         return .json(["status": isStop ? "stopped" : "accepted", "heard": text])
+    }
+
+    /// While the Mac waits for a yes, anything but a yes is a no, and more than "no" is a new request. True if the text was only an answer.
+    func settlesConfirm(_ text: String) -> Bool {
+        let session = Session.shared
+        guard session.confirmID != nil, !session.asksToStop(text) else { return false }
+        let isYes = Self.isYes(text)
+        session.resolveConfirm(isYes)
+        return isYes || Self.isNo(text)
     }
 
     /// Only a plain yes counts. "Okay" doesn't, as a mere noise can be heard as that.

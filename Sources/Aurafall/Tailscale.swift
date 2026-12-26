@@ -59,8 +59,6 @@ final class Tailscale {
         if off.status != 0 { NSLog("Aurafall phone: Tailscale kept the address: \(off.err)") }
     }
 
-    /// Forgets that HTTPS was asked for, so the next look asks Tailscale afresh.
-    func askAgain() { askedAt = nil }
     private var askedAt: (page: URL, at: Date)?
     private static let askAgainAfter: TimeInterval = 10 * 60   // the page for this is only good for a while
 

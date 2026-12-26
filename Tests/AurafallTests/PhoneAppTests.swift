@@ -24,8 +24,7 @@ extension SharedAgentTests {
                 guard scene.requests.count > seen, session.phase == .thinking else { continue }
                 seen = scene.requests.count
                 let request = scene.requests[seen - 1].lowercased(), turn = scene.agent.turn
-                try? await Task.sleep(for: .seconds(request.contains("slow") ? 30 : 0.8))
-                guard turn == scene.agent.turn else { continue }
+                if await AppControl.waitUntil(request.contains("slow") ? 30 : 0.8, { turn != scene.agent.turn }) { continue }   // stopped
                 if request.contains("sam") {
                     let isYes = await session.confirm("Send “Running late, start without me” to Sam", seconds: 1)
                     scene.claudeReplies(isYes ? "I told Sam you're running late." : "Okay, I didn't send it.")
@@ -42,6 +41,7 @@ extension SharedAgentTests {
             switch command {
             case "code": link.phones.newCode(); return link.phones.code!.text
             case "requests": return String(decoding: try JSONSerialization.data(withJSONObject: scene.requests), as: UTF8.self)
+            case "phones": return "\(link.phones.all.count)"
             case "remove": link.phones.all.forEach { link.remove($0.id) }; return "ok"
             case "leave": link.server.stop(); return "ok"
             case "return": try await link.server.start(port: port); return "ok"

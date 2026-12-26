@@ -85,6 +85,7 @@ final class Session: ObservableObject {
 
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
     func submit(_ text: String, from phone: UUID? = nil) {
+        if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
         PhoneLink.shared.origin = phone
         if obeyStop(text) { return }
         if Voice.isGoodbye(text) { return leave() }

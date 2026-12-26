@@ -20,7 +20,7 @@ class Unreachable extends Error { constructor(status) { super("unreachable"); th
 // Waits and attempts end early when the network changes or the user comes back.
 let nudge = new AbortController()
 function wake() { nudge.abort(); nudge = new AbortController() }
-addEventListener("online", wake)
+for (const change of ["online", "offline"]) addEventListener(change, wake)
 navigator.connection?.addEventListener?.("change", wake)
 const pause = ms => new Promise(done => { const signal = nudge.signal; const timer = setTimeout(done, ms); signal.addEventListener("abort", () => { clearTimeout(timer); done() }) })
 
@@ -119,5 +119,5 @@ export async function follow(onState, onLost) {
 function reason(status) {
   if (navigator.onLine === false) return "This phone is offline."
   if (status) return "Your Mac is on, but Aurafall isn’t open there."
-  return "Check that Tailscale is on, on this phone, and that your Mac is awake and online."
+  return "Turn on Tailscale on this phone, and check that your Mac is awake and online."
 }

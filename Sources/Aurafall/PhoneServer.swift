@@ -20,7 +20,7 @@ struct PhoneAnswer {
         // API answers are private, so no cache may keep them; the web app's files replace this.
         let all = ["Connection": "close", "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
                    "Cross-Origin-Resource-Policy": "same-origin"].merging(isStream || status == 204 ? [:] : ["Content-Length": "\(body.count)"]) { $1 }.merging(headers) { $1 }
-        return Data(("HTTP/1.1 \(status) \(HTTPURLResponse.localizedString(forStatusCode: status))\r\n" + all.map { "\($0): \($1)\r\n" }.sorted().joined() + "\r\n").utf8)
+        return Data(("HTTP/1.1 \(status) \(status < 400 ? "OK" : "Error")\r\n" + all.map { "\($0): \($1)\r\n" }.sorted().joined() + "\r\n").utf8)
     }
 }
 
