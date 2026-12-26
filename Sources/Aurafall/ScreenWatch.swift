@@ -1,0 +1,122 @@
+import AppKit
+import CryptoKit
+import SwiftUI
+
+/// Lets a paired phone follow this Mac's screen. The phone asks for the next picture and gets it once something has changed, so a still screen costs next to nothing.
+/// While someone watches, a sign with a Stop button shows it here.
+@MainActor
+final class ScreenWatch: ObservableObject {
+    static let shared = ScreenWatch()
+    struct Picture { let tag: String, jpeg: Data }
+
+    /// Seconds between two pictures, how long a phone waits for a change, and how soon somebody who stopped asking has left. (Tests wait less.)
+    var every = 0.8, patience = 10.0, leavesAfter = 4.0
+    /// Takes a picture. Tests replace it.
+    var take: () async throws -> Data = {
+        guard let data = Data(base64Encoded: try await ScreenCapture.shared.capture(forPhone: true, quality: 0.5).jpegBase64) else { throw ToolError.failed("no picture") }
+        return data
+    }
+
+    /// The phone that is watching now; the newest if there are several.
+    @Published private(set) var watcher: String?
+    private var watching: [String: (phone: UUID, until: Date)] = [:]
+    /// Views that were ended here. The phone has to open a new one to go on.
+    private var ended: Set<String> = []
+    private var latest: (picture: Picture, at: Date)?
+    private var leaving: Task<Void, Never>?, awake: NSObjectProtocol?, sign: NSPanel?
+
+    enum Outcome { case picture(Picture), unchanged, ended }
+
+    /// The next picture that isn't the one the phone has. `view` is the phone's name for this one time of watching.
+    func next(after tag: String?, view: String, phone: UUID, name: String, isGone: () -> Bool = { false }) async throws -> Outcome {
+        guard !ended.contains(view) else { return .ended }
+        let end = Date() + patience
+        repeat {
+            stay(view, phone, name)
+            let picture = try await picture()
+            if ended.contains(view) { return .ended }
+            if picture.tag != tag { return .picture(picture) }
+            try await Task.sleep(for: .seconds(every))
+        } while Date() < end && !isGone()
+        return ended.contains(view) ? .ended : .unchanged
+    }
+
+    /// Several phones share a picture, and nobody can make the Mac take more than one at a time.
+    private var taking: Task<Data, Error>?
+    private func picture() async throws -> Picture {
+        if let latest, Date().timeIntervalSince(latest.at) < every * 0.9 { return latest.picture }
+        let task = taking ?? Task { try await take() }
+        taking = task
+        defer { if taking == task { taking = nil } }
+        let jpeg = try await task.value
+        let new = Picture(tag: SHA256.hash(data: jpeg).prefix(12).map { String(format: "%02x", $0) }.joined(), jpeg: jpeg)
+        latest = (new, Date())
+        return new
+    }
+
+    private func stay(_ view: String, _ phone: UUID, _ name: String) {
+        watching[view] = (phone, Date() + leavesAfter)
+        if watcher != name { watcher = name }
+        if awake == nil {
+            awake = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: "A phone is watching the screen")
+            showSign()
+        }
+        guard leaving == nil else { return }
+        leaving = Task {
+            while !watching.isEmpty {
+                try? await Task.sleep(for: .seconds(min(0.5, leavesAfter / 4)))
+                watching = watching.filter { $0.value.until > Date() }
+                // Claude doesn't see the sign, so its clicks have to go through; the user can still press Stop.
+                sign?.ignoresMouseEvents = Session.shared.isWorking && !ComputerControl.shared.humanIsActive
+            }
+            leave()
+        }
+    }
+
+    private func leave() {
+        (watcher, latest, leaving) = (nil, nil, nil)
+        if let awake { ProcessInfo.processInfo.endActivity(awake) }
+        awake = nil
+        sign?.orderOut(nil)
+    }
+
+    /// The Stop button on the sign, and a phone that is removed or leaves.
+    func end(_ phone: UUID? = nil) {
+        for (view, who) in watching where phone == nil || who.phone == phone { ended.insert(view); watching[view] = nil }
+        if ended.count > 200 { ended.removeAll() }
+        if watching.isEmpty { leaving?.cancel(); leave() }
+    }
+
+    // MARK: The sign
+
+    private func showSign() {
+        guard Bundle.main.bundleIdentifier != nil else { return }   // not in tests
+        let panel = sign ?? {
+            let p = NSPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+            (p.level, p.isOpaque, p.backgroundColor, p.hasShadow, p.isReleasedWhenClosed) = (.statusBar, false, .clear, true, false)
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+            p.contentView = NSHostingView(rootView: WatchSign())
+            return p
+        }()
+        sign = panel
+        let size = panel.contentView?.fittingSize ?? CGSize(width: 260, height: 40)
+        if let area = NSScreen.main?.visibleFrame { panel.setFrame(CGRect(x: area.maxX - size.width - 12, y: area.maxY - size.height - 8, width: size.width, height: size.height), display: true) }
+        panel.orderFrontRegardless()
+    }
+}
+
+struct WatchSign: View {
+    @ObservedObject private var watch = ScreenWatch.shared
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "eye.fill").foregroundStyle(Brand.coral)
+            Text("\(watch.watcher ?? "Your phone") is watching this screen").font(.callout).lineLimit(1)
+            Button("Stop") { watch.end() }.buttonStyle(.glass).controlSize(.small)
+        }
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7)
+        .frame(maxWidth: 380)
+        .glassEffect(.regular, in: .capsule)
+        .fixedSize()
+    }
+}

@@ -123,6 +123,7 @@ final class PhoneLink: ObservableObject {
 
     func close() {
         server.stop()
+        ScreenWatch.shared.end()
         pulse?.cancel()
         session = nil
         endItsWork()
@@ -135,6 +136,7 @@ final class PhoneLink: ObservableObject {
     func remove(_ id: UUID) {
         phones.remove(id)
         server.drop(id)
+        ScreenWatch.shared.end(id)
         if origin == id { endItsWork() }
     }
 
@@ -201,7 +203,7 @@ final class PhoneLink: ObservableObject {
         case "/v1/state": return .json(numbered(state(for: phone.id)))
         case "/v1/confirm": return confirm(r.body)
         case "/v1/stop": Session.shared.submit("stop", from: phone.id); return .done
-        case "/v1/screen": return await screen(for: phone.id)
+        case "/v1/screen": return if let view = r.headers["x-live"] { await watch(view, r, on: connection, phone) } else { await screen(for: phone.id) }
         case "/v1/unpair":
             connection.phone = nil   // so that this answer still gets through
             remove(phone.id)
@@ -302,12 +304,30 @@ final class PhoneLink: ObservableObject {
             guard let image = picture.flatMap({ Data(base64Encoded: $0) }) else { return .error(503, "Your Mac couldn't take a picture of its screen.") }
             guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }
             return PhoneAnswer(type: "image/jpeg", body: image)
-        } catch ToolError.permission {
-            return .error(503, "Aurafall isn't allowed to see the screen yet. On your Mac, turn on Screen Recording for it in System Settings.")
-        } catch {
-            NSLog("Aurafall phone: no picture of the screen: \(error)")
-            return .error(503, "Your Mac couldn't take a picture of its screen. It may be locked or asleep.")
-        }
+        } catch { return Self.noPicture(error) }
+    }
+
+    /// The next picture of the screen, once it isn't the one the phone has; 204 if nothing changes for a while, so that the phone asks again.
+    private func watch(_ view: String, _ r: HTTPRequest, on connection: PhoneConnection, _ phone: PairedPhone) async -> PhoneAnswer {
+        guard UUID(uuidString: view) != nil else { return .error(400, "The request has no number.") }
+        guard !Voice.isScreenLocked() else { return .error(503, "Your Mac is locked") }
+        var isGone = false
+        Task { if await connection.receive() == nil { isGone = true } }   // whoever closes the view no longer waits
+        do {
+            let outcome = try await ScreenWatch.shared.next(after: r.headers["if-none-match"], view: view, phone: phone.id, name: phone.name) { isGone }
+            guard phones.contains(phone.id) else { return .error(401, "This phone isn't paired with this Mac any more.") }
+            return switch outcome {
+            case .picture(let new): PhoneAnswer(type: "image/jpeg", body: new.jpeg, headers: ["ETag": new.tag])
+            case .unchanged: .done
+            case .ended: .error(409, "Somebody at your Mac ended this.")
+            }
+        } catch { return Self.noPicture(error) }
+    }
+
+    private static func noPicture(_ error: Error) -> PhoneAnswer {
+        if case ToolError.permission = error { return .error(503, "Aurafall isn't allowed to see the screen yet. On your Mac, turn on Screen Recording for it in System Settings.") }
+        NSLog("Aurafall phone: no picture of the screen: \(error)")
+        return .error(503, "Your Mac couldn't take a picture of its screen. It may be locked or asleep.")
     }
 
     // MARK: Replies

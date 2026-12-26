@@ -45,6 +45,7 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 | `POST /v1/confirm` | `{"id", "approve"}` | 204; 409 if it is no longer waiting |
 | `POST /v1/stop` | | 204 |
 | `GET /v1/screen` | | the screen now, `image/jpeg`, password apps hidden |
+| `GET /v1/screen` with `X-Live: <uuid>` and `If-None-Match: <ETag>` | | for following the screen: the next picture that differs, with its `ETag`; 204 if nothing changes for 10 s, then ask again; 409 if somebody at the Mac ended it. The UUID stays the same until the phone closes the view |
 | `POST /v1/unpair` | | 204, forgets this phone |
 
 `POST /v1/say` may also say which language the recording or text is in: `X-Language: zh` or `X-Language: en`. Without it, or with any other value, it is English.
