@@ -47,7 +47,7 @@ struct Said: Sendable {
 }
 
 /// What the room and the microphone do to a voice, at 16 kHz.
-private enum Room: String, CaseIterable {
+enum Room: String, CaseIterable {
     case clean, quiet = "quiet voice", fan = "loud fan", people = "people talking", headset = "Bluetooth headset", echo = "echoing room"
 
     func apply(_ voice: [Float], others: [Float]) -> [Float] {

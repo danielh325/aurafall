@@ -14,8 +14,8 @@ final class Agent {
     private var turnStart = Date()
     /// Tokens the last model call read (prompt + history); every later step re-reads all of it.
     private(set) var contextTokens = 0
-    /// Past this, the next task starts in a fresh Claude so old screenshots stop being re-sent.
-    static let contextRecycleTokens = 120_000   // Claude's window is 200k; recycle well before auto-compaction
+    /// Past this, the next task starts in a fresh Claude, as every step reads the whole history again. It takes about 17 requests to get here.
+    static let contextRecycleTokens = 60_000
     /// Closing the bar is a free moment to restart, so there a smaller history is enough reason.
     private static let idleRecycleTokens = 40_000
     static let historyKey = "recentTurns"
@@ -168,6 +168,19 @@ final class Agent {
     }
 
     private var turnActive = false
+    private static let reconnecting = Phase.acting("Reconnecting")
+    /// How often in a row a request may be carried on without reaching Claude. Each time, Claude Code itself tries for one to three minutes.
+    static let offlineLimit = 10
+    private var timesOffline = 0
+
+    private func carryOn() {
+        turnActive = true
+        timesOffline += 1
+        Session.shared.phase = Self.reconnecting
+        do {
+            try stdin?.write(contentsOf: Self.userMessage("[The connection to you broke off. Carry on with the last request from where you were, without mentioning this. The screen may have changed.]", screen: nil))
+        } catch { failToStart(error) }
+    }
 
     // MARK: Replying before the check
 
@@ -467,6 +480,7 @@ final class Agent {
         unseenReplies = 0
         beforeReply = true
         droppedEarly = false
+        timesOffline = 0
         headStart = nil
         opening = nil
         historyOwed = true
@@ -517,7 +531,7 @@ final class Agent {
         p.environment = Self.cliEnvironment.merging([
             "MCP_TOOL_TIMEOUT": "900000", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "900000",   // ask_user / confirm_action wait on the human
             // When a connection dies, Claude Code would wait three minutes and then ten more. The first limit grows with what there is to upload.
-            "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "30000", "API_TIMEOUT_MS": "60000",
+            "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "30000", "API_TIMEOUT_MS": "30000",
         ]) { $1 }
 
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
@@ -612,13 +626,14 @@ final class Agent {
             followSteps(ev)
             if ev["type"] as? String == "message_start" {
                 streamingText = ""
+                timesOffline = 0
                 if session.phase == Self.reconnecting { session.phase = .thinking }
             }
             if let delta = ev["delta"] as? [String: Any], delta["type"] as? String == "text_delta", let t = delta["text"] as? String {
                 streamingText += t
                 if told == nil { session.reply = streamingText }
             }
-        case "assistant":
+        case "assistant" where e["error"] == nil:   // an error isn't Claude's reply; it comes with the result too
             if let u = (e["message"] as? [String: Any])?["usage"] as? [String: Any] {
                 contextTokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
                     .compactMap { (u[$0] as? NSNumber)?.intValue }.reduce(0, +)
@@ -649,9 +664,12 @@ final class Agent {
                 recycleIfLarge()
                 return
             }
+            let isOffline = ["no_response", "connection_failed"].contains(e["api_error"] as? String)
+            if isOffline, timesOffline < Self.offlineLimit { return carryOn() }
             if e["is_error"] as? Bool == true {
-                session.phase = .error(e["result"] as? String ?? "error")
-                session.reply = (e["result"] as? String) ?? "Something went wrong."
+                let problem = isOffline ? "I can't reach Claude. Check your internet connection, then ask again." : e["result"] as? String ?? "Something went wrong."
+                session.phase = .error(problem)
+                session.reply = problem
             } else if case .asking = session.phase {} else {
                 session.phase = .idle
             }
@@ -664,7 +682,6 @@ final class Agent {
             break
         }
     }
-    private static let reconnecting = Phase.acting("Reconnecting")
 
     static func label(for tool: String) -> String {
         switch tool {

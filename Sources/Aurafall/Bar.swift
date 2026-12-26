@@ -151,6 +151,7 @@ struct BarView: View {
             }
             .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
             statusLabel
+            AwaySign()
             if !agents.jobs.isEmpty { AgentChips(agents: agents) }
             if case .confirming(let what) = session.phase {
                 ConfirmCard(description: what)
@@ -311,7 +312,6 @@ struct ReplyCard: View {
 
 struct ConfirmCard: View {
     @EnvironmentObject var session: Session
-    @EnvironmentObject var settings: AppSettings
     let description: String
 
     var body: some View {
@@ -319,7 +319,7 @@ struct ConfirmCard: View {
             HStack(spacing: 8) {
                 ZStack {
                     Circle().stroke(.white.opacity(0.2), lineWidth: 2.5)
-                    Circle().trim(from: 0, to: session.confirmRemaining / max(settings.confirmSeconds, 0.1))
+                    Circle().trim(from: 0, to: session.confirmRemaining / max(session.confirmLimit, 0.1))
                         .stroke(Brand.coral, style: .init(lineWidth: 2.5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     Text("\(Int(session.confirmRemaining.rounded(.up)))").font(.system(size: 9, weight: .bold).monospacedDigit())
@@ -327,13 +327,13 @@ struct ConfirmCard: View {
                 .frame(width: 22, height: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("About to: \(description)").font(.system(size: 12, weight: .semibold))
-                    Text("Continuing automatically · Tab to do it now").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(session.confirmNeedsYes ? "Waiting for a yes, here or on the phone" : "Continuing automatically · Tab to do it now").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
             HStack {
                 Spacer()
                 Button("Cancel") { session.resolveConfirm(false) }.keyboardShortcut(.cancelAction)
-                Button("Continue now") { session.resolveConfirm(true) }.keyboardShortcut(.defaultAction).tint(Brand.ember)
+                Button(session.confirmNeedsYes ? "Continue" : "Continue now") { session.resolveConfirm(true) }.keyboardShortcut(.defaultAction).tint(Brand.ember)
             }
             .buttonStyle(.glass)
             .controlSize(.small)

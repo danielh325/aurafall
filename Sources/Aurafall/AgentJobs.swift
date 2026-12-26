@@ -125,6 +125,7 @@ final class AgentJobs: ObservableObject {
         let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
         jobs[i].state = ok ? .done : .failed
         jobs[i].result = String((ok || !text.isEmpty ? text : String(errors.suffix(500))).prefix(Self.resultLimit))
+        if PhoneLink.shared.origin != nil { return PhoneLink.shared.tell(about: jobs[i]) }
         // Don't talk over a task in progress; the chip shows it, and Claude hears about it on the next request.
         if Session.shared.phase == .idle { show(jobs[i]) }
     }

@@ -6,6 +6,7 @@ struct AurafallApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     init() {
+        AwayWatchdog.runIfAsked()
         // Build-time hook: scripts/bundle.sh renders the Dock/Finder icon from the logo view.
         if let i = CommandLine.arguments.firstIndex(of: "--export-icon"), i + 1 < CommandLine.arguments.count {
             let url = URL(fileURLWithPath: CommandLine.arguments[i + 1])
@@ -39,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Session.shared.reply = "Couldn't start the local tool server: \(error)"
         }
         OverlayController.shared.start()
+        Away.shared.recover()
 
         let control = ComputerControl.shared
         control.startMonitoring()
@@ -55,7 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Self.needsSetup { showOnboarding() } else { BarController.shared.show() }
         Speaker.shared.warmUp()
         Task { await Parakeet.shared.loadIfDownloaded() }
+        if VoiceCheck.shared.isOn { Task { await VoiceCheck.shared.load() } }
         Voice.shared.updateStandby()
+        if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }
 
     /// The access page opens on every launch until Screen Recording and Accessibility are granted.
@@ -74,11 +78,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Aurafall Bar", action: #selector(openBar), keyEquivalent: "")
         menu.addItem(withTitle: "Stop", action: #selector(stopSession), keyEquivalent: "")
+        menu.addItem(withTitle: "Leave it running", action: #selector(toggleAway), keyEquivalent: "").state = Away.shared.isOn ? .on : .off
         return menu
     }
 
     @objc private func openBar() { BarController.shared.show() }
     @objc private func stopSession() { Session.shared.stop() }
+
+    /// The bar then says what happens next, or why it couldn't.
+    @objc private func toggleAway() {
+        if Away.shared.isOn { return Away.shared.end() }
+        do { try Away.shared.start() } catch { Session.shared.reply = (error as? ToolError)?.message ?? error.localizedDescription }
+        BarController.shared.show()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         Agent.shared.interrupt()

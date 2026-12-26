@@ -42,8 +42,10 @@ final class AppSettings: ObservableObject {
     @AppStorage("voiceAutoSend", store: .app) var voiceAutoSend = true
     @AppStorage("wakeByName", store: .app) var wakeByName = false                 // the microphone stays on, so only if asked for
     @AppStorage("wakeName", store: .app) var wakeName = WakeName.standard
+    @AppStorage("onlyMyVoice", store: .app) var onlyMyVoice = false               // ignore requests from other voices
     @AppStorage("speakReplies", store: .app) var speakReplies = true
     @AppStorage("voiceID", store: .app) var voiceID = ""                          // empty = best installed voice
+    @AppStorage("phoneLink", store: .app) var phoneLink = false                   // lets paired phones control this Mac
     @AppStorage("onboarded", store: .app) var onboarded = false
     @AppStorage("claudePath", store: .app) var claudePath = ""
     @AppStorage("reportGuide", store: .app) var reportGuide = ""                  // how the user wants to be told things, learned by `Teaching`
@@ -51,6 +53,8 @@ final class AppSettings: ObservableObject {
     @AppStorage("memory", store: .app) var memory = ""                            // notes the agent saved via `remember`
     @AppStorage("barAnchor", store: .app) var barAnchor = "center"               // left | center | right (top of screen)
     @AppStorage("shortcut", store: .app) var shortcutRaw = ShortcutPreset.controlSpace.rawValue
+    @AppStorage("awayHours", store: .app) var awayHours: Double = 12
+    @AppStorage("awayBattery", store: .app) var awayBattery = 20
     @AppStorage("usageWeekStart", store: .app) var usageWeekStart: Double = 0
     @AppStorage("usageWeekSeconds", store: .app) var usageWeekSeconds: Double = 0
     @AppStorage("usageWeekCost", store: .app) var usageWeekCost: Double = 0

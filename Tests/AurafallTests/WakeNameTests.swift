@@ -96,6 +96,13 @@ func e2eWakeByName() async throws {
         }
     }
     #expect(misses == 0)
+    // A locked Mac doesn't listen to anyone, nor does one whose user has left.
+    let isUserGone = Away.isUserGone
+    defer { Away.isUserGone = isUserGone }
+    for (locked, gone) in [(true, false), (false, true)] {
+        (Voice.isScreenLocked, Away.isUserGone) = ({ locked }, { gone })
+        #expect(try await say([("Hi Friday", silence: 1.5)], by: "Rishi") { session.micOn } == nil)
+    }
 }
 
 /// A video or people across the room keep talking. Opt-in: AURAFALL_E2E=1 swift test --filter e2eOthersInTheRoom
