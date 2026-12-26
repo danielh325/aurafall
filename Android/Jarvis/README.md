@@ -1,6 +1,6 @@
 # Jarvis for Android
 
-Jarvis is based on [Aurafall for Android](../README.md) by Eunchan (Daniel) Hwang, open source under the [MIT license](../../LICENSE). It is a separate app with Chinese added. It has its own name and id, so both can be on one phone, and nothing here changes the app in the folder above.
+Jarvis is based on [Aurafall for Android](../archive/Aurafall/README.md) by Eunchan (Daniel) Hwang, open source under the [MIT license](../../LICENSE). It is a separate app with Chinese added. It has its own name and id, so both can be on one phone, and the original is kept in `Android/archive/Aurafall`.
 
 **Chinese needs a change on the Mac that isn't in this repository yet:** Aurafall doesn't read `X-Language`, so it hears Chinese recordings as English. English works the same as in Aurafall for Android.
 

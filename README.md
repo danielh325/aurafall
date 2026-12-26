@@ -71,7 +71,8 @@ The [guide](docs/guide.md) covers every shortcut, [setting up your phone](docs/g
 Sources/Aurafall/     the app: bar, screen reading, control, agents and voice
 Tests/AurafallTests/  unit and end-to-end tests
 Phone/                the web app for phones: plain HTML, CSS and JavaScript
-Android/              the Android app: Kotlin and Compose
+Android/Jarvis/       the Android app, in Chinese and English: Kotlin and Compose
+Android/archive/      the earlier Aurafall for Android, kept for reference
 scripts/bundle.sh     builds and signs Aurafall.app
 docs/                 the guide, and how the phone link works
 Assets/               logo and illustration
