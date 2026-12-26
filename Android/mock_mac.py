@@ -34,10 +34,12 @@ def change(**new):
 
 
 def speech():
+    """A tone about as long as it takes to say the reply."""
+    seconds = max(1, len(state["reply"] or "") // 15)
     out = io.BytesIO()
     with wave.open(out, "wb") as w:
         w.setnchannels(1), w.setsampwidth(2), w.setframerate(24000)
-        w.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(i / 24000 * 440 * 2 * math.pi))) for i in range(24000)))
+        w.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(i / 24000 * 440 * 2 * math.pi))) for i in range(24000 * seconds)))
     return out.getvalue()
 
 

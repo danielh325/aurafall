@@ -1,7 +1,10 @@
 package local.aurafall.phone
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
@@ -21,14 +24,12 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import java.util.UUID
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -203,29 +204,39 @@ class Sound(private val context: Context) {
     /** False if Android can't play it. */
     private suspend fun play(recording: ByteArray): Boolean {
         val player = MediaPlayer()
-        try {
-            return suspendCancellableCoroutine { done ->
-                player.setAudioAttributes(attributes(inCall = false))
-                player.setOnPreparedListener { it.start() }
-                player.setOnCompletionListener { if (done.isActive) done.resume(true) }
-                player.setOnErrorListener { _, what, extra ->
-                    Log.w("Aurafall", "Can't play the reply ($what, $extra)")
-                    if (done.isActive) done.resume(false)
-                    true
-                }
-                player.setDataSource(object : MediaDataSource() {
-                    override fun getSize() = recording.size.toLong()
-                    override fun close() {}
-                    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                        if (position >= recording.size) return -1
-                        val count = minOf(size, recording.size - position.toInt())
-                        recording.copyInto(buffer, offset, position.toInt(), position.toInt() + count)
-                        return count
-                    }
-                })
-                player.prepareAsync()
+        val isPlayed = CompletableDeferred<Boolean>()
+        val unplugged = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {   // not out loud for everyone; it can still be read in the app
+                Log.i("Aurafall", "Headphones gone, so the reply stops")
+                isPlayed.complete(true)
             }
-        } finally { player.release() }
+        }
+        context.registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        try {
+            player.setAudioAttributes(attributes(inCall = false))
+            player.setOnPreparedListener { it.start() }
+            player.setOnCompletionListener { isPlayed.complete(true) }
+            player.setOnErrorListener { _, what, extra ->
+                Log.w("Aurafall", "Can't play the reply ($what, $extra)")
+                isPlayed.complete(false)
+                true
+            }
+            player.setDataSource(object : MediaDataSource() {
+                override fun getSize() = recording.size.toLong()
+                override fun close() {}
+                override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                    if (position >= recording.size) return -1
+                    val count = minOf(size, recording.size - position.toInt())
+                    recording.copyInto(buffer, offset, position.toInt(), position.toInt() + count)
+                    return count
+                }
+            })
+            player.prepareAsync()
+            return isPlayed.await()
+        } finally {
+            player.release()
+            context.unregisterReceiver(unplugged)
+        }
     }
 
     private var voice: TextToSpeech? = null

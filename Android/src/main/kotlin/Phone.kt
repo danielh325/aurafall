@@ -289,6 +289,7 @@ class Phone(private val context: Context) {
         val answer = answered(request.timeLeft()) { left -> mac?.say(request, left) }
         if (answer == null) {
             narrator.giveUp()
+            if (request.confirm != null) return@reach tell(UNANSWERED)
             update { copy(unsent = request) }
             return@reach tell(macProblem ?: "That didn't reach your Mac.", aloud = request.isSpoken)
         }
@@ -324,7 +325,7 @@ class Phone(private val context: Context) {
     private suspend fun confirm(confirm: Confirm, approve: Boolean, isOnlyAnswer: Boolean) {
         var tries = 0
         try {
-            answered(CONFIRM_LIMIT_MS) { left -> tries++; mac?.confirm(confirm.id, approve, left) } ?: tell("Your answer didn't reach your Mac, so it counts as no.")
+            answered(CONFIRM_LIMIT_MS) { left -> tries++; mac?.confirm(confirm.id, approve, left) } ?: tell(UNANSWERED)
         } catch (e: Refused) {
             if (e.status != 409) throw e
             if (isOnlyAnswer && tries == 1) tell("That was no longer waiting for an answer.")   // otherwise an earlier one got through
@@ -407,6 +408,7 @@ class Phone(private val context: Context) {
     private companion object {
         const val TAG = "Aurafall"
         const val REMOVED = "This phone was removed on your Mac. Pair it again to use it."
+        const val UNANSWERED = "Your answer didn't reach your Mac, so it counts as no."
         const val CONFIRM_LIMIT_MS = 120_000L   // then the Mac takes it as no
         const val STOP_LIMIT_MS = 20_000L
         const val SPEECH_LIMIT_MS = 15_000L
