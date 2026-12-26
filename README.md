@@ -97,6 +97,7 @@ Hold the button to talk, or tap to start and tap to send. You can also type, sto
 - **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
 - **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it starts with a greeting and the name. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name.
 - **Away mode leaves your Mac unlocked with the lid closed,** behind a black screen, because Aurafall can't use a locked Mac. It locks when someone opens the lid or touches it, and no password is stored. Don't put your Mac in a bag while it's on: it keeps running.
+- **Only my voice** ignores requests from other people in the room. Off at first; switch it on in **Settings › My voice** and read six sentences aloud. It isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through. Your Mac keeps numbers that describe your voice, never a recording.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
 - Memory and settings stay on your Mac. Usage counts toward your Claude plan, and toward your ChatGPT plan if you use Codex.
 

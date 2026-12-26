@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Self.needsSetup { showOnboarding() } else { BarController.shared.show() }
         Speaker.shared.warmUp()
         Task { await Parakeet.shared.loadIfDownloaded() }
+        if VoiceCheck.shared.isOn { Task { await VoiceCheck.shared.load() } }
         Voice.shared.updateStandby()
         if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }

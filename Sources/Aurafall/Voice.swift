@@ -188,6 +188,13 @@ final class Voice {
                 let text = await Parakeet.shared.transcribe(samples)
                 guard !Task.isCancelled else { return }
                 guard let text, let rest = Self.name.rest(of: text), !Self.isScreenLocked() else { continue }
+                let who = await VoiceCheck.shared.verdict(near.samples)
+                guard !Task.isCancelled else { return }
+                if who == .someoneElse {
+                    tap.drop(heard.count)
+                    VoiceCheck.shared.turnedAway(quietly: true)
+                    break
+                }
                 tap.drop(start)
                 return await wake(saying: rest)
             }
@@ -277,9 +284,9 @@ final class Voice {
     /// The pause itself is used to transcribe and to let Claude begin; talking again takes that back.
     private func followRequest() async {
         let session = Session.shared, began = Date()
-        var transcript: String?, isInstant = false, looked = 0, hasBegun = false
+        var transcript: String?, isInstant = false, looked = 0, hasBegun = false, isOther = false
         func startOver() {
-            (transcript, isInstant, looked, hasBegun) = (nil, false, 0, false)
+            (transcript, isInstant, looked, hasBegun, isOther) = (nil, false, 0, false, false)
             Agent.shared.cancelEarly()
         }
         while true {
@@ -295,10 +302,12 @@ final class Voice {
                 let voiceEnd = tap.lastLoud
                 if !liveText.isEmpty { Agent.shared.glanceAhead() }
                 let said = tap.samplesSoFar()
+                async let who = VoiceCheck.shared.verdict(said)
                 var text = await Parakeet.shared.transcribe(said).map { withoutName($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 // Others in the room can turn "bye" or "scroll down" into something else, so a short one is also looked at on its own.
                 if tap.isOnlyNear, said.count < AudioTap.shortRequest, let all = text, !session.isInstant(all),
                    let alone = await Parakeet.shared.transcribe(AudioTap.nearVoice(in: said).samples), session.isInstant(alone) || Self.name.rest(of: alone) == "" { text = withoutName(alone) }
+                isOther = await who == .someoneElse
                 guard !Task.isCancelled else { return }
                 guard tap.lastLoud == voiceEnd else {   // they went on talking
                     startOver()
@@ -313,16 +322,16 @@ final class Voice {
                         session.input = ""
                         return session.stop()
                     }
-                    openAhead(text, atPause: true)
+                    if !isOther { openAhead(text, atPause: true) }
                 }
             }
             // A noise can be transcribed as "Okay.", so before Apple's recognizer has heard words too only a known command counts.
-            if let transcript, !hasBegun, !liveText.isEmpty, Self.pause(after: transcript, instant: false) < Self.unfinishedPause {
+            if let transcript, !isOther, !hasBegun, !liveText.isEmpty, Self.pause(after: transcript, instant: false) < Self.unfinishedPause {
                 hasBegun = true
                 session.startEarly(transcript)
             }
             guard looked == Self.looks.count else { continue }
-            if let transcript, Self.isGoodbye(transcript) {
+            if let transcript, !isOther, Self.isGoodbye(transcript) {
                 session.input = ""
                 return session.leave()
             }
@@ -331,7 +340,7 @@ final class Voice {
                 return ignoreNoise()
             }
             if isInstant || !liveText.isEmpty {
-                if tap.quietTime >= Self.pause(after: transcript ?? liveText, instant: isInstant) { return await endRequest(transcript) }
+                if tap.quietTime >= Self.pause(after: transcript ?? liveText, instant: isInstant) { return await endRequest(transcript, isOther: isOther) }
             } else if tap.quietTime > Self.noWordsLimit { return ignoreNoise() }
         }
     }
@@ -345,8 +354,13 @@ final class Voice {
 
     /// Brings the first app of a request to the front while the user is still saying the rest.
     /// `atPause`: the last word is complete, so "open Notes" will do; else something has to follow the name.
-    private func openAhead(_ text: String, atPause: Bool = false) {
+    private func openAhead(_ text: String, atPause: Bool = false, isOwner: Bool = false) {
         guard Session.shared.isFree, let app = QuickRoute.firstApp(in: text, soFar: atPause, appNamed: AppControl.installedName), app != openedAhead else { return }
+        if VoiceCheck.shared.isOn, !atPause, !isOwner {
+            let id = utterance
+            Task { if await VoiceCheck.shared.verdict(tap.samplesSoFar()) == .owner, id == utterance { openAhead(text, isOwner: true) } }
+            return
+        }
         openedAhead = app
         Agent.shared.startOpening(app)
     }
@@ -355,7 +369,8 @@ final class Voice {
     static func sameWords(_ a: String, _ b: String?) -> Bool { b.map { words(a).joined() == words($0).joined() } ?? false }
 
     /// Sends the finished request and starts listening afresh. Without a transcript, Apple's final text is used.
-    private func endRequest(_ transcript: String?) async {
+    /// From someone else only "stop" counts: it is harmless and may be urgent.
+    private func endRequest(_ transcript: String?, isOther: Bool = false) async {
         utterance += 1   // late results for this request must not count towards the next
         openedAhead = nil
         let session = Session.shared, finished = partials, samples = tap.takeSamples(), live = liveText
@@ -367,15 +382,19 @@ final class Voice {
             partials = fresh
             tap.reset(sink: partials, keepSamples: true)
         }
-        var text = transcript
+        var text = transcript, isOther = isOther
         if text != nil { finished?.cancel() } else {
+            async let who = VoiceCheck.shared.verdict(samples)
             text = await Parakeet.shared.transcribe(samples)
             if text == nil { text = await finished?.finish().map(HeardNames.correct) } else { finished?.cancel() }
+            isOther = await who == .someoneElse
         }
         let heard = withoutName(text ?? live).trimmingCharacters(in: .whitespacesAndNewlines)
         guard session.micOn else { return }
         session.input = ""
-        if heard.isEmpty { Agent.shared.cancelEarly() } else { session.submit(heard) }
+        let isIgnored = isOther && !session.asksToStop(heard)
+        if isIgnored, !heard.isEmpty { VoiceCheck.shared.turnedAway() }
+        if heard.isEmpty || isIgnored { Agent.shared.cancelEarly() } else { session.submit(heard) }
         await listening.value
     }
 
@@ -414,7 +433,8 @@ final class AudioTap: @unchecked Sendable {
 
     /// Woken by name, it follows voices about as near as the one that said it, not a video or people across the room.
     private var nearLevel: Float = 0
-    private static let nearShare: Float = 0.2, frame = Int(Parakeet.sampleRate * 0.02)
+    private static let nearShare: Float = 0.2
+    static let frame = Int(Parakeet.sampleRate * 0.02)
     static let onset = Int(Parakeet.sampleRate * 0.3), shortRequest = Int(Parakeet.sampleRate * 2)
     var isOnlyNear: Bool { lock.withLock { nearLevel > 0 } }
 
@@ -436,7 +456,7 @@ final class AudioTap: @unchecked Sendable {
         guard end - start < second * 6 / 5 else { return (start, Array(samples[start...])) }   // a longer one makes sense anyway, and may end softly
         return (start, [Float](repeating: 0, count: second / 5) + samples[start..<end] + [Float](repeating: 0, count: second / 2))
     }
-    private static func levels(_ samples: [Float]) -> [Float] { stride(from: 0, to: samples.count - frame, by: frame).map { level(samples[$0..<$0 + frame]) } }
+    static func levels(_ samples: [Float]) -> [Float] { stride(from: 0, to: samples.count - frame, by: frame).map { level(samples[$0..<$0 + frame]) } }
     private static func level(_ samples: some Collection<Float>) -> Float { sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(max(1, samples.count))) }
 
     /// Called on the audio thread when someone starts talking.
