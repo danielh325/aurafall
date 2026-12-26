@@ -12,7 +12,9 @@ private final class PretendMacBook {
     var clock = Date(timeIntervalSince1970: 0), sleptFor = 0.0
     /// The lid switch, which outlives the app, and since when it is on.
     var held = false, heldSince = 0.0
-    private(set) var log: [String] = [], cover: Away.Cover?, level: Float = 0.7, word: AwayWatchdog.Word?, standIn = false
+    /// What the watchdog heard last.
+    var word: AwayWatchdog.Word?
+    private(set) var log: [String] = [], cover: Away.Cover?, level: Float = 0.7, standIn = false
     private(set) var tell: ((Away.Event) -> Void)?, hearsTouches = false
     private var lockedAt: Date?, plan: [(at: Date, what: () -> Void)] = []
     /// Set the moment the screen is uncovered after the user had left, unless the Mac is locked.
@@ -178,8 +180,9 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
         #expect(mac.away.phase == .stuck && !mac.away.isOn && mac.cover == .help && mac.held == docked && mac.level == 0.7)
         #expect(mac.log.contains("display off") && mac.log.contains("sleep") == (closed && !docked))
         mac.docked = false   // carried away from the desk
+        mac.word = nil
         mac.tell?(.displays)
-        #expect(!mac.held)
+        #expect(!mac.held && mac.word == .gone(0.7))   // and the watchdog still knows that the user has left
         for _ in 0..<500 { mac.pass(5) }   // it keeps trying, and never uncovers an unlocked Mac
         mac.tell?(.displays)
         #expect(mac.away.phase == .stuck && mac.cover == .help && !mac.exposed && mac.log.filter { $0 == "lock" }.count > 500)
@@ -290,8 +293,9 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
         mac.locksAfter = [0, 0.5, 1, 4, 9, nil].randomElement(using: &random)!
         mac.standInWorks = Bool.random(using: &random)
         mac.brightnessWorks = Int.random(in: 0..<5, using: &random) > 0
+        (mac.lidClosed, mac.docked) = (Int.random(in: 0..<3, using: &random) == 0, Int.random(in: 0..<3, using: &random) == 0)
         try mac.away.start()
-        var history: [Int] = [], hadLeft = false
+        var history: [Int] = [], hadLeft = mac.away.phase == .gone
         for _ in 0..<12 where mac.away.phase != .off {
             history.append(.random(in: 0..<14, using: &random))
             switch history.last! {
@@ -365,7 +369,7 @@ private struct SeededNumbers: RandomNumberGenerator {
     let program = Bundle(for: PretendMacBook.self).bundleURL.deletingLastPathComponent().appending(path: "Aurafall")   // built next to the tests
     let file = FileManager.default.temporaryDirectory.appending(path: "away-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: file) }
-    let app = Process(), output = Pipe(), silence = how == SIGSTOP ? "1" : "30"   // an app that hangs is only silent
+    let app = Process(), output = Pipe(), silence = how == SIGSTOP ? "2" : "30"   // an app that hangs is only silent
     (app.executableURL, app.arguments, app.standardOutput, app.standardError) = (program, ["--away-rehearsal", file.path, silence], output, FileHandle.nullDevice)
     try app.run()
     var pids: [pid_t] = []
@@ -377,21 +381,30 @@ private struct SeededNumbers: RandomNumberGenerator {
         }
     }
     defer { (pids + [app.processIdentifier]).forEach { kill($0, SIGKILL) } }
-    func written() -> Bool { FileManager.default.fileExists(atPath: file.path) }
+    func written() -> Bool { (try? String(contentsOf: file, encoding: .utf8)) == "gone 0.5\n" }
+    func ignoresQuitting(_ pid: pid_t) -> Bool {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride, name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        return sysctl(&name, 4, &info, &size, nil, 0) == 0 && info.kp_proc.p_sigignore & (1 << (SIGTERM - 1)) != 0
+    }
+    /// A busy Mac gets time; a watchdog that only notices the 30 seconds of silence doesn't.
+    func wait(until isDone: () -> Bool) async throws {
+        for _ in 0..<2000 where !isDone() { try await Task.sleep(for: .milliseconds(5)) }
+    }
 
     try readPIDs(2)
     kill(pids[1], SIGKILL)   // the app notices a dead watchdog and starts another
     try readPIDs(3)
-    try await Task.sleep(for: .milliseconds(300))
-    kill(pids[2], SIGTERM)   // quitting everything politely doesn't stop that one
-    #expect(kill(pids[2], 0) == 0 && !written())
+    try await wait { ignoresQuitting(pids[2]) }
+    #expect(ignoresQuitting(pids[2]))   // "killall Aurafall" must not stop it together with the app
+    kill(pids[2], SIGTERM)
+    #expect(!written())
     let start = Date()
     kill(app.processIdentifier, how)
-    while !written(), Date().timeIntervalSince(start) < 5 { try await Task.sleep(for: .milliseconds(5)) }
+    try await wait(until: written)
     let took = Date().timeIntervalSince(start)
-    #expect(try String(contentsOf: file, encoding: .utf8) == "gone 0.5\n")
+    #expect(written())
     #expect(kill(pids[0], 0) == 0)   // another child of the app was still running, and didn't keep the pipe open
-    #expect(how == SIGSTOP ? took > 0.5 : took < 1)
+    #expect(how != SIGSTOP || took > 0.5)
     print("watchdog acted \(Int(took * 1000)) ms after signal \(how)")
 }
 

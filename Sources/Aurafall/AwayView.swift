@@ -12,7 +12,7 @@ struct AwaySettings: View {
             Section {
                 Toggle("Leave it running while I'm away", isOn: Binding(get: { away.isOn }, set: { $0 ? turnOn() : away.end() }))
                     .disabled(check.isRunning)
-                Text("Your Mac stays awake and unlocked after you close the lid, so Aurafall can keep working for your phone. The screen goes black, and your Mac locks as soon as someone opens the lid or touches it.")
+                Text("With the lid closed, your Mac stays awake and unlocked behind a black screen, so Aurafall can keep working for your phone. It can't use your apps on a locked Mac, and yours locks as soon as someone opens the lid or touches it.")
                     .font(.caption).foregroundStyle(.secondary)
                 if away.phase == .here { AwayHint(away: away) }
                 if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
@@ -133,7 +133,7 @@ struct AwaySign: View {
             .modifier(AwayChip())
         } else if let ended = away.ended, ended != seen, ended.why.isNews {
             HStack(spacing: 6) {
-                Text("Away mode ended at \(ended.at.formatted(date: .omitted, time: .shortened)) because \(ended.why.text).")
+                Text("Away mode ended at \(ended.at.formatted(date: .omitted, time: .shortened)) because \(ended.why.text).\(ended.locked ? " Your Mac was locked then, so Aurafall couldn't use your apps." : "")")
                 Button { seen = ended } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }.help("Clear").accessibilityLabel("Clear")
             }
             .modifier(AwayChip())
@@ -150,7 +150,7 @@ private struct AwayChip: ViewModifier {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .frame(maxWidth: 290)
-            .glassEffect(.regular, in: .capsule)
+            .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }
 }
 

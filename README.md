@@ -60,6 +60,7 @@ On first launch, click **Grant** next to Accessibility and Screen Recording. A s
 | Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd> |
 | Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic |
 | Talk without touching it | Say "Hi Jarvis" to bring it up and "bye" to put it away. Off at first; switch it on and pick a name in **Settings › General › Wake by name** |
+| Leave it running while you're out | Right-click the Dock icon and pick **Leave it running**, then close the lid. Limits, and a test for your own MacBook, are in **Settings › Away** |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |
 | Keep a note on the screen longer | Rest the mouse on it |
@@ -83,6 +84,7 @@ Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <k
 - **Screenshots go to Claude.** Most requests include one, so close anything private first.
 - **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
 - **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it starts with a greeting and the name. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name.
+- **Away mode leaves your Mac unlocked with the lid closed,** behind a black screen, because Aurafall can't use a locked Mac. It locks when someone opens the lid or touches it, and no password is stored. Don't put your Mac in a bag while it's on: it keeps running.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
 - Memory and settings stay on your Mac. Usage counts toward your Claude plan, and toward your ChatGPT plan if you use Codex.
 

@@ -214,7 +214,7 @@ enum QuickRoute: Equatable {
         case .away(let on):
             guard on else { Away.shared.end(); return "Away mode is off." }
             try Away.shared.start()
-            return "Away mode is on. Close the lid when you go."
+            return "Away mode is on. Close the lid when you go. Your Mac stays unlocked for Aurafall until someone touches it."
         }
     }
 

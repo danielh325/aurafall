@@ -71,7 +71,7 @@ final class Away: ObservableObject {
     func start() throws {
         if isOn { return }
         guard phase == .off else { throw ToolError.failed("The Mac is being locked. Sign in, then turn away mode on again.") }
-        if hw.isLocked() { throw ToolError.failed("The Mac is locked, and away mode can't unlock it. Sign in first.") }
+        if hw.isLocked() { throw ToolError.failed("Your Mac is locked, so Aurafall can't use your apps. Sign in on it first, then turn on away mode.") }
         if let problem = hw.cannotLock() { throw ToolError.failed(problem) }
         until = hw.now().addingTimeInterval(settings.awayHours * 3600)
         switch limit() {
@@ -214,6 +214,7 @@ final class Away: ObservableObject {
         if event == .displays { cover(phase == .stuck ? .help : .blocking) }
         guard phase == .stuck else { return }
         _ = hw.holdAwake(false)   // at a desk this only works once the Mac has left it
+        _ = hw.watchdog(.gone(owedBrightness))   // it goes on trying if the app dies now
         guard event == .tick else { return }
         hw.lock()
         if hw.lidClosed(), !hw.docked() { hw.sleepMac() }
@@ -227,7 +228,8 @@ final class Away: ObservableObject {
         (phase, ended, leaving) = (.off, outcome, nil)
         putBack()
         sleeping = Task {
-            for _ in 0..<Self.sleepTries where phase == .off && !Task.isCancelled && hw.lidClosed() && !hw.docked() {
+            for _ in 0..<Self.sleepTries {
+                guard phase == .off, !Task.isCancelled, hw.lidClosed(), !hw.docked() else { return }
                 hw.sleepMac()
                 await hw.wait(Self.sleepTryEvery)
             }
