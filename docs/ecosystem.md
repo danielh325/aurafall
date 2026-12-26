@@ -56,6 +56,7 @@ State is always complete, so a missed event never matters. `seq` only ever rises
 
 Rules
 - The same `X-Request-ID` never runs twice: the first answer is returned again (kept for 10 minutes). Phones retry with the same ID until they get an answer, for up to 2 minutes, then ask the user.
+- On an Android phone, the page first offers to hand the code to the app, with `aurafall://pair?host=<host>&code=<code>`.
 - The pairing link is `https://<host>/#pair=<code>`: 10 letters and digits, valid 5 minutes, once, gone after 5 wrong tries. The Mac keeps only a SHA-256 of each device token.
 - For a request from a phone, `confirm_action` waits for a yes from the phone or the Mac, up to 2 minutes, then counts as no. It never goes ahead by itself.
   Saying or typing a plain "yes" or "no" answers it too; anything else counts as no and is then done as a new request.

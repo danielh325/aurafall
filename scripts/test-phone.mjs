@@ -48,7 +48,7 @@ async function phone(words, options = {}) {
   const text = id => page.locator(`#${id}`).textContent()
   const until = (id, pattern, timeout = 15000) => page.waitForFunction(([id, source]) => new RegExp(source, "i").test(document.getElementById(id)?.textContent ?? ""), [id, pattern.source], { timeout })
   const type = async words => { await page.fill("#text", words); await page.press("#text", "Enter") }
-  return { browser, context, page, problems, press, text, until, type, pair: async () => { await page.goto(`${base}/#pair=${await mac("code")}`); await page.waitForSelector("#talking", { state: "visible" }); await until("doing", /ready/) } }
+  return { browser, context, page, problems, press, text, until, type, pair: async () => { await page.goto(`${base}/#pair=${await mac("code")}`); await page.click("#pair-form button"); await page.waitForSelector("#talking", { state: "visible" }); await until("doing", /ready/) } }
 }
 
 let picture = 0
@@ -74,6 +74,10 @@ await page.click("#pair-form button")
 await one.until("pair-problem", /wrong or too old/)
 await page.route("**/v1/pair", route => route.abort())   // out of reach: the code stays, so one more tap is enough
 await page.goto(`${base}/#pair=${await mac("code")}`)
+await page.waitForSelector("#open-app", { state: "visible" })   // the app gets the first chance to use the code
+assert.match(await page.getAttribute("#open-app", "href"), /^aurafall:\/\/pair\?host=127\.0\.0\.1:\d+&code=[a-z0-9]{10}$/)
+await shoot(page, "android")
+await page.click("#pair-form button")
 await one.until("pair-problem", /can.t reach your mac/)
 await page.unroute("**/v1/pair")
 await page.click("#pair-form button")
@@ -238,6 +242,7 @@ step("removed phones are out")
 const three = await phone("Hello.", iPhone)
 await three.page.goto(`${base}/#pair=${await mac("code")}`)
 await three.page.waitForSelector("#install", { state: "visible" })
+assert.ok(await three.page.isHidden("#open-app"))
 await shoot(three.page, "iphone")
 await three.page.click("#pair-form button")
 await three.page.waitForSelector("#talking", { state: "visible" })
