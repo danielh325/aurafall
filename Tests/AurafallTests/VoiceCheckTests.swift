@@ -66,6 +66,21 @@ private func emptyFolder() -> URL { FileManager.default.temporaryDirectory.appen
     #expect(check.verdict(on: voice(0.15, side: 2), lasting: 1) == .tooShort)
 }
 
+extension SharedAgentTests {
+    /// People talking in the room mustn't wipe the answer the owner is reading.
+    @MainActor @Test func turningSomeoneAwayKeepsTheAnswer() {
+        let session = Session.shared, check = VoiceCheck(folder: emptyFolder()), answer = "It's 12 degrees."
+        defer { session.reply = nil }
+        session.reply = answer
+        check.turnedAway()
+        #expect(session.reply == answer)   // once, and nothing like the owner: just noise
+        for _ in 0..<2 {
+            check.turnedAway()
+            #expect(session.reply == VoiceCheck.unsure + "\n\n" + answer)
+        }
+    }
+}
+
 @MainActor @Test func aSentenceEndsWithAPause() async throws {
     let tap = AudioTap(), format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
     let feeding = Task {
@@ -100,7 +115,7 @@ private let sentences = ["The morning train was late again, so we walked along t
                          "My neighbor's dog always barks when the mail arrives.", "She found an old photo of the harbor in a blue box.",
                          "Could you tell me which bus goes to the museum?", "Fresh bread, green apples and a little cheese would be perfect."]
 
-/// How often is the owner turned away, and how often does a stranger get through? Real people reading aloud, none of whom were used to choose the limits.
+/// How often is the owner turned away, and how often does a stranger get through? Real people reading aloud; none of the owners were used to choose the limits.
 /// AURAFALL_SPEECH: folders of LibriSpeech speakers (openslr.org/12, CC BY 4.0), first the owners', then more strangers'.
 /// Opt-in: AURAFALL_E2E=1 AURAFALL_VOICE_MODEL=… AURAFALL_SPEECH=…/test-clean,…/dev-clean swift test --filter e2eTellsRealPeopleApart
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_SPEECH"] != nil))
@@ -215,31 +230,26 @@ func e2eOnlyTheOwnerIsObeyed() async throws {
     }
     func shown(_ time: Double?) -> String { time.map { String(format: "%+.2f", $0) } ?? "never" }
     func requests() -> Int { session.transcript.filter { $0.hasPrefix("You:") }.count }
-    let owner = "Samantha", other = "Daniel", long = "make the text on this page bigger"
+    // Most of the Mac's voices sound too much like each other; this one is clearly somebody else.
+    let owner = "Samantha", other = "Grandpa (English (US))", long = "make the text on this page bigger"
     try await check.learn(sentences.map { try spoken($0, by: owner) }, microphone: "Mac")
     for isOn in [false, true] {
         settings.onlyMyVoice = isOn
-        var did: [String: Double?] = [:]
-        for speaker in [other, owner] {
-            let name = speaker == owner ? "owner" : "other"
-            did["\(name): hi"] = try await say("Hi Jarvis", by: speaker) { session.micOn }
-            if speaker == other { if session.micOn { voice.stop() }; continue }
-            for who in [owner, other] {
-                let name = who == owner ? "owner" : "other"
-                for words in [long, "open Cursor and scroll down", "scroll down"] {
-                    let (log, sent) = (mac.log.count, requests())
-                    did["\(name): \(words)"] = try await say(words, by: who) { mac.log.count > log || requests() > sent }
-                    if !session.isFree { Agent.shared.interrupt(); session.phase = .idle }
-                    if who == other, isOn { #expect(mac.log.count == log && requests() == sent) }
-                }
-                if who == other { print("OWNER message \(session.reply ?? "none")"); #expect((session.reply == VoiceCheck.unsure) == isOn) }
+        var did = ["owner: hi": try await say("Hi Jarvis", by: owner) { session.micOn }]
+        for (name, speaker) in [("owner", owner), ("other", other)] {
+            for words in [long, "open Cursor and scroll down", "scroll down"] {
+                let (log, sent) = (mac.log.count, requests())
+                did["\(name): \(words)"] = try await say(words, by: speaker) { mac.log.count > log || requests() > sent }
+                if !session.isFree { Agent.shared.interrupt(); session.phase = .idle }
             }
-            session.phase = .thinking
-            did["other: stop"] = try await say("stop", by: other) { session.phase == .idle }
         }
-        print("OWNER only my voice \(isOn):", did.sorted { $0.key < $1.key }.map { "\($0.key) \(shown($0.value))" }.joined(separator: ", "))
-        #expect(did.filter { $0.key.hasPrefix("owner") || $0.key.hasSuffix("stop") }.allSatisfy { $0.value != nil })
+        #expect((session.reply?.hasPrefix(VoiceCheck.unsure) == true) == isOn)
+        session.phase = .thinking
+        did["other: stop"] = try await say("stop", by: other) { session.phase == .idle }
+        did["other: hi"] = try await say("Hi Jarvis", by: other) { session.micOn }
         if session.micOn { voice.stop() }
+        print("OWNER only my voice \(isOn):", did.sorted { $0.key < $1.key }.map { "\($0.key) \(shown($0.value))" }.joined(separator: ", "))
+        for (what, at) in did { #expect((at == nil) == (isOn && what.hasPrefix("other") && what != "other: stop"), "\(what)") }
     }
 }
 

@@ -152,11 +152,11 @@ final class VoiceCheck: ObservableObject {
     /// Someone was ignored. Says so if it may have been the owner after all: it was close, or the second time in a row.
     /// `quietly`: the bar isn't there yet, and shouldn't come up for just anybody.
     func turnedAway(quietly: Bool = false) {
-        let isAgain = Date().timeIntervalSince(turnedAwayAt) < 30
+        let session = Session.shared, shown = session.visibleReply ?? "", isAgain = Date().timeIntervalSince(turnedAwayAt) < 30
         turnedAwayAt = Date()
         guard isAgain || isClose && !quietly else { return }
         BarController.shared.reveal()
-        if case .asking(let question) = Session.shared.phase { Session.shared.reply = Self.unsure + "\n\n" + question } else { Session.shared.reply = Self.unsure }
+        if !shown.hasPrefix(Self.unsure) { session.reply = Self.unsure + (shown.isEmpty ? "" : "\n\n" + shown) }   // an answer or a question still on screen stays below
     }
     static let unsure = "I wasn't sure that was you, so I did nothing. Say it again, or type it. If this keeps happening, record your voice again in Settings › My voice."
 
@@ -167,9 +167,9 @@ final class VoiceCheck: ObservableObject {
         guard await load(), let model else { throw ToolError.failed("Couldn't get the voice model. Check your internet connection and try again.") }
         var each: [[Float]] = []
         for sentence in sentences { each.append(try await Self.numbers(of: await Self.speech(in: sentence), model)) }
-        let average = Self.unit(each.dropFirst().reduce(each[0]) { zip($0, $1).map(+) })
+        let average = Self.unit(each.reduce([Float](repeating: 0, count: CampPlusEmbedder.embeddingDim)) { zip($0, $1).map(+) })
         // Of the 40 people's own sentences none was this far off; with one by somebody else among them, 93% were.
-        guard each.allSatisfy({ CampPlusEmbedder.cosine($0, average) >= 0.5 }) else {
+        guard !each.isEmpty, each.allSatisfy({ CampPlusEmbedder.cosine($0, average) >= 0.5 }) else {
             throw ToolError.failed("Your sentences sounded too different from each other. Is someone else talking, or is it noisy? Please record them again.")
         }
         let new = Profile(microphone: microphone, numbers: average)

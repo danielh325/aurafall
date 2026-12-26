@@ -42,6 +42,7 @@ struct VoiceCheckSettings: View {
         case .failed:
             HStack {
                 note("Couldn't get ready, so Aurafall listens to everyone. Check your internet connection.")
+                Spacer()
                 Button("Try again") { Task { await check.load() } }
             }
         case .idle, .loading:
