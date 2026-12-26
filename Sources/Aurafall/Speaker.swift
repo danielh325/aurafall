@@ -10,17 +10,20 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
     private var current: AVSpeechUtterance?
     private var playback: Task<Void, Never>?
+    var isSpeaking: Bool { current != nil || playback != nil }
 
     override private init() {
         super.init()
         synthesizer.delegate = self
     }
 
-    func say(_ text: String?) {
-        guard AppSettings.shared.speakReplies, let text = text?.plainText, !text.isEmpty else { return }
+    /// `here` is for the Mac itself, even if a phone asked last.
+    func say(_ text: String?, here: Bool = false) {
+        if !here, PhoneLink.shared.origin != nil { return PhoneLink.shared.say(text) }
+        guard AppSettings.shared.speakReplies, !Away.isUserGone(), let text = text?.plainText, !text.isEmpty else { return }
         if Session.shared.micOn, !Session.shared.input.isEmpty { return }   // never talk over the user
         stop()
-        // shortcut: the mic is deaf while Aurafall talks, so "stop" can't be said over it; add echo cancellation if replies get long.
+        // shortcut: the mic is deaf while Aurafall talks, so "stop" can't be said over it. Listening anyway finds it at most 7 times in 12; that needs echo cancellation.
         Voice.shared.setMuted(true)
         guard let voice = NaturalVoice.id(chosen: AppSettings.shared.voiceID), NaturalVoice.shared.state == .ready else { return speakWithMacVoice(text) }
         playback = Task {
@@ -47,7 +50,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
-        guard current != nil || playback != nil else { return }
+        guard isSpeaking else { return }
         playback?.cancel()
         playback = nil
         current = nil

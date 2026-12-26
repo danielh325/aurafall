@@ -11,26 +11,9 @@ enum Phase: Equatable {
     case error(String)
 }
 
-struct Annotation: Identifiable, Equatable {
-    enum Kind: String { case circle, rect, arrow, underline, dot }
-    let id = UUID()
-    var kind: Kind
-    var rect: CGRect          // global CG points (top-left origin)
-    var arrowFrom: CGPoint?   // for arrows
-    var label: String?
-    var color: Color
-}
-
 struct ClickRipple: Identifiable, Equatable {
     let id = UUID()
     var at: CGPoint           // global CG points
-}
-
-struct FloatingText: Identifiable, Equatable {
-    let id = UUID()
-    var text: String
-    var at: CGPoint?          // global CG points; nil = under the bar
-    var size: CGFloat = 14
 }
 
 /// Single source of truth for one assistant session, observed by the bar and overlay.
@@ -42,15 +25,17 @@ final class Session: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var ripples: [ClickRipple] = []
     @Published var input = ""
-    @Published var reply: String?                   // latest on-screen text reply
+    @Published var reply: String? { didSet { startReading() } }   // the latest, kept after it has gone from the screen
     @Published var replySize: CGFloat = 14
     @Published var transcript: [String] = []        // short log of what it did
-    @Published var annotations: [Annotation] = []
-    @Published var floatingTexts: [FloatingText] = []
+    @Published private(set) var annotations: [Annotation] = []
+    @Published private(set) var replyIsRead = false
     @Published var confirmRemaining: Double = 0
+    private(set) var confirmLimit: Double = 0, confirmNeedsYes = false, confirmID: UUID?
     @Published var micOn = false
     @Published var startedEarly = false             // Claude has a head start, but the user may still be talking
-    @Published var hoveredOverlayItem: UUID?        // annotation/floating text showing its × button
+    @Published var hoveredOverlayItem: UUID?        // the text box showing its × button
+    var isPointerOnBar = false
 
     private var askContinuation: CheckedContinuation<String, Never>?
     private var confirmContinuation: CheckedContinuation<Bool, Never>?
@@ -82,8 +67,15 @@ final class Session: ObservableObject {
         submit(text)
     }
 
-    func submit(_ text: String) {
+    /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
+    func submit(_ text: String, from phone: UUID? = nil) {
+        if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
+        PhoneLink.shared.origin = phone
+        if obeyStop(text) { return }
+        if Voice.isGoodbye(text) { return leave() }
+        if learnTaste(text) { return }
         Speaker.shared.stop()
+        lastRequest = Date()
         ComputerControl.shared.requestWasSent()
         if isOpen { BarController.shared.releaseFocus() }   // typed or spoken, what follows must reach the user's app
         if let c = askContinuation {
@@ -92,6 +84,7 @@ final class Session: ObservableObject {
             c.resume(returning: text)
             return
         }
+        dismiss { _ in true }
         reply = nil
         if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
@@ -114,7 +107,7 @@ final class Session: ObservableObject {
 
     /// Gives Claude a head start on what the user has probably finished saying.
     func startEarly(_ text: String) {
-        guard isFree, !isInstant(text), !Voice.isStopCommand(text) else { return }
+        guard isFree, !isInstant(text) else { return }
         Agent.shared.startEarly(text)
     }
 
@@ -126,7 +119,7 @@ final class Session: ObservableObject {
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { quickRoutes(text) != nil || (isFree && Routine.find(text) != nil) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || quickRoutes(text) != nil || (isFree && Routine.find(text) != nil) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -166,7 +159,7 @@ final class Session: ObservableObject {
         Agent.record("User: \(text)")
         Agent.record("Aurafall: \(outcome)")
         Agent.shared.note("\"\(text)\" → \(outcome)")
-        if spoken { Speaker.shared.say(outcome) }
+        if spoken || PhoneLink.shared.origin != nil { Speaker.shared.say(outcome) }   // on the phone nobody sees it happen
     }
 
     /// For "again" and "a little more", which only make sense just after a scroll.
@@ -185,7 +178,9 @@ final class Session: ObservableObject {
                     done.append(try await step.run())
                     if case .openURL = step, step != steps.last { await AppControl.waitUntil(1.5) { Browser.isFront } }
                 }
-                finish(text, done.joined(separator: " "), spoken: steps.contains(where: \.isSpoken))
+                let isSpoken = steps.contains(where: \.isSpoken), brief = Teaching.Brief(rawValue: AppSettings.shared.briefReplies) ?? .full
+                finish(text, done.joined(separator: " "), spoken: isSpoken && brief == .full)
+                if isSpoken, brief == .done, PhoneLink.shared.origin == nil { Speaker.shared.say("Done.") }
             } catch ToolError.failed(let why) where steps[done.count].claudeCanRetry {
                 guard case .acting = phase else { return }   // stopped meanwhile
                 Agent.shared.note("tried shortcuts for the next request. Done: \(done.isEmpty ? "nothing" : done.joined(separator: " ")) Then: \(why)")
@@ -200,6 +195,46 @@ final class Session: ObservableObject {
         }
     }
 
+    /// Something is under way that "stop" can end, if only a question, a check of the last result or background agents.
+    private var isBusy: Bool { !isFree || Agent.shared.isChecking || !AgentJobs.shared.running.isEmpty }
+
+    /// "No, that's wrong. Stop." counts too, but only while there is something to stop.
+    func asksToStop(_ text: String) -> Bool {
+        let lastSentence = text.split { ".!?".contains($0) }.last.map(String.init) ?? ""
+        return Voice.isStopCommand(text) || (isBusy && Voice.isStopCommand(lastSentence))
+    }
+
+    /// Never leaves "stop" to Claude, which would take it for the next request.
+    private func obeyStop(_ text: String) -> Bool {
+        guard asksToStop(text) else { return false }
+        Agent.shared.cancelEarly()
+        if isBusy { AgentJobs.shared.cancelAll(); stop() } else { Speaker.shared.stop() }
+        return true
+    }
+
+    /// "Too long", right after a reply. Kept at once, without Claude.
+    private func learnTaste(_ text: String) -> Bool {
+        guard isTasteComment(text), let asked = transcript.last(where: { $0.hasPrefix("You: ") })?.dropFirst(5), let told = reply else { return false }
+        Agent.shared.cancelEarly()
+        Teaching.shared.correct(text, request: String(asked), reply: told)
+        reply = "Got it."
+        Speaker.shared.say(reply)
+        return true
+    }
+    private func isTasteComment(_ text: String) -> Bool { isFree && reply?.isEmpty == false && transcript.contains { $0.hasPrefix("You: ") } && Teaching.isCorrection(text) }
+
+    /// "Bye" puts the bar away and ends the listening. Work under way carries on, but nothing that still needed the user's word.
+    func leave() {
+        switch phase {
+        case .asking, .confirming: return stop()
+        default: break
+        }
+        Voice.shared.stop()
+        Speaker.shared.stop()
+        if !isWorking { isOpen = false }   // Esc Esc still stops what is under way
+        BarController.shared.hide()
+    }
+
     /// Stops everything immediately: agent, pending prompts, overlays.
     func stop() {
         if isWorking { AgentJobs.shared.cancelAll() }   // stopping mid-task means everything; just closing the bar doesn't
@@ -208,8 +243,7 @@ final class Session: ObservableObject {
         Speaker.shared.stop()
         resolveConfirm(false)
         if let c = askContinuation { askContinuation = nil; c.resume(returning: "[The user stopped the session.]") }
-        annotations = []
-        floatingTexts = []
+        dismiss { _ in true }
         phase = .idle
         isOpen = false
         BarController.shared.hide()
@@ -221,15 +255,22 @@ final class Session: ObservableObject {
         reply = question
         phase = .asking(question)
         Speaker.shared.say(question)
+        BarController.shared.reveal()
         BarController.shared.focusInput()
         return await withCheckedContinuation { askContinuation = $0 }
     }
 
     /// Shows a countdown; resolves true when it elapses or the user taps Continue, false on Cancel.
+    /// Whoever asked by phone may not be looking, and nobody is once the user has left, so then it takes a yes, and no answer is a no.
     func confirm(_ description: String, seconds: Double) async -> Bool {
+        resolveConfirm(false)   // only one at a time
+        let needsYes = PhoneLink.shared.origin != nil || Away.isUserGone(), seconds = needsYes ? PhoneLink.confirmSeconds : seconds
+        (confirmLimit, confirmNeedsYes, confirmID) = (seconds, needsYes, UUID())
         phase = .confirming(description)
         confirmRemaining = seconds
-        Hotkey.shared.setTabCaptured(true)
+        if needsYes { Speaker.shared.say("Should I go ahead? \(description)") }
+        BarController.shared.reveal()   // it goes ahead by itself, so the user has to see it
+        if !needsYes { Hotkey.shared.setTabCaptured(true) }   // two minutes is long enough to press Tab for something else
         confirmTask?.cancel()
         confirmTask = Task { [weak self] in
             while let self, self.confirmRemaining > 0 {
@@ -237,7 +278,7 @@ final class Session: ObservableObject {
                 if Task.isCancelled { return }
                 self.confirmRemaining = max(0, self.confirmRemaining - 0.1)
             }
-            self?.resolveConfirm(true)
+            self?.resolveConfirm(!needsYes && !Away.isUserGone())
         }
         return await withCheckedContinuation { confirmContinuation = $0 }
     }
@@ -246,15 +287,92 @@ final class Session: ObservableObject {
         confirmTask?.cancel()
         Hotkey.shared.setTabCaptured(false)
         guard let c = confirmContinuation else { return }
-        confirmContinuation = nil
+        (confirmContinuation, confirmID) = (nil, nil)
+        PhoneLink.shared.questionIsOver()
         phase = approved ? .acting("Continuing") : .thinking
         c.resume(returning: approved)
     }
 
-    func removeOverlayItem(_ id: UUID) {
-        annotations.removeAll { $0.id == id }
-        floatingTexts.removeAll { $0.id == id }
+    // MARK: Text that goes away once it has been read
+
+    /// What the bar shows: the last reply, unless it has been read or a box on the screen says it already.
+    var visibleReply: String? { replyIsRead || reply?.isEmpty != false || annotations.contains { $0.text == reply } ? nil : reply }
+
+    private var reading: Task<Void, Never>?
+    private var lastRequest = Date()
+    private var frontApp: pid_t?
+    static var readingTime = Pointing.readingTime
+    static var find: (Annotation) -> CGRect? = { a in a.element.flatMap { AX.visibleFrame($0, in: a.around) } }
+    private static let afterSpeech = 1.5, awayAfter: TimeInterval = 60
+
+    func point(at new: Annotation) {
+        var new = new
+        new.fontSize = replySize
+        new.box.size = Pointing.size(of: new)
+        // Not under the mouse either, or the box would catch the user's next click.
+        let mouse = CGEvent(source: nil)?.location ?? .zero
+        annotations = Pointing.arrange(annotations + [new], avoiding: [BarController.shared.frame, CGRect(x: mouse.x - 20, y: mouse.y - 20, width: 40, height: 40)])
+        frontApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        startReading()
+    }
+
+    /// Takes drawings away. What they said counts as read, so it doesn't turn up under the bar instead.
+    func dismiss(_ isGone: (Annotation) -> Bool) {
+        let left = annotations.filter { !isGone($0) }
+        guard left.count < annotations.count else { return }
+        if annotations.contains(where: { $0.text == reply }), !left.contains(where: { $0.text == reply }) { replyIsRead = true }
+        annotations = left
         hoveredOverlayItem = nil
+    }
+
+    /// Shows what there is to read, and takes it all away after the time that needs. Also brings back the last reply.
+    func startReading() {
+        reading?.cancel()
+        if replyIsRead { replyIsRead = false }
+        guard reply?.isEmpty == false || !annotations.isEmpty else { return }
+        let texts = Set([reply] + annotations.map(\.text)).compactMap { $0 }
+        reading = Task {
+            var left = Self.readingTime(texts.joined(separator: " "))
+            while left > 0 || Speaker.shared.isSpeaking {
+                let tick = annotations.isEmpty ? 0.5 : 0.1   // often enough to follow a page that scrolls
+                try? await Task.sleep(for: .seconds(tick))
+                if Task.isCancelled { return }
+                followTargets()
+                if canBeRead { left -= tick }
+                if Speaker.shared.isSpeaking { left = max(left, Self.afterSpeech) }
+            }
+            dismiss { _ in true }
+            replyIsRead = true
+        }
+    }
+
+    /// The clock stands still while there is more to come, while the mouse rests on the text and while nobody is there.
+    private var canBeRead: Bool {
+        isFree && !isPointerOnBar && hoveredOverlayItem == nil && !NSWorkspace.shared.isVoiceOverEnabled
+            && Date().timeIntervalSince(max(lastRequest, ComputerControl.shared.lastHumanInput)) < Self.awayAfter
+    }
+
+    /// Drawings move along when a page scrolls or a window moves, and go when what they show is gone.
+    private func followTargets() {
+        guard !annotations.isEmpty else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if front != frontApp {   // the user went to another app
+            frontApp = front
+            dismiss { a in a.element.map(AX.pid) != front }
+        }
+        var gone: Set<UUID> = []
+        let moved = annotations.map { a -> Annotation in
+            guard a.element != nil else { return a }
+            guard let now = Self.find(a) else { gone.insert(a.id); return a }
+            var a = a
+            a.box = a.box.offsetBy(dx: now.minX - a.target.minX, dy: now.minY - a.target.minY)
+            a.target = now
+            return a
+        }
+        if !gone.isEmpty { return dismiss { gone.contains($0.id) } }
+        guard moved != annotations else { return }
+        let fits = moved.allSatisfy { a in !a.needsPlace || Pointing.screens.contains { $0.free.contains(a.box) } }
+        annotations = fits ? moved : Pointing.arrange(moved, avoiding: [BarController.shared.frame])
     }
 
     func log(_ line: String) {

@@ -39,6 +39,14 @@ actor Parakeet {
         return model != nil
     }
 
+    /// For someone who is waiting: true as soon as the model is ready, false if it isn't after this many seconds.
+    func isLoaded(within seconds: TimeInterval) async -> Bool {
+        if model == nil { Task { await load() } }
+        let deadline = Date() + seconds
+        while model == nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        return model != nil
+    }
+
     /// 16 kHz mono float samples in, text out. nil means use the fallback transcript, as while the model is still loading.
     func transcribe(_ recording: [Float]) async -> String? {
         guard let model else {
@@ -49,7 +57,7 @@ actor Parakeet {
         guard !samples.isEmpty else { return nil }
         do {
             let text = try await Self.text(samples + [Float](repeating: 0, count: max(0, Self.shortest - samples.count)), model)
-            return text.isEmpty ? nil : text
+            return text.isEmpty ? nil : HeardNames.correct(text)
         } catch {
             NSLog("Aurafall voice: Parakeet error: \(error)")
             return nil

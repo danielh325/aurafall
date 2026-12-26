@@ -7,7 +7,11 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+            VoiceCheckSettings().tabItem { Label("My voice", systemImage: "person.wave.2") }
+            TeachingSettings().tabItem { Label("Teach", systemImage: "graduationcap") }
             AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }
+            PhoneSettings().tabItem { Label("Phone", systemImage: "iphone") }
+            AwaySettings().tabItem { Label("Away", systemImage: "figure.walk") }
             PermissionsView().padding().tabItem { Label("Permissions", systemImage: "lock.shield") }
             UsageView().tabItem { Label("Usage", systemImage: "chart.bar") }
         }
@@ -38,6 +42,14 @@ struct GeneralSettings: View {
                 Stepper("\(Int(settings.confirmSeconds)) s before sending or deleting", value: $settings.confirmSeconds, in: 2...15)
             }
             Toggle("Send voice requests automatically when I pause", isOn: $settings.voiceAutoSend)
+            LoginItem()
+            Section("Wake by name") {
+                Toggle("Listen for its name", isOn: $settings.wakeByName)
+                TextField("Name", text: $settings.wakeName, prompt: Text(WakeName.standard)).disabled(!settings.wakeByName)
+                Text("Say “Hi \(settings.wakeName.isEmpty ? WakeName.standard : settings.wakeName)” to open the bar and talk, and “bye” to put it away. The microphone stays on, so macOS shows its orange dot. Until it hears the name, nothing leaves this Mac or is kept.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .onChange(of: settings.wakeByName) { Voice.shared.updateStandby() }
             SpeechSettings()
             Section("Custom instructions") {
                 TextEditor(text: $settings.customInstructions)
@@ -80,7 +92,7 @@ struct SpeechSettings: View {
                 ForEach(voices, id: \.identifier) { Text(Speaker.label($0)).tag($0.identifier) }
             }
             .disabled(!settings.speakReplies)
-            Button("Hear a sample") { Speaker.shared.say("I replied to Sam and moved the meeting to three thirty.") }
+            Button("Hear a sample") { Speaker.shared.say("I replied to Sam and moved the meeting to three thirty.", here: true) }
                 .disabled(!settings.speakReplies)
             if natural.state == .loading {
                 Text("Getting the natural voice ready. The first time downloads about 150 MB; until then replies use the Mac's voice.")

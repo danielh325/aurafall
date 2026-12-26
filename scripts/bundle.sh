@@ -10,6 +10,7 @@ cp "$BIN" "$APP/Contents/MacOS/Aurafall"
 
 ICONSET=$(mktemp -d)/Aurafall.iconset && mkdir -p "$ICONSET"
 cp Assets/Logo.png "$APP/Contents/Resources/Logo.png"
+cp -R Phone "$APP/Contents/Resources/Phone"
 cp Assets/Logo.png "$ICONSET/base.png"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$ICONSET/base.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
@@ -32,7 +33,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Aurafall listens when you speak a request.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Aurafall listens when you speak a request, and for its name if you turn that on.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Aurafall turns your speech into requests, on this Mac.</string>
   <key>NSAppleEventsUsageDescription</key><string>Aurafall controls your browser tabs and pages when you ask it to.</string>
   <key>NSScreenCaptureUsageDescription</key><string>Aurafall sees your screen so it can act on it.</string>

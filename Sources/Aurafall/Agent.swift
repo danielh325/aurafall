@@ -14,8 +14,8 @@ final class Agent {
     private var turnStart = Date()
     /// Tokens the last model call read (prompt + history); every later step re-reads all of it.
     private(set) var contextTokens = 0
-    /// Past this, the next task starts in a fresh Claude so old screenshots stop being re-sent.
-    static let contextRecycleTokens = 120_000   // Claude's window is 200k; recycle well before auto-compaction
+    /// Past this, the next task starts in a fresh Claude, as every step reads the whole history again. It takes about 17 requests to get here.
+    static let contextRecycleTokens = 60_000
     /// Closing the bar is a free moment to restart, so there a smaller history is enough reason.
     private static let idleRecycleTokens = 40_000
     static let historyKey = "recentTurns"
@@ -43,6 +43,10 @@ final class Agent {
     with say "Your server is running and open in Chrome." and again true
       several commands: type and wait for each in the same batch; ctrl+c stops a server
       Cursor or VS Code: cmd+p, type_text a file name, press_keys return; cmd+l for the AI chat, type_text, press_keys return
+      ask ChatGPT or Claude in its app: open_app ChatGPT, press_keys cmd+n, type_text the question with everything it needs, press_keys return, with say; \
+    only if a later step needs the answer: wait {until:"answer", seconds:90}. On its site browser_navigate first; a ?q= link isn't sent by itself
+      Claude Code in the terminal: to start it, type_text 'cd ~/code/app && claude "the task"'; if it is already open there, type_text the task, press_keys return. \
+    Escape interrupts it, /clear starts afresh. Its permission questions are the user's to answer: press return only if they said yes
       Slack: cmd+k, type_text the channel or person, press_keys return, type_text the message; confirm_action; press_keys return
       write something: open_app, press_keys cmd+n, type_text with ALL the text including line breaks
       fill a form: click the first field, type_text, press_keys tab, type_text, press_keys tab, type_text
@@ -60,7 +64,7 @@ final class Agent {
     - Never guess a wait: use wait with until, and don't check again what its output already showed. Told to commit or push, do it in one go. What the user tells you to do in an app they name, do in that app.
     - Run commands (tests, git, servers, installs) yourself in the terminal. If the request hangs on a result ("if it fails"), get that result first.
     - Writing or fixing code and questions for other AIs go to start_agents, not to a terminal or chat window, unless the user names one: they run at \
-    the same time in the background. Pass on what you have found out, such as the error. Give each a complete, self-contained task. Start independent jobs together in one call. \
+    the same time in the background. Pass on what you have found out, such as the error. Give each a complete, self-contained task, including preparation such as a new branch. Start independent jobs together in one call. \
     They can take minutes and the user hears when they finish, so reply as soon as they have started. Call agent_results only if the user \
     asked for something more that needs the answers (compare, combine, write them somewhere), after your other work.
     - Use ask_sentient only when the user asks for Sentient (Sentient OS, sometimes heard as "sentinel").
@@ -70,8 +74,9 @@ final class Agent {
     in one short sentence, e.g. "I emailed Sam and moved the meeting to three." Use two sentences (under 30 words) only if the task had several parts. \
     No URLs, file paths or symbols, and don't list the clicks you made. \
     Say it is done only if the latest result shows it; if something is still wrong, fix it or say so.
-    - When teaching or pointing something out, use annotate (circle/arrow + label) and show_text \
-    next to the element instead of clicking for the user. Clear old drawings when they're stale.
+    - When they ask where something is, how to do something here, what something on the screen is or what is wrong, show them: \
+    annotate it with done true, so your answer sits right next to it. Don't click it for them. Several places at once: one annotate \
+    for each in a do_steps with look false, and the short version as say.
     - If you need information only the user has (e.g. what an email should say), call ask_user.
     - ALWAYS call confirm_action right before: sending a message/email/post/comment, submitting a \
     purchase or payment, or permanently deleting files/data. If it returns cancelled, don't do it.
@@ -130,7 +135,10 @@ final class Agent {
         // Mid-turn, a new capture could remap the coordinates Claude is already using, so only look when idle.
         let look = !turnActive
         turnActive = true
-        if warming { warming = false; stopReply() }   // the user is quicker than the warm-up
+        if warming {   // the user is quicker than the warm-up
+            warming = false
+            if hasBegun { stopReply() }   // cancelled before that, Claude would forget the conversation so far too
+        }
         let past = historyOwed ? Self.pastConversation : nil
         let id = turn, target = stdin
         let first = QuickRoute.firstApp(in: text, appNamed: AppControl.installedName), before = glance
@@ -160,6 +168,19 @@ final class Agent {
     }
 
     private var turnActive = false
+    private static let reconnecting = Phase.acting("Reconnecting")
+    /// How often in a row a request may be carried on without reaching Claude. Each time, Claude Code itself tries for one to three minutes.
+    static let offlineLimit = 10
+    private var timesOffline = 0
+
+    private func carryOn() {
+        turnActive = true
+        timesOffline += 1
+        Session.shared.phase = Self.reconnecting
+        do {
+            try stdin?.write(contentsOf: Self.userMessage("[The connection to you broke off. Carry on with the last request from where you were, without mentioning this. The screen may have changed.]", screen: nil))
+        } catch { failToStart(error) }
+    }
 
     // MARK: Replying before the check
 
@@ -389,6 +410,7 @@ final class Agent {
     private static let cacheLife: TimeInterval = 55 * 60   // Claude keeps a conversation ready for an hour
     private var lastReply = Date.distantPast
     private(set) var warming = false
+    private var hasBegun = false   // Claude has said something since it was started
     private var historyOwed = true
 
     /// Starts Claude ahead of the first request and has it read its instructions, so the first request is as quick as later ones.
@@ -412,6 +434,13 @@ final class Agent {
         prewarm()
     }
 
+    /// New instructions need a fresh Claude; getting it ready now keeps the next request quick.
+    func restartWhenIdle() {
+        guard isRunning, !turnActive, early == nil, launchedConfig != currentConfig else { return }   // otherwise `send` does it
+        interrupt()
+        prewarm()
+    }
+
     /// Starts a fresh Claude (prewarmed) once history is large; facts worth keeping go through `remember`.
     func recycleIfLarge() {
         guard contextTokens > Self.contextRecycleTokens else { return }
@@ -420,14 +449,14 @@ final class Agent {
     }
 
     /// Recent requests and replies, replayed into a fresh Claude so stop, recycle or relaunch keeps the thread.
-    static var history: [String] { UserDefaults.standard.stringArray(forKey: historyKey) ?? [] }
+    static var history: [String] { UserDefaults.app.stringArray(forKey: historyKey) ?? [] }
     static func record(_ turn: String) {
-        UserDefaults.standard.set(Array((history + [String(turn.prefix(400))]).suffix(historyLimit)), forKey: historyKey)
+        UserDefaults.app.set(Array((history + [String(turn.prefix(400))]).suffix(historyLimit)), forKey: historyKey)
     }
     private static var pastConversation: String? {
         history.isEmpty ? nil : "[Recent conversation, oldest first. It is context; follow-ups like \"do it again\" refer to it.\n\(history.joined(separator: "\n"))]"
     }
-    static func clearHistory() { UserDefaults.standard.removeObject(forKey: historyKey) }
+    static func clearHistory() { UserDefaults.app.removeObject(forKey: historyKey) }
 
     func interrupt() {
         forgetTurn()
@@ -451,6 +480,7 @@ final class Agent {
         unseenReplies = 0
         beforeReply = true
         droppedEarly = false
+        timesOffline = 0
         headStart = nil
         opening = nil
         historyOwed = true
@@ -459,7 +489,7 @@ final class Agent {
 
     private var launchedConfig = ""
     private var currentConfig: String {
-        AppSettings.shared.speedTier.rawValue + "|" + AppSettings.shared.customInstructions
+        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.customInstructions, Teaching.shared.instructions ?? ""].joined(separator: "|")
     }
 
     private func launch() throws {
@@ -476,6 +506,7 @@ final class Agent {
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
         }
+        if let taste = Teaching.shared.instructions { prompt += "\n\n" + taste }
         if !settings.memory.isEmpty {
             prompt += "\n\nWhat you remembered about the user in earlier sessions:\n\(settings.memory)"
         }
@@ -497,7 +528,11 @@ final class Agent {
             "--system-prompt", prompt,          // replaces Claude Code's coding prompt: ~3k fewer tokens per request
         ]
         p.currentDirectoryURL = Self.workDir
-        p.environment = Self.cliEnvironment.merging(["MCP_TOOL_TIMEOUT": "900000"]) { $1 }   // ask_user / confirm_action wait on the human
+        p.environment = Self.cliEnvironment.merging([
+            "MCP_TOOL_TIMEOUT": "900000", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "900000",   // ask_user / confirm_action wait on the human
+            // When a connection dies, Claude Code would wait three minutes and then ten more. The first limit grows with what there is to upload.
+            "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "30000", "API_TIMEOUT_MS": "30000",
+        ]) { $1 }
 
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         p.standardInput = inPipe; p.standardOutput = outPipe; p.standardError = errPipe
@@ -511,6 +546,7 @@ final class Agent {
         stdin = inPipe.fileHandleForWriting
         lineBuffer = Data()
         stderrTail = ""
+        hasBegun = false
     }
 
     /// Passes on what a pipe delivers until it closes. A closed pipe left in place would call its handler nonstop and keep a CPU core busy.
@@ -548,6 +584,7 @@ final class Agent {
     // MARK: Stream parsing
 
     private func consume(_ data: Data) {
+        hasBegun = true
         lineBuffer.append(data)
         while let nl = lineBuffer.firstIndex(of: 0x0A) {
             let line = lineBuffer[lineBuffer.startIndex..<nl]
@@ -587,12 +624,16 @@ final class Agent {
         case "stream_event":
             guard let ev = e["event"] as? [String: Any] else { return }
             followSteps(ev)
-            if ev["type"] as? String == "message_start" { streamingText = "" }
+            if ev["type"] as? String == "message_start" {
+                streamingText = ""
+                timesOffline = 0
+                if session.phase == Self.reconnecting { session.phase = .thinking }
+            }
             if let delta = ev["delta"] as? [String: Any], delta["type"] as? String == "text_delta", let t = delta["text"] as? String {
                 streamingText += t
                 if told == nil { session.reply = streamingText }
             }
-        case "assistant":
+        case "assistant" where e["error"] == nil:   // an error isn't Claude's reply; it comes with the result too
             if let u = (e["message"] as? [String: Any])?["usage"] as? [String: Any] {
                 contextTokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
                     .compactMap { (u[$0] as? NSNumber)?.intValue }.reduce(0, +)
@@ -623,15 +664,20 @@ final class Agent {
                 recycleIfLarge()
                 return
             }
+            let isOffline = ["no_response", "connection_failed"].contains(e["api_error"] as? String)
+            if isOffline, timesOffline < Self.offlineLimit { return carryOn() }
             if e["is_error"] as? Bool == true {
-                session.phase = .error(e["result"] as? String ?? "error")
-                session.reply = (e["result"] as? String) ?? "Something went wrong."
+                let problem = isOffline ? "I can't reach Claude. Check your internet connection, then ask again." : e["result"] as? String ?? "Something went wrong."
+                session.phase = .error(problem)
+                session.reply = problem
             } else if case .asking = session.phase {} else {
                 session.phase = .idle
             }
             if let r = session.reply, !r.isEmpty { Self.record("Aurafall: \(r)") }
             Speaker.shared.say(session.reply)
             recycleIfLarge()
+        case "system" where e["subtype"] as? String == "api_retry":
+            if told == nil, turnActive { session.phase = Self.reconnecting }
         default:
             break
         }

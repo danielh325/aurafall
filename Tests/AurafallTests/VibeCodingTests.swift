@@ -6,6 +6,8 @@ import Testing
 struct Chain: CustomTestStringConvertible, Sendable {
     let id: String, says: String
     var then: String?
+    /// What was already going on, such as Claude Code waiting for an answer.
+    var given: @MainActor @Sendable (PretendMac) -> Void = { _ in }
     let isDone: @MainActor @Sendable (PretendMac) -> Bool
     var testDescription: String { id }
 
@@ -68,10 +70,12 @@ struct Chain: CustomTestStringConvertible, Sendable {
 /// Real Claude, pretend Mac: is each chain done right, and how long does it take?
 /// Opt-in: AURAFALL_E2E=1 swift test --filter e2eVibeCoding   (AURAFALL_CHAINS=dev-server,docs-note runs only those)
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"), .serialized,
-                 arguments: Chain.all.filter { chain in ProcessInfo.processInfo.environment["AURAFALL_CHAINS"].map { $0.split(separator: ",").contains { $0 == chain.id } } ?? true })
+                 arguments: (Chain.all + Chain.daily + Chain.pointing).filter { chain in ProcessInfo.processInfo.environment["AURAFALL_CHAINS"].map { $0.split(separator: ",").contains { $0 == chain.id } } ?? true })
 func e2eVibeCoding(_ chain: Chain) async throws {
     AppSettings.shared.speakReplies = false
-    let mac = PretendMac(), session = Session.shared, agent = Agent.shared
+    let mac = PretendMac()
+    chain.given(mac)
+    let session = Session.shared, agent = Agent.shared
     Tools.standIn = { await mac.run($0, $1) }
     defer { Tools.standIn = nil; AppSettings.shared.speakReplies = true; agent.interrupt(); Agent.clearHistory() }
     if MCPServer.shared.port == 0 { try MCPServer.shared.start() }
@@ -84,13 +88,11 @@ func e2eVibeCoding(_ chain: Chain) async throws {
     try await Task.sleep(for: .seconds(0.5))
 
     let start = Date()
-    session.phase = .thinking
-    agent.send(chain.says)
+    session.submit(chain.says)
     await AppControl.waitUntil(75) { !session.isWorking }
     if chain.then != nil { await AppControl.waitUntil(20) { !agent.isChecking } }
     if let more = chain.then {
-        session.phase = .thinking
-        agent.send(more)
+        session.submit(more)
         await AppControl.waitUntil(75) { !session.isWorking }
     }
     let replied = Date(), said = session.reply, early = agent.isChecking
@@ -106,6 +108,7 @@ func e2eVibeCoding(_ chain: Chain) async throws {
 
     guard Routine.find(chain.says) != nil else { return }
     let next = PretendMac(), again = Date()
+    chain.given(next)
     Tools.standIn = { await next.run($0, $1) }
     session.submit(chain.says)
     await AppControl.waitUntil(30) { !session.isWorking }

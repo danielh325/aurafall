@@ -14,25 +14,35 @@ final class BarController {
     private var previousApp: NSRunningApplication?
 
     var isVisible: Bool { panel?.isVisible == true }
+    /// Where the bar and its reply are, from the top left like everything on the overlay.
+    var frame: CGRect {
+        guard let panel, panel.isVisible else { return .zero }
+        return WindowLayout.topLeft(panel.frame, primaryHeight: NSScreen.screens.first?.frame.height ?? 0)
+    }
 
     func toggle() {
         isVisible ? hide() : show()
     }
 
-    func show() {
+    /// Shows the bar without taking the keyboard, for when nobody asked for it by hand. Tests have no app to show it in.
+    func reveal() { if NSApp != nil, !isVisible { show(focus: false) } }
+
+    func show(focus: Bool = true) {
         let front = NSWorkspace.shared.frontmostApplication
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApp = front }
         let panel = self.panel ?? makePanel()
         self.panel = panel
         position(panel)
         Session.shared.isOpen = true
+        Session.shared.startReading()   // opening the bar shows the last reply again
         panel.orderFrontRegardless()
         OverlayController.shared.refresh()
-        focusInput()
+        if focus { focusInput() }
         Agent.shared.prewarm()
     }
 
     func hide() {
+        Session.shared.isPointerOnBar = false
         panel?.orderOut(nil)
         OverlayController.shared.refresh()
     }
@@ -141,11 +151,12 @@ struct BarView: View {
             }
             .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
             statusLabel
+            AwaySign()
             if !agents.jobs.isEmpty { AgentChips(agents: agents) }
             if case .confirming(let what) = session.phase {
                 ConfirmCard(description: what)
                     .transition(.move(edge: .top).combined(with: .opacity))
-            } else if let reply = session.reply, !reply.isEmpty {
+            } else if let reply = session.visibleReply {
                 ReplyCard(text: reply, size: session.replySize, isQuestion: { if case .asking = session.phase { true } else { false } }())
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
@@ -153,10 +164,11 @@ struct BarView: View {
         .padding(.vertical, 5)
         .frame(width: BarController.size.width)
         .fixedSize(horizontal: false, vertical: true)
+        .onHover { session.isPointerOnBar = $0 }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { BarController.shared.fit(height: $0.height) }
         .animation(.spring(duration: 0.35), value: session.phase)
         .animation(.spring(duration: 0.35), value: agents.jobs)
-        .animation(.spring(duration: 0.35), value: session.reply)
+        .animation(.spring(duration: 0.35), value: session.visibleReply)
         .onReceive(NotificationCenter.default.publisher(for: .focusBarInput)) { _ in inputFocused = true }
     }
 
@@ -210,16 +222,22 @@ struct BarView: View {
         .transition(.scale.combined(with: .opacity))
     }
 
+    /// Also brings back the last reply once it has gone.
     private var statusLabel: some View {
-        HStack(spacing: 5) {
+        let canReopen = session.replyIsRead && session.reply?.isEmpty == false
+        return HStack(spacing: 5) {
             if session.isWorking { ProgressView().controlSize(.mini) }
             Text(session.statusLabel)
+            if canReopen { Image(systemName: "text.bubble").accessibilityLabel("Show the last reply") }
         }
         .font(.system(size: 10, weight: .medium))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8).padding(.vertical, 3)
         .glassEffect(.regular, in: .capsule)
         .contentTransition(.opacity)
+        .onTapGesture { if canReopen { session.startReading() } }
+        .help(canReopen ? "Show the last reply" : "")
+        .accessibilityAddTraits(canReopen ? .isButton : [])
     }
 
     private var placeholder: String {
@@ -273,10 +291,13 @@ struct ReplyCard: View {
     let text: String
     var size: CGFloat = 12
     var isQuestion = false
+    var step: Int?
+    var width: CGFloat? = 290   // nil: only as wide as the text
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
             if isQuestion { Image(systemName: "questionmark.bubble.fill").foregroundStyle(Brand.coral) }
+            if let step { Image(systemName: "\(step).circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, Brand.ember).font(.system(size: size + 2)) }
             Text(text.plainText)
                 .font(.system(size: size, weight: isQuestion ? .semibold : .regular))
                 .foregroundStyle(settings.replyText)
@@ -284,14 +305,13 @@ struct ReplyCard: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .frame(maxWidth: 290, alignment: .leading)
+        .frame(maxWidth: width, alignment: .leading)
         .glassEffect(settings.replyBackground.map { .regular.tint($0.opacity(0.85)) } ?? .regular, in: .rect(cornerRadius: 14))
     }
 }
 
 struct ConfirmCard: View {
     @EnvironmentObject var session: Session
-    @EnvironmentObject var settings: AppSettings
     let description: String
 
     var body: some View {
@@ -299,7 +319,7 @@ struct ConfirmCard: View {
             HStack(spacing: 8) {
                 ZStack {
                     Circle().stroke(.white.opacity(0.2), lineWidth: 2.5)
-                    Circle().trim(from: 0, to: session.confirmRemaining / max(settings.confirmSeconds, 0.1))
+                    Circle().trim(from: 0, to: session.confirmRemaining / max(session.confirmLimit, 0.1))
                         .stroke(Brand.coral, style: .init(lineWidth: 2.5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     Text("\(Int(session.confirmRemaining.rounded(.up)))").font(.system(size: 9, weight: .bold).monospacedDigit())
@@ -307,13 +327,13 @@ struct ConfirmCard: View {
                 .frame(width: 22, height: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("About to: \(description)").font(.system(size: 12, weight: .semibold))
-                    Text("Continuing automatically · Tab to do it now").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(session.confirmNeedsYes ? "Waiting for a yes, here or on the phone" : "Continuing automatically · Tab to do it now").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
             HStack {
                 Spacer()
                 Button("Cancel") { session.resolveConfirm(false) }.keyboardShortcut(.cancelAction)
-                Button("Continue now") { session.resolveConfirm(true) }.keyboardShortcut(.defaultAction).tint(Brand.ember)
+                Button(session.confirmNeedsYes ? "Continue" : "Continue now") { session.resolveConfirm(true) }.keyboardShortcut(.defaultAction).tint(Brand.ember)
             }
             .buttonStyle(.glass)
             .controlSize(.small)

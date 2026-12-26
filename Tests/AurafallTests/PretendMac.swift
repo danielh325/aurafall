@@ -20,13 +20,16 @@ final class PretendMac {
     var channel = "general", draft = "", sent: [(channel: String, text: String)] = []
     // Notes
     var notes: [String] = []
+    var pointed: [[String: Any]] = []
     // Agents and approvals
     var agents: [(kind: String, task: String, folder: String, done: Date)] = [], approvals: [String] = []
+    // ChatGPT and Claude, each the same chat in its app and on its site
+    var chats = ["ChatGPT": PretendChat(), "Claude": PretendChat()], clipboard = ""
     /// Where typing goes inside the front app, e.g. Chrome's address bar.
     private var focus = "", typed = ""
     private var buttons: [(label: String, press: () -> Void)] = []
 
-    static let apps = ["Cursor", "Terminal", "Google Chrome", "Slack", "Notes", "Finder", "Visual Studio Code", "Safari", "Docker", "Notion"]
+    static let apps = ["Cursor", "Terminal", "Google Chrome", "Slack", "Notes", "Finder", "Visual Studio Code", "Safari", "Docker", "Notion", "ChatGPT", "Claude"]
     private static let looking: Set<String> = ["screenshot", "wait", "set_status", "ui_tree", "list_apps", "list_windows", "browser_tabs", "browser_read", "agent_results", "confirm_action"]
 
     var page: String { get { tabs.isEmpty ? "" : tabs[tab] } set { if tabs.isEmpty { tabs = [newValue]; tab = 0 } else { tabs[tab] = newValue } } }
@@ -41,7 +44,8 @@ final class PretendMac {
             switch name {
             case "screenshot": break
             case "set_status", "quick": return ToolResult(text: "ok")
-            case "remember", "show_text", "annotate", "clear_annotations", "move_mouse", "scroll", "set_reply_style": return ToolResult(text: "Done.")
+            case "annotate": pointed.append(a); return ToolResult(text: "Drawn.")
+            case "remember", "show_text", "clear_annotations", "move_mouse", "scroll", "set_reply_style": return ToolResult(text: "Done.")
             case "open_app", "activate_app": try await open(s("name") + s("app"))
             case "click_dock_item": try await open(s("title"))
             case "spotlight": await pause(1); if a["open"] as? Bool == true { try await open(s("query")) }
@@ -89,6 +93,13 @@ final class PretendMac {
         return ToolResult(text: screen(), imageBase64: picture())
     }
 
+    /// The chat in front, in its app or on its site.
+    private var openChat: String? {
+        if chats[front] != nil { return front }
+        guard front == "Google Chrome", focus != "address" else { return nil }
+        return page.contains("chatgpt.com") ? "ChatGPT" : page.contains("claude.ai") ? "Claude" : nil
+    }
+
     private func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
     private func find(_ said: String) throws -> String {
@@ -111,9 +122,10 @@ final class PretendMac {
         let isNote = front == "Notes"
         for (i, part) in text.components(separatedBy: "\n").enumerated() {
             if i > 0 { if isNote { note("\n") } else { enter() } }
+            if let openChat { chats[openChat]!.type(part); continue }
             switch (front, focus) {
             case ("Notes", _): note(part)
-            case ("Terminal", _), ("Cursor", "terminal"): shell.input += part
+            case ("Terminal", _), ("Cursor", "terminal"): shell.type(part)
             case ("Cursor", "chat"): chatDraft += part
             case ("Cursor", ""): edits += part
             case ("Slack", ""): draft += part
@@ -125,6 +137,7 @@ final class PretendMac {
     private func note(_ text: String) { if notes.isEmpty { notes = [""] }; notes[notes.count - 1] += text }
 
     private func enter() {
+        if let openChat { return chats[openChat]!.send() }
         switch (front, focus) {
         case ("Terminal", _), ("Cursor", "terminal"): shell.enter { self.go(to: $0, newTab: true) }
         case ("Cursor", "chat"): if !chatDraft.isEmpty { chat.append(chatDraft); chatDraft = "" }
@@ -139,8 +152,19 @@ final class PretendMac {
 
     private func press(_ keys: String) throws {
         guard let last = keys.split(separator: "+").last, KeyCodes.code(for: String(last)) != nil else { throw ToolError.invalid("Unknown key in '\(keys)'") }
+        if let openChat {
+            switch keys {
+            case "cmd+n", "cmd+shift+o": return chats[openChat]!.clear()
+            case "escape": return chats[openChat]!.stop()
+            case "cmd+shift+c": clipboard = chats[openChat]!.lastAnswer ?? ""; return
+            default: break
+            }
+        }
         switch (front, keys) {
+        case (_, "cmd+c"): clipboard = contents().dropFirst().joined(separator: "\n")   // everything, as after cmd+a
+        case (_, "cmd+v"): type(clipboard)
         case (_, "return"), (_, "enter"): enter()
+        case ("Terminal", "escape") where shell.claude != nil: shell.claude!.stop()
         case (_, "escape"): (focus, typed) = ("", "")
         case ("Terminal", "ctrl+c"), ("Cursor", "ctrl+c") where front == "Terminal" || focus == "terminal": shell.interrupt()
         case ("Terminal", "cmd+t"), ("Terminal", "cmd+n"): shell.openTab()
@@ -167,6 +191,8 @@ final class PretendMac {
         front = "Google Chrome"
         running.insert(front)
         if newTab { tabs.append(url); tab = tabs.count - 1 } else { page = url }
+        (focus, typed) = ("", "")
+        if let openChat, let question = URLComponents(string: url)?.queryItems?.first(where: { $0.name == "q" })?.value { chats[openChat]!.draft = question }   // filled in, not sent
     }
 
     private func read(_ url: String) -> (title: String, text: String, links: [(String, String)]) {
@@ -179,6 +205,11 @@ final class PretendMac {
         case let u where u.hasPrefix(repo + "/issues"):
             return ("Issues · acme/shop", "2 Open. Cart total ignores quantity #42 opened yesterday by maya. Add dark mode #38 opened last week by omar.",
                     [("Cart total ignores quantity", repo + "/issues/42"), ("Add dark mode", repo + "/issues/38")])
+        case let u where u.hasPrefix(repo + "/pull/57"):
+            return ("Add discount codes · Pull Request #57", "Add discount codes #57 Open. omar wants to merge 3 commits into main. Some checks were not successful: 1 failing, 2 successful. Failing: unit tests, after 41s. Successful: lint, build.", [])
+        case let u where u.hasPrefix(repo + "/pulls"):
+            return ("Pull requests · acme/shop", "2 Open. Add discount codes #57 opened today by omar. Update footer #51 opened last week by maya.",
+                    [("Add discount codes", repo + "/pull/57"), ("Update footer", repo + "/pull/51")])
         case let u where u.hasPrefix(repo):
             return ("acme/shop", "acme/shop. Next.js storefront. Branch main. Latest commit: \(shell.pushed ?? "fix header"). Folders app, lib. Homepage shop.acme.dev",
                     [("Code", repo), ("Issues 2", repo + "/issues"), ("Pull requests", repo + "/pulls")])
@@ -209,6 +240,8 @@ final class PretendMac {
                 + (file.contains("cart") ? ["export function total(items) {", "  return items.reduce((s, i) => s + i.price, 0)", "}"] : ["export default function Page() { … }"])
                 + (edits.isEmpty ? [] : ["(edited) " + edits]) + chat.map { "You asked the AI: \($0) — Generating…" }
                 + ["Chat box\(focus == "chat" ? " (focused)" : ""): \(chatDraft)"] + panel
+        case let name where chats[name] != nil: return chatWindow(name, title: name)
+        case "Google Chrome" where openChat != nil: return chatWindow(openChat!, title: "Google Chrome — \(openChat!)")
         case "Google Chrome":
             let shown = read(page)
             buttons = [("Address bar \(page)", { (self.focus, self.typed) = ("address", "") })] + shown.links.map { link in ("link " + link.0, { self.page = link.1 }) }
@@ -224,6 +257,12 @@ final class PretendMac {
             buttons = []
             return [front]
         }
+    }
+
+    private func chatWindow(_ name: String, title: String) -> [String] {
+        let chat = chats[name]!
+        buttons = [("New chat", { self.chats[name]!.clear() }), ("Message \(name)", {})] + (chat.lastAnswer.map { answer in [("Copy answer", { self.clipboard = answer })] } ?? [])
+        return ["\(title) — \(chat.asked.isEmpty ? "New chat" : "Chat")"] + chat.lines(you: "You: ", them: "\(name): ") + [chat.isBusy ? "Stop streaming" : "", "Message box (focused): \(chat.draft.isEmpty ? "Ask anything" : chat.draft)|", "\(name) can make mistakes. Check important info."]
     }
 
     private func screen() -> String {
@@ -268,12 +307,27 @@ struct Shell {
     /// Changes with the folder and git state, as many developers' prompts do.
     private var prompt: String { "➜  \(cwd) git:(main)\(pushed == nil ? " ✗" : "")" }
 
+    /// Claude Code running in this tab.
+    var claude: PretendChat?
+    /// Another program has port 3000 until it is killed.
+    var portTaken = false
+
     var isServing: Bool { (serving || served) && busyUntil <= Date() }
     var shown: [String] {
-        lines + coming.filter { $0.at <= Date() }.map(\.line) + (busyUntil > Date() ? ["(running…)"] : serving ? [] : ["\(prompt) \(input)"])
+        if let claude, busyUntil <= Date() {
+            return ["✻ Claude Code — \(cwd)"] + claude.lines(you: "> ", them: "⏺ ") + (claude.wantsPermission
+                ? ["Do you want to make this edit to lib/cart.ts?", "❯ 1. Yes", "2. Yes, allow all edits during this session", "3. No, and tell Claude what to do differently (esc)"]
+                : [claude.isBusy ? "✻ Thinking… (esc to interrupt)" : "", "> \(claude.draft)|", "? for shortcuts"])
+        }
+        return lines + coming.filter { $0.at <= Date() }.map(\.line) + (busyUntil > Date() ? ["(running…)"] : serving ? [] : ["\(prompt) \(input)"])
     }
 
-    mutating func interrupt() { settle(); (serving, served, busyUntil, input) = (false, false, .distantPast, ""); coming = []; lines.append("^C") }
+    mutating func type(_ text: String) { if claude != nil { claude!.type(text) } else { input += text } }
+
+    mutating func interrupt() {
+        if claude != nil { return claude!.stop() }
+        settle(); (serving, served, busyUntil, input) = (false, false, .distantPast, ""); coming = []; lines.append("^C")
+    }
     /// A server left running in the first tab carries on.
     mutating func openTab() { settle(); (served, serving, lines, input, busyUntil) = (served || serving, false, [], "", .distantPast); coming = [] }
 
@@ -283,16 +337,35 @@ struct Shell {
     }
 
     mutating func enter(openPage: (String) -> Void) {
+        if claude != nil {
+            if ["/exit", "exit"].contains(claude!.draft) { claude = nil } else { claude!.send() }
+            return
+        }
         settle()
         let command = input.trimmingCharacters(in: .whitespaces)
         input = ""
         guard !serving, !command.isEmpty else { return }   // the server swallows it
         var at = max(Date(), busyUntil)
         coming.append((at, "\(prompt) \(command)"))
-        for part in command.components(separatedBy: CharacterSet(charactersIn: "&;")).map({ $0.trimmingCharacters(in: .whitespaces) }) where !part.isEmpty {
+        let commands = command.hasPrefix("if ") ? [command] : command.components(separatedBy: CharacterSet(charactersIn: "&;"))   // only one branch of an if runs
+        for part in commands.map({ $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: #"^git (?:-C \S+|--no-pager) "#, with: "git ", options: .regularExpression) }) where !part.isEmpty {
             ran.append(part)
             var output = "", seconds = 0.1, failed = false
             switch part {
+            case let c where c.contains("3000") && (c.contains("kill") || c.contains("fuser")): portTaken = false
+            case let c where c.contains("3000") && c.contains("lsof"): output = portTaken ? "node 4242 me 23u IPv6 TCP *:3000 (LISTEN)" : ""
+            case let c where c.contains("kill") && c.contains("4242"): portTaken = false
+            case let c where portTaken && (c.contains("run dev") || c.hasSuffix(" dev")):
+                (output, seconds, failed) = ("Error: listen EADDRINUSE: address already in use :::3000", 1, true)
+            case let c where c.hasPrefix("claude -p") || c.hasPrefix("claude --print"): (output, seconds) = (PretendChat.answer(c), PretendChat.secondsToAnswer)
+            case let c where c == "claude" || c.hasPrefix("claude "):
+                claude = PretendChat()
+                claude!.draft = c.dropFirst(6).trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+                claude!.send()
+                seconds = 0.8
+            case let c where c.hasPrefix("gh pr"):
+                if c.contains("web") { openPage("https://github.com/acme/shop/pull/57") }
+                (output, seconds) = (c.contains("list") ? "#57 Add discount codes  #51 Update footer" : "#57 Add discount codes. unit tests fail 41s, lint pass, build pass", 0.8)
             case let c where c.contains("run dev") || c.hasSuffix(" dev"):
                 (output, seconds, serving) = ("Next.js 16  Local: http://localhost:3000  Ready", 1.2, true)
             case let c where c.contains("test") && !c.hasPrefix("git") && fixed < Date():
@@ -302,7 +375,7 @@ struct Shell {
             case let c where c.contains("install") || c.hasPrefix("npm i") || c.contains(" add ") && !c.hasPrefix("git"):
                 (output, seconds) = ("added 1 package in 2s", 2)
             case let c where c.hasPrefix("git push"): (output, seconds) = ("To github.com:acme/shop.git  main -> main", 1.5)
-            case let c where c.hasPrefix("git commit"): output = "[main 4f2a1c] 3 files changed"; pushed = part.components(separatedBy: CharacterSet(charactersIn: "\"'")).dropFirst().first
+            case let c where c.hasPrefix("git commit"): output = "[main 4f2a1c] \(c.contains(" -- ") ? "1 file" : "3 files") changed"; pushed = part.components(separatedBy: CharacterSet(charactersIn: "\"'")).dropFirst().first
             case let c where c.hasPrefix("git status"): output = "On branch main. Changes not staged: lib/cart.ts, app/page.tsx, package.json"
             case let c where c.hasPrefix("git checkout -b") || c.hasPrefix("git switch -c"): output = "Switched to a new branch"
             case let c where c.contains("remote"): output = "origin git@github.com:acme/shop.git"

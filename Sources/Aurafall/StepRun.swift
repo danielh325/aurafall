@@ -71,6 +71,11 @@ struct StepReader {
 enum WaitRule {
     /// `until` value for "the shell command has finished".
     static let prompt = "prompt"
+    /// `until` value for "the AI that was just asked has finished answering".
+    static let answer = "answer"
+    static func isAnswering(_ text: String) -> Bool {
+        text.range(of: #"(?m)\bstop (?:streaming|generating|generation|response)\b|^\s*stop\s*$|esc to interrupt|\bthinking(?:…|\.\.\.)"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
 
     /// Splits a terminal's text at the last place `typed` appears: the prompt in front of it, and everything after it. nil if it isn't there.
     static func echo(of typed: String, in text: String) -> (prompt: String, output: String)? {

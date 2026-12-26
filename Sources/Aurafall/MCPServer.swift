@@ -107,23 +107,32 @@ final class MCPServer {
 
 struct HTTPRequest {
     var method: String
+    var path: String   // without what follows a "?"
     var headers: [String: String]
-    var body: Data
+    var body = Data()
 
     /// Returns nil until the full request (headers + Content-Length body) has arrived.
     static func parse(_ data: Data) -> HTTPRequest? {
-        guard let sep = data.range(of: Data("\r\n\r\n".utf8)),
-              let head = String(data: data[..<sep.lowerBound], encoding: .utf8) else { return nil }
+        guard var (request, end) = head(data) else { return nil }
+        let length = max(0, Int(request.headers["content-length"] ?? "0") ?? 0), body = data[end...]
+        guard body.count >= length else { return nil }
+        request.body = Data(body.prefix(length))
+        return request
+    }
+
+    static let headEnd = Data("\r\n\r\n".utf8)
+
+    /// The request without its body, and where that begins. A header sent twice is joined with a comma, so it can't pass for either value.
+    static func head(_ data: Data) -> (request: HTTPRequest, end: Data.Index)? {
+        guard let sep = data.range(of: headEnd), let head = String(data: data[..<sep.lowerBound], encoding: .utf8) else { return nil }
         let lines = head.components(separatedBy: "\r\n")
         guard let first = lines.first?.split(separator: " "), first.count >= 2 else { return nil }
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { continue }
-            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            headers.merge([line[..<colon].lowercased(): value]) { "\($0),\($1)" }
         }
-        let length = Int(headers["content-length"] ?? "0") ?? 0
-        let body = data[sep.upperBound...]
-        guard body.count >= length else { return nil }
-        return HTTPRequest(method: String(first[0]), headers: headers, body: Data(body.prefix(length)))
+        return (HTTPRequest(method: String(first[0]), path: String(first[1].prefix { $0 != "?" }), headers: headers), sep.upperBound)
     }
 }

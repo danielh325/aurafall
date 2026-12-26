@@ -37,8 +37,8 @@ struct Routine {
     // MARK: Kept between launches
 
     private static var saved: [[String: String]] {
-        get { UserDefaults.standard.array(forKey: key) as? [[String: String]] ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: key) }
+        get { UserDefaults.app.array(forKey: key) as? [[String: String]] ?? [] }
+        set { UserDefaults.app.set(newValue, forKey: key) }
     }
     static var count: Int { saved.count }
 
