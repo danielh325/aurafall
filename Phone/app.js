@@ -24,7 +24,7 @@ const isListening = () => doing === "starting" || doing === "listening"
 
 async function start() {
   navigator.serviceWorker?.register("/sw.js").catch(problem => console.warn("The app won't open while offline:", problem))
-  if (!isPaired()) await askForCode()
+  if (!isPaired() || (isAndroid && newCode())) await askForCode()
   $("pairing").hidden = true
   $("talking").hidden = false
   $("mac-name").textContent = macName()
@@ -35,6 +35,7 @@ async function start() {
     clearTimeout(losing)
     losing = undefined
     ;[mac, lost] = [state, ""]
+    if (location.hash) history.replaceState(null, "", "/")
     tell()
     render()
   }, why => {
@@ -44,10 +45,17 @@ async function start() {
   location.reload()   // unpaired
 }
 
+const tried = "aurafall.tried"
+/** The code in the page's address, unless it was already tried here. */
+function newCode() {
+  const code = location.hash.match(/^#pair=(\w+)$/)?.[1] ?? ""
+  return code === localStorage.getItem(tried) ? "" : code
+}
+
 function askForCode() {
   $("pairing").hidden = false
-  const code = location.hash.match(/^#pair=(\w+)$/)?.[1] ?? "", tried = "aurafall.tried"
-  $("code").value = code && code !== localStorage.getItem(tried) ? code.replace(/^(.{5})/, "$1-") : ""
+  const code = newCode()
+  $("code").value = code.replace(/^(.{5})/, "$1-")
   // An iPhone's Home Screen app shares nothing with Safari, so it has to be paired itself. Without a manifest its icon opens this very address, code and all.
   if (isApple && !isInstalled) {
     $("install").hidden = false
@@ -56,7 +64,7 @@ function askForCode() {
     if (code) document.querySelector("link[rel=manifest]").remove()
   }
   // The code works once, so the Android app has to get it before this page uses it. A page can't tell whether the app is there.
-  const mayHaveApp = isAndroid && !isInstalled && $("code").value !== ""
+  const mayHaveApp = isAndroid && code !== ""
   if (mayHaveApp) {
     $("pair-text").textContent = "If you have the Aurafall app on this phone, connect it. It also works with the screen off."
     $("open-app").href = `aurafall://pair?host=${location.host}&code=${code}`
@@ -67,6 +75,7 @@ function askForCode() {
   return new Promise(done => {
     $("pair-form").onsubmit = async event => {
       event.preventDefault()
+      if (isPaired()) return done()   // the code was meant for the app
       const typed = $("code").value.trim()
       if (!typed) return $("code").focus()
       $("pair-problem").textContent = ""
@@ -75,7 +84,6 @@ function askForCode() {
       try {
         await pair(typed)
         forgetCode()
-        history.replaceState(null, "", "/")
         done()
       } catch (problem) {
         const isRefused = problem instanceof Refusal
