@@ -1,0 +1,75 @@
+package local.aurafall.phone
+
+import org.json.JSONObject
+
+/** Something Aurafall won't do without a yes. */
+data class Confirm(val id: String, val what: String)
+
+/** What the Mac is doing: the state in "Phone protocol, version 1" (docs/ecosystem.md). Always complete. */
+data class MacState(
+    val seq: Long,
+    val phase: String,
+    val label: String? = null,
+    val heard: String? = null,
+    val reply: String? = null,
+    val question: String? = null,
+    val confirm: Confirm? = null,
+    val speech: String? = null,
+) {
+    val isWorking get() = phase in setOf("thinking", "acting", "asking", "confirming", "paused")
+
+    companion object {
+        /** Speech and confirmation ids become part of a request, so anything unexpected is dropped. */
+        private val ID = Regex("[A-Za-z0-9_-]{1,64}")
+
+        fun parse(json: String): MacState = JSONObject(json).run {
+            MacState(
+                seq = getLong("seq"),
+                phase = getString("phase"),
+                label = text("label"),
+                heard = text("heard"),
+                reply = text("reply"),
+                question = text("question"),
+                confirm = optJSONObject("confirm")?.let { c ->
+                    c.text("id")?.takeIf(ID::matches)?.let { Confirm(it, c.text("what") ?: "Continue") }
+                },
+                speech = text("speech")?.takeIf(ID::matches),
+            )
+        }
+    }
+}
+
+/** The Mac's answer to a request: `accepted`, `stopped`, `nothing` or `notYou`. */
+data class Answer(val status: String, val heard: String?)
+
+fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).trim().ifEmpty { null }
+
+/** The link in the QR code on the Mac, as is, inside shared text, or as `aurafall://pair?host=…&code=…`. */
+data class PairingLink(val host: String, val code: String) {
+    companion object {
+        private const val CODE = "([A-Za-z0-9]{10})(?![A-Za-z0-9])"
+        private val WEB = Regex("https?://([^/#?\\s]+)/?#pair=$CODE")
+        private val APP = Regex("aurafall://pair/?\\?host=([^&\\s]+)&code=$CODE")
+        private val TAILNET = Regex("([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+ts\\.net")
+        private val EMULATOR = Regex("10\\.0\\.2\\.2:\\d{1,5}")
+
+        /** Only Macs on a Tailscale network, and only over HTTPS; debug builds may also use the emulator's own computer. */
+        fun find(text: String, debug: Boolean = BuildConfig.DEBUG): PairingLink? {
+            val match = WEB.find(text) ?: APP.find(text) ?: return null
+            val host = match.groupValues[1].lowercase()
+            val isMac = TAILNET.matches(host) && !match.value.startsWith("http:")
+            return if (isMac || (debug && EMULATOR.matches(host))) PairingLink(host, match.groupValues[2]) else null
+        }
+
+        fun address(host: String) = if (EMULATOR.matches(host)) "http://$host" else "https://$host"
+    }
+}
+
+private val YES = Regex("yes|(yes )?(go ahead|do it|send it|continue|confirm|approve)")
+private val NO = Regex("no|nope|no thanks|no thank you|stop|(no )?(don't|don't do it|don't send it|cancel|cancel it|cancel that)")
+
+/** True for a clear yes, false for a clear no, null for everything else. The Mac uses the same words; a mere noise can be heard as "okay". */
+fun yesOrNo(heard: String?): Boolean? {
+    val words = heard.orEmpty().lowercase().replace('’', '\'').replace(Regex("[^\\p{L}\\p{N}']+"), " ").trim().removeSuffix(" please")
+    return if (YES.matches(words)) true else if (NO.matches(words)) false else null
+}

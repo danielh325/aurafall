@@ -1,0 +1,434 @@
+package local.aurafall.phone
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
+import java.io.IOException
+import java.security.GeneralSecurityException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+class AurafallApp : Application() {
+    val phone by lazy { Phone(this) }
+}
+
+val Context.phone get() = (applicationContext as AurafallApp).phone
+
+/** Everything the screen, the notification and the headset show or say. */
+data class Ui(
+    val macName: String? = null,   // null until paired
+    val isConnected: Boolean = false,
+    val state: MacState? = null,
+    val isListening: Boolean = false,
+    val level: Double = 0.0,
+    val isSending: Boolean = false,
+    val isRetrying: Boolean = false,
+    val isMacReady: Boolean = true,
+    val isWaiting: Boolean = false,
+    val isSpeaking: Boolean = false,
+    val notice: String? = null,
+    val unsent: Request? = null,
+) {
+    /** Only then is the phone kept awake. */
+    val needsPhoneAwake get() = isListening || isSending || isWaiting || isSpeaking
+    val canStop get() = needsPhoneAwake || state?.isWorking == true
+
+    val status get() = describe(state?.label)
+    /** Says nothing about what was asked. */
+    val publicStatus get() = describe(null)
+
+    private fun describe(label: String?) = when {
+        isListening -> "Listening"
+        isRetrying -> if (isMacReady) "No connection. Trying again" else "Your Mac isn't ready yet. Trying again"
+        isSending -> "Sending"
+        state?.confirm != null -> "Needs your yes or no"
+        state?.question != null -> "Has a question for you"
+        state?.phase == "error" -> label ?: "Something went wrong"
+        state?.isWorking == true -> label ?: "Working"
+        !isConnected -> if (isMacReady) "Looking for your Mac" else "Aurafall isn't open on your Mac"
+        else -> "Ready"
+    }
+}
+
+/** The one conversation with the Mac. Runs on the main thread; [TalkService] keeps it alive while the screen is off. */
+class Phone(private val context: Context) {
+    private val scope = MainScope()
+    private val voice = SupervisorJob(scope.coroutineContext.job)
+    private val vault = Vault(context)
+    private val sound = Sound(context)
+    private val awake = Awake(context)
+    private val narrator = Narrator()
+    private val state = MutableStateFlow(Ui())
+    val ui = state.asStateFlow()
+
+    private var mac: Mac? = null
+    private var following: Job? = null
+    private var talking: Job? = null
+    private var talkingEnded = 0L
+    private var outgoing: Job? = null
+    private var speaking: Job? = null
+    private var patience: Job? = null
+    private var lastSign = 0L
+
+    init { vault.load()?.let(::use) }
+
+    val canRecord get() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun update(change: Ui.() -> Ui) {
+        state.update { it.change() }
+        awake.hold(state.value.needsPhoneAwake)
+    }
+
+    // MARK: Pairing
+
+    private fun use(paired: Paired) {
+        mac = Mac(PairingLink.address(paired.host), paired.token)
+        update { Ui(macName = paired.name) }
+    }
+
+    /** Returns what went wrong, or null. */
+    suspend fun pair(link: PairingLink): String? = try {
+        val (token, name) = Mac(PairingLink.address(link.host)).pair(link.code, phoneName())
+        val paired = Paired(link.host, name ?: link.host.substringBefore('.'), token)
+        vault.save(paired)
+        vault.usedCode = link.code
+        disconnect()
+        use(paired)
+        null
+    } catch (e: Refused) { e.message } catch (e: IOException) {
+        Log.w(TAG, "Pairing failed", e)
+        "Your Mac didn't answer. Check that Tailscale is on, here and on the Mac, and that Aurafall is open."
+    } catch (e: GeneralSecurityException) {
+        Log.w(TAG, "Can't store the token", e)
+        "This phone couldn't store the connection safely. Restart it, then use a new code."
+    }
+
+    fun isUsed(link: PairingLink) = link.code == vault.usedCode
+
+    private fun phoneName(): String = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        ?: "${Build.MANUFACTURER} ${Build.MODEL}"
+
+    fun unpair() {
+        val old = mac
+        forget(null)
+        scope.launch {
+            try { old?.unpair() } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                update { copy(notice = "Removed here, but your Mac didn't answer. Remove this phone in Aurafall's settings there too.") }
+            }
+        }
+    }
+
+    private fun forget(why: String?) {
+        vault.clear()
+        disconnect()
+        mac = null
+        update { Ui(notice = why) }
+    }
+
+    // MARK: Connection
+
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val networkChanges = MutableStateFlow(0)
+    private var network: Network? = null
+    private var transports: List<Boolean> = emptyList()
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(now: Network) {
+            if (now == network) return
+            network = now
+            mac?.hangUp()
+            networkChanges.value++
+        }
+        override fun onCapabilitiesChanged(on: Network, now: NetworkCapabilities) {   // Tailscale stays, but what's under it changed
+            val new = (NetworkCapabilities.TRANSPORT_CELLULAR..NetworkCapabilities.TRANSPORT_VPN).map(now::hasTransport) +
+                now.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            if (new == transports) return
+            transports = new
+            networkChanges.value++
+        }
+    }
+
+    /** Waits before the next try, but no longer than until the network changes. */
+    private fun pauser(): suspend (Long) -> Unit {
+        var seen = networkChanges.value
+        return { time ->
+            withTimeoutOrNull(time) { networkChanges.first { it != seen } }
+            seen = networkChanges.value
+        }
+    }
+
+    fun connect() {
+        val mac = mac ?: return
+        if (following?.isActive == true) return
+        network = connectivity.activeNetwork
+        connectivity.registerDefaultNetworkCallback(networkCallback, Handler(Looper.getMainLooper()))
+        following = scope.launch { follow(mac) }
+    }
+
+    fun disconnect() {
+        if (following != null) connectivity.unregisterNetworkCallback(networkCallback)
+        following?.cancel()
+        following = null
+        talking?.cancel()
+        outgoing?.cancel()
+        voice.cancelChildren()
+        narrator.giveUp()
+        sound.close()
+        update { Ui(macName = macName) }
+    }
+
+    /** It can be turned off in the notification while the app is open. Whoever then uses the app wants a reply. */
+    private fun turnOnAgain() { if (following == null) TalkService.start(context) }
+
+    fun claimHeadsetButton() { if (!state.value.isListening && !state.value.isSpeaking) scope.launch(voice) { sound.claimHeadsetButton() } }
+
+    private suspend fun follow(mac: Mac) {
+        val pause = pauser()
+        var wait = 1_000L
+        while (true) {
+            var isClosed = false
+            try {
+                mac.events { lastSign = SystemClock.elapsedRealtime() }.collect {
+                    wait = 1_000
+                    show(it)
+                }
+            } catch (e: IOException) {
+                Log.i(TAG, "Connection ended: $e")
+                isClosed = e is NotReady
+            } catch (e: Refused) {
+                if (e.status == 401) return forget(REMOVED)
+                update { copy(notice = e.message) }
+            }
+            update { copy(isConnected = false, isMacReady = !isClosed) }
+            pause(wait)
+            wait = (wait * 2).coerceAtMost(30_000)
+        }
+    }
+
+    private fun show(new: MacState) {
+        val isExpected = narrator.waiting
+        update { copy(state = new, isConnected = true) }
+        narrator.next(new)?.let { if (isExpected || sound.mayInterrupt) speak(it) }
+        waitForReply()
+    }
+
+    /** Stays awake for the reply, but not for ever: a job can take an hour, and the reply still wakes the phone. */
+    private fun waitForReply() {
+        update { copy(isWaiting = narrator.waiting) }
+        patience?.cancel()
+        if (narrator.waiting) patience = scope.launch {
+            delay(PATIENCE_MS)
+            update { copy(isWaiting = false) }
+        }
+    }
+
+    // MARK: Talking
+
+    /** The big button, the notification's button and the headset's: starts, and ends early if already listening. */
+    fun press() {
+        if (mac == null) return
+        if (state.value.isListening) return sound.finishRecording()
+        if (SystemClock.elapsedRealtime() - talkingEnded < SAME_PRESS_MS) return   // meant to end the recording that just ended
+        if (!canRecord) return tell("Allow the microphone first, in this app's permissions.")
+        turnOnAgain()
+        voice.cancelChildren()
+        if (SystemClock.elapsedRealtime() - lastSign > Mac.SILENCE_MS) {   // the connection died while the phone slept
+            mac?.hangUp()
+            networkChanges.value++
+        }
+        val confirm = state.value.state?.confirm   // what a yes is about, even if the Mac has moved on by the end of it
+        update { copy(isListening = true, notice = null, unsent = null) }
+        talking = scope.launch {
+            val pcm = try { sound.record { level -> state.update { it.copy(level = level) } } } catch (e: SoundBusy) {
+                return@launch update { copy(notice = e.message) }
+            } finally {
+                talkingEnded = SystemClock.elapsedRealtime()
+                update { copy(isListening = false, level = 0.0) }
+            }
+            if (pcm == null) tell("I didn't hear anything.") else send(Request.spoken(pcm, confirm))
+        }
+    }
+
+    fun type(text: String) {
+        val confirm = state.value.state?.confirm ?: return send(Request.typed(text))
+        val approve = yesOrNo(text) ?: return update { copy(notice = "Answer yes or no first.") }
+        decide(confirm, approve)
+    }
+
+    fun sendAgain() {
+        val request = state.value.unsent ?: return
+        if (request.timeLeft() > 0) send(request) else update { copy(notice = "That was too long ago to send again. Please ask once more.", unsent = null) }
+    }
+
+    private fun send(request: Request) = reach {
+        update { copy(isSending = true, notice = null, unsent = null) }
+        if (request.confirm == null || !narrator.waiting) narrator.sent()
+        val answer = answered(request.timeLeft()) { left -> mac?.say(request, left) }
+        if (answer == null) {
+            narrator.giveUp()
+            update { copy(unsent = request) }
+            return@reach tell(macProblem ?: "That didn't reach your Mac.", aloud = request.isSpoken)
+        }
+        val confirm = request.confirm
+        when (answer.status) {
+            "stopped" -> {
+                narrator.giveUp()
+                tell("Stopped.", aloud = request.isSpoken)
+            }
+            "nothing", "notYou" -> {
+                if (confirm == null) narrator.giveUp()
+                val problem = if (answer.status == "notYou") "That didn't sound like you, so I left it." else "I didn't catch that."
+                tell(listOfNotNull(problem, confirm?.let(Narrator::ask)).joinToString(" "), aloud = request.isSpoken)
+            }
+            else -> if (confirm == null) narrator.accepted(answer.heard)?.let(::speak) else settle(confirm, answer.heard)
+        }
+    }
+
+    /** Does what a spoken answer means, unless the Mac understood it itself and has already moved on. */
+    private suspend fun settle(confirm: Confirm, heard: String?) {
+        val approve = yesOrNo(heard)
+        if (approve != null) return confirm(confirm, approve, isOnlyAnswer = false)
+        val hasMovedOn = withTimeoutOrNull(SETTLE_MS) { state.first { it.state?.confirm?.id != confirm.id } } != null
+        if (!hasMovedOn) tell(Narrator.ask(confirm))
+    }
+
+    fun decide(confirm: Confirm, approve: Boolean) {
+        voice.cancelChildren()
+        update { copy(notice = null) }
+        reach { confirm(confirm, approve, isOnlyAnswer = true) }
+    }
+
+    private suspend fun confirm(confirm: Confirm, approve: Boolean, isOnlyAnswer: Boolean) {
+        var tries = 0
+        try {
+            answered(CONFIRM_LIMIT_MS) { left -> tries++; mac?.confirm(confirm.id, approve, left) } ?: tell("Your answer didn't reach your Mac, so it counts as no.")
+        } catch (e: Refused) {
+            if (e.status != 409) throw e
+            if (isOnlyAnswer && tries == 1) tell("That was no longer waiting for an answer.")   // otherwise an earlier one got through
+        }
+    }
+
+    fun stop() {
+        beQuiet()
+        narrator.giveUp()
+        reach { answered(STOP_LIMIT_MS) { left -> mac?.stop(left) } ?: tell("Stop didn't reach your Mac.") }
+    }
+
+    private fun beQuiet() {
+        talking?.cancel()
+        voice.cancelChildren()
+    }
+
+    /** One thing at a time goes to the Mac, and the newest wins: whoever repeats themselves doesn't want it done twice. */
+    private fun reach(work: suspend () -> Unit) {
+        turnOnAgain()
+        outgoing?.cancel()
+        outgoing = scope.launch {
+            try { work() } catch (e: Refused) {
+                if (e.status == 401) return@launch forget(REMOVED)
+                narrator.giveUp()
+                tell(e.message.orEmpty())
+            } finally {
+                if (outgoing == coroutineContext.job) {
+                    update { copy(isSending = false, isRetrying = false) }
+                    waitForReply()
+                }
+            }
+        }
+    }
+
+    /** Why the Mac couldn't answer the last try, if it said so. */
+    private var macProblem: String? = null
+
+    private suspend fun <T : Any> answered(limit: Long, attempt: suspend (Long) -> T?): T? {
+        var tries = 0
+        macProblem = null
+        return untilAnswered(limit, SystemClock::elapsedRealtime, pauser()) { left ->
+            update { copy(isSending = true, isRetrying = tries > 0, isMacReady = macProblem == null) }
+            tries++
+            try {
+                (attempt(left) ?: throw IOException("Not paired")).also { if (!state.value.isConnected) networkChanges.value++ }   // it's back, so follow it again at once
+            } catch (e: IOException) {
+                macProblem = (e as? NotReady)?.message
+                throw e
+            }
+        }
+    }
+
+    // MARK: Speaking
+
+    private fun tell(text: String, aloud: Boolean = true) {
+        update { copy(notice = text) }
+        if (aloud) speak(Line(text))
+    }
+
+    private fun speak(line: Line) {
+        val previous = speaking
+        speaking = scope.launch(voice) {
+            previous?.join()
+            talking?.join()
+            update { copy(isSpeaking = true) }
+            try {
+                sound.say(line.speech?.let { recording(it) }, line.text)
+            } catch (e: SoundBusy) { Log.i(TAG, "Not spoken: ${e.message}") } finally { update { copy(isSpeaking = false) } }
+        }
+    }
+
+    private suspend fun recording(id: String): ByteArray? = try {
+        untilAnswered(SPEECH_LIMIT_MS, SystemClock::elapsedRealtime, pauser()) { mac?.speech(id) ?: throw IOException("Not paired") }
+    } catch (e: Refused) {
+        Log.w(TAG, "No recording of the reply", e)
+        null
+    }
+
+    private companion object {
+        const val TAG = "Aurafall"
+        const val REMOVED = "This phone was removed on your Mac. Pair it again to use it."
+        const val CONFIRM_LIMIT_MS = 120_000L   // then the Mac takes it as no
+        const val STOP_LIMIT_MS = 20_000L
+        const val SPEECH_LIMIT_MS = 15_000L
+        const val SETTLE_MS = 1_500L
+        const val PATIENCE_MS = 600_000L
+        const val SAME_PRESS_MS = 600L
+    }
+}
+
+/** Keeps the processor and Wi-Fi on. The time limit is only a safety net. */
+private class Awake(context: Context) {
+    private val processor = context.getSystemService(PowerManager::class.java)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aurafall:request").apply { setReferenceCounted(false) }
+    @Suppress("DEPRECATION")   // Android turns it into its successor where there is one
+    private val wifi = context.getSystemService(WifiManager::class.java)
+        .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "aurafall:request").apply { setReferenceCounted(false) }
+
+    fun hold(on: Boolean) {
+        if (on && !processor.isHeld) { processor.acquire(LIMIT_MS); wifi.acquire() }
+        if (!on && processor.isHeld) processor.release()
+        if (!on && wifi.isHeld) wifi.release()
+    }
+
+    private companion object { const val LIMIT_MS = 900_000L }
+}

@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""A pretend Mac for testing the app: "Phone protocol, version 1" from docs/ecosystem.md on port 47616 of this computer.
+
+    python3 mock_mac.py            pair in the emulator with http://10.0.2.2:47616/#pair=Ab3dE6gH9k
+
+What it "hears" in a recording is set by the test, and so is trouble:
+    curl -d 'open chrome' localhost:47616/mock/hear      the words in the next recordings
+    curl -d 'notYou'      localhost:47616/mock/status    the answer to the next request
+    curl -d '20'          localhost:47616/mock/down      no answers for 20 s, open connections dropped
+    curl -d 'lose'        localhost:47616/mock/lose      do the next request but lose the answer to it
+    curl -d '3'           localhost:47616/mock/busy      answer 503 to the next 3 requests
+    curl -d 'All done.'   localhost:47616/mock/later     a result that comes by itself, as from a background agent
+    curl -d 'yes'         localhost:47616/mock/removed   401 until paired again, as if the phone was removed on the Mac
+    curl -d 'phone'       localhost:47616/mock/yes       leave it to the phone what a spoken yes means ('mac': the Mac decides, the default)
+Words it knows: "send" asks for a yes, "ask" asks a question, "slow" takes 8 s, "silent" replies without a recording.
+Every request is printed as one line.
+"""
+import io, json, math, queue, struct, threading, time, wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+CODE, TOKEN = "Ab3dE6gH9k", "test-token"
+lock = threading.RLock()
+state = {"seq": 1, "phase": "idle", "label": "", "heard": "", "reply": None, "question": None, "confirm": None, "speech": None, "away": False}
+listeners, answers, streams = set(), {}, set()
+mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False}
+decided = queue.Queue()
+
+
+def change(**new):
+    with lock:
+        state.update(new, seq=state["seq"] + 1)
+        for listener in listeners:
+            listener.put(dict(state))
+
+
+def speech():
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(24000)
+        w.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(i / 24000 * 440 * 2 * math.pi))) for i in range(24000)))
+    return out.getvalue()
+
+
+def work(heard):
+    """What the Mac does with a request."""
+    change(phase="thinking", label="Thinking", heard=heard, reply=None, question=None, confirm=None, speech=None)
+    time.sleep(8 if "slow" in heard else 1)
+    if "ask" in heard:
+        return change(phase="asking", label="Waiting for you", reply="Which Sam do you mean?", question="Which Sam do you mean?")
+    if "send" in heard:
+        what = f"Send this to Sam: “{heard}”"
+        change(phase="confirming", label="Review before I continue", confirm={"id": f"c{state['seq']}", "what": what},
+               reply=f"Should I go ahead? {what}", speech=f"s{state['seq']}")
+        try:
+            approved = decided.get(timeout=120)
+        except queue.Empty:
+            approved = False
+        change(phase="acting", label="Continuing", confirm=None, reply=None, speech=None)
+        time.sleep(1)
+        return change(phase="idle", label="Ready", reply="Sent." if approved else "I didn't send it.", speech=f"s{state['seq']}")
+    change(phase="acting", label="Opening Chrome")
+    time.sleep(1)
+    change(phase="idle", label="Ready", reply="Chrome is open.", speech=None if "silent" in heard else f"s{state['seq']}")
+
+
+class Mac(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_): pass
+
+    def note(self, text): print(time.strftime("%H:%M:%S"), self.command, self.path, text, flush=True)
+
+    def answer(self, status, body=None, kind="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else b""
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def is_down(self):
+        if time.time() < mock["down"]:
+            self.note("(down)")
+            self.close_connection = True
+            return True
+
+    def is_allowed(self):
+        if self.headers.get("Authorization") == f"Bearer {TOKEN}" and not mock["removed"]:
+            return True
+        self.note("401")
+        self.answer(401, {"error": "This phone isn't paired."})
+
+    def do_GET(self):
+        if self.is_down() or not self.is_allowed(): return
+        if self.path == "/v1/events": return self.events()
+        self.note("")
+        if self.path == "/v1/state": return self.answer(200, state)
+        if self.path.startswith("/v1/speech/"): return self.answer(200, speech(), "audio/wav")
+        self.answer(404, {"error": "Not found."})
+
+    def events(self):
+        self.note("connected")
+        mine = queue.Queue()
+        with lock:
+            mine.put(dict(state))
+            listeners.add(mine)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            last = time.time()
+            while time.time() >= mock["down"] and not mock["removed"]:
+                try:
+                    self.wfile.write(f"event: state\ndata: {json.dumps(mine.get(timeout=0.5))}\n\n".encode())
+                except queue.Empty:
+                    if time.time() - last < 15: continue
+                    self.wfile.write(b": still here\n\n")
+                last = time.time()
+        except OSError:
+            pass
+        finally:
+            listeners.discard(mine)
+            self.note("ended")
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path.startswith("/mock/"):
+            key, value = self.path[6:], body.decode()
+            if key == "later": change(phase="idle", reply=value, speech=f"s{state['seq']}")
+            else: mock[key] = time.time() + float(value) if key == "down" else int(value) if key == "busy" else value
+            return self.answer(204)
+        if self.is_down(): return
+        if self.headers.get("X-Aurafall") != "1" or self.headers.get("Origin"):
+            self.note("403")
+            return self.answer(403, {"error": "Not from the app."})
+        if self.path == "/v1/pair":
+            asked = json.loads(body)
+            self.note(f"{sorted(asked)} {asked['platform']}")
+            if asked["code"] != CODE: return self.answer(403, {"error": "That code has expired. Make a new one on your Mac."})
+            mock["removed"] = False
+            return self.answer(200, {"token": TOKEN, "mac": "Test Mac"})
+        if not self.is_allowed(): return
+        if self.path == "/v1/say": return self.say(body)
+        self.note(body.decode())
+        if self.path == "/v1/confirm":
+            asked = json.loads(body)
+            if not state["confirm"] or state["confirm"]["id"] != asked["id"]: return self.answer(409, {"error": "That is no longer waiting."})
+            decided.put(asked["approve"])
+        if self.path == "/v1/stop": change(phase="idle", label="Ready", confirm=None, question=None, reply=None)
+        self.answer(204)
+
+    def say(self, body):
+        key, spoken = self.headers["X-Request-ID"], self.headers["Content-Type"] == "audio/wav"
+        if mock["busy"] > 0:
+            mock["busy"] -= 1
+            self.note(f"{key[:8]} 503")
+            return self.answer(503, {"error": "Your Mac is still getting ready to understand speech."})
+        with lock:
+            again = key in answers
+            if not again:
+                if spoken:
+                    with wave.open(io.BytesIO(body)) as w:
+                        assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (16000, 1, 2)
+                        kind = f"{w.getnframes() / 16000:.1f} s of sound"
+                    heard = mock["hear"]
+                else:
+                    kind, heard = "text", json.loads(body)["text"]
+                status = mock["status"] or ("stopped" if heard == "stop" else "accepted")
+                mock["status"] = None
+                answers[key] = {"status": status, "heard": heard}
+                words = heard.lower().strip(" .!")
+                if status == "accepted" and state["confirm"] and mock["yes"] == "mac":   # like Aurafall: anything but a yes is a no, and more than "no" is a new request
+                    decided.put(words.startswith("yes"))
+                    state["confirm"] = None
+                    if words not in ("yes", "yes, please", "no"): threading.Timer(1.5, work, args=(heard,)).start()
+                elif status == "accepted" and not state["confirm"]: threading.Thread(target=work, args=(heard,), daemon=True).start()
+        self.note(f"{key[:8]} {'again' if again else kind} -> {answers[key]}")
+        if mock["lose"]:
+            mock["lose"] = False
+            self.note("(answer lost)")
+            self.close_connection = True
+            return
+        self.answer(200, answers[key])
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1", 47616), Mac)
+    server.daemon_threads = True
+    server.serve_forever()
