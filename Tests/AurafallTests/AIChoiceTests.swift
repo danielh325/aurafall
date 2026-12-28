@@ -45,6 +45,42 @@ extension SharedAgentTests {
     }
 }
 
+extension SharedAgentTests {
+    /// The setup comes before the choice, and no AI may start behind it either.
+    @MainActor @Test func aFirstStartWaitsForTheChoice() throws {
+        let settings = AppSettings.shared, claude = try makeSilentClaude(), before = (settings.onboarded, settings.claudePath, settings.providerRaw), agent = Agent.shared
+        agent.interrupt()
+        defer {
+            agent.interrupt(); Agent.clearHistory()
+            (settings.onboarded, settings.claudePath, settings.providerRaw) = before
+            UserDefaults.app.removeObject(forKey: "mustChooseAI")
+            try? FileManager.default.removeItem(at: claude)
+        }
+        UserDefaults.app.removeObject(forKey: "mustChooseAI")
+        (settings.onboarded, settings.claudePath) = (false, claude.path)
+        settings.expectChoiceOfAI()
+        agent.prewarm()
+        #expect(settings.mustChooseAI && !agent.isRunning)
+        // Chosen, but the setup is still open: the next start doesn't ask again.
+        settings.mustChooseAI = false
+        settings.expectChoiceOfAI()
+        #expect(!settings.mustChooseAI)
+        // What starts is what was chosen, and never Claude instead.
+        settings.providerRaw = Provider.deepseek.rawValue
+        #expect(settings.service?.url.host() == "api.deepseek.com")
+        #expect(throws: (any Error).self) { try settings.claudeEnvironment() }   // there is no key yet
+        agent.prewarm()
+        #expect(!agent.isRunning)
+        // Whoever has been using the app isn't asked.
+        settings.providerRaw = Provider.claude.rawValue
+        UserDefaults.app.removeObject(forKey: "mustChooseAI")
+        settings.onboarded = true
+        settings.expectChoiceOfAI()
+        agent.prewarm()
+        #expect(!settings.mustChooseAI && agent.isRunning)
+    }
+}
+
 /// Pictures of the setup and the choice. Opt-in: AURAFALL_DRAW=folder swift test --filter drawsTheChoice
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_DRAW"] != nil)) func drawsTheChoice() async throws {
     let settings = AppSettings.shared, before = (settings.providerRaw, settings.claudePath)
