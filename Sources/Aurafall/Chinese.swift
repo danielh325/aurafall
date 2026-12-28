@@ -109,6 +109,8 @@ enum Chinese {
         "Something went wrong.": "出错了。",
         "I can't reach Claude. Check your internet connection, then ask again.": "无法连接 Claude。请检查 Mac 的网络，然后再说一次。",
         AppSettings.serviceUnreachable: "无法连接你选择的 AI 服务。请检查 Mac 的网络，然后再说一次。",
+        AppSettings.noServiceChosen: "请先选择一个 AI。选择窗口已在 Mac 上打开。",
+        AppSettings.engineMissing: "Mac 上还没有安装 Claude Code。无论选择哪个 AI 都需要它。你可以在 Mac 上打开的窗口中安装。",
         AppSettings.serviceIncomplete: "你选择的 AI 服务还没有设置好。请在 Mac 的 Settings › General 中填写密钥。",
         "Your Mac is locked, so Aurafall can't use your apps. Sign in on it first, then try again.": "Mac 已锁定，Aurafall 无法使用你的应用。请先在 Mac 上登录，然后再试。",
         "The Mac is being locked. Sign in, then try again.": "Mac 正在锁定。请登录后再试。",

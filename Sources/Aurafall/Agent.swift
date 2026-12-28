@@ -539,9 +539,10 @@ final class Agent {
 
     private func failToStart(_ error: Error) {
         turnActive = false
-        if (error as? ToolError)?.message == AppSettings.serviceIncomplete {
-            Session.shared.phase = .error(AppSettings.serviceIncomplete)
-            Session.shared.reply = AppSettings.serviceIncomplete
+        if let problem = (error as? ToolError)?.message, [AppSettings.noServiceChosen, AppSettings.engineMissing, AppSettings.serviceIncomplete].contains(problem) {
+            Session.shared.phase = .error(problem)
+            Session.shared.reply = problem
+            if problem != AppSettings.serviceIncomplete { AIChoice.shared.show() }
             return
         }
         Session.shared.phase = .error("Couldn't start Claude: \(error.localizedDescription)")
@@ -583,7 +584,7 @@ final class Agent {
     /// Starts Claude ahead of the first request and has it read its instructions, so the first request is as quick as later ones.
     func prewarm() {
         if isRunning, !turnActive, !warming, Date().timeIntervalSince(lastReply) > Self.cacheLife { interrupt() }
-        guard !isRunning else { return }
+        guard !isRunning, !AppSettings.shared.mustChooseAI else { return }
         do {
             try launch()
             let hello = [Self.pastConversation, "\(AppName.current) is starting up; this is not a request. Reply with just: ok"].compactMap { $0 }.joined(separator: "\n\n")
@@ -691,7 +692,8 @@ final class Agent {
     private func launch() throws {
         let settings = AppSettings.shared
         launchedConfig = currentConfig
-        guard let claude = ClaudeLocator.find() else { throw ToolError.failed("claude CLI not found") }
+        guard !settings.mustChooseAI else { throw ToolError.failed(AppSettings.noServiceChosen) }
+        guard let claude = ClaudeLocator.find() else { throw ToolError.failed(AppSettings.engineMissing) }
         let mcp: [String: Any] = ["mcpServers": ["aurafall": [
             "type": "http",
             "url": "http://127.0.0.1:\(MCPServer.shared.port)/mcp",

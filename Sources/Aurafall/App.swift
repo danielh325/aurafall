@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkey.shared.register(AppSettings.shared.shortcut)
 
         Agent.shared.prewarm()
-        if Self.needsSetup { showOnboarding() } else { BarController.shared.show() }
+        if Self.needsSetup { showOnboarding() } else { showBarOrChoice() }
         Speaker.shared.warmUp()
         Task { await Dictation.shared.loadIfDownloaded() }
         if VoiceCheck.shared.isOn { Task { await VoiceCheck.shared.load() } }
@@ -141,13 +141,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentJobs.shared.cancelAll()
     }
 
+    private func showBarOrChoice() {
+        if AppSettings.shared.mustChooseAI { AIChoice.shared.show() } else { BarController.shared.show() }
+    }
+
     private func showOnboarding() {
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: OnboardingView {
             self.onboardingWindow?.close()
-            BarController.shared.show()
+            self.showBarOrChoice()
         }.environmentObject(AppSettings.shared))
         window.center()
         window.makeKeyAndOrderFront(nil)
