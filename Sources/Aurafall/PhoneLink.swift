@@ -229,11 +229,25 @@ final class PhoneLink: ObservableObject {
     private func isAuto(_ r: HTTPRequest) -> Bool { r.headers["x-language"]?.lowercased() == "auto" }
 
     private struct NotReady: Error {}
-    /// Without a `language`, recognize Mandarin first. Use the English recognizer if it did not find Mandarin words.
+    /// In auto mode, start English while Mandarin checks the same recording. A confident Mandarin result still wins.
     private func transcribe(_ samples: [Float], in language: Language?) async throws -> String? {
-        if language?.isChinese == true { return try await hearChinese(samples) }
-        if language == nil, await chineseProblem() == nil, let mandarin = try? await recognize(samples), LanguageGuess.pick(mandarin: mandarin) == .zh { return mandarin.text }
+        if let language {
+            return if language.isChinese { try await hearChinese(samples) } else { try await transcribeEnglish(samples) }
+        }
+        let english = Task { try await transcribeEnglish(samples) }
+        return try await withTaskCancellationHandler {
+            defer { english.cancel() }
+            if await chineseProblem() == nil, let mandarin = try? await recognize(samples), LanguageGuess.pick(mandarin: mandarin) == .zh {
+                return mandarin.text
+            }
+            return try await english.value
+        } onCancel: { english.cancel() }
+    }
+
+    private func transcribeEnglish(_ samples: [Float]) async throws -> String? {
+        try Task.checkCancellation()
         guard await canHear() else { throw NotReady() }
+        try Task.checkCancellation()
         return await hear(samples)
     }
 

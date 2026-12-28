@@ -48,5 +48,27 @@ extension SharedAgentTests {
         scene.claudeReplies("Done.")
         link.chineseProblem = { "off" }
         #expect(try await record() == "write a poem")
+        scene.claudeReplies("Done.")
+
+        // Mandarin can finish after English has started, and its transcript still wins.
+        var englishStarted = false
+        link.hear = { _ in
+            englishStarted = true
+            return "write a poem"
+        }
+        link.chineseProblem = { nil }
+        link.recognize = { _ in
+            #expect(await AppControl.waitUntil(1) { englishStarted })
+            return Heard(text: "写一首诗", confidence: 0.9)
+        }
+        #expect(try await record() == "写一首诗")
+        scene.claudeReplies("Done.")
+
+        // Mandarin can also succeed while the English model is unavailable.
+        let canHear = link.canHear
+        defer { link.canHear = canHear }
+        link.canHear = { false }
+        link.recognize = { _ in Heard(text: "写一首诗", confidence: 0.9) }
+        #expect(try await record() == "写一首诗")
     }
 }

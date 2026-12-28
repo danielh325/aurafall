@@ -53,7 +53,7 @@ actor Dictation {
     func isLoaded(within seconds: TimeInterval) async -> Bool {
         if model == nil { Task { await load() } }
         let deadline = Date() + seconds
-        while model == nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        while model == nil, Date() < deadline, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
         return model != nil
     }
 
@@ -70,6 +70,8 @@ actor Dictation {
             let result = try await pipeline.transcribeLong(audio: recording, models: model, maxNewTokens: most, chunking: .pauseAligned())
             // Of a noise it sometimes only writes a full stop.
             return !result.text.contains { $0.isLetter || $0.isNumber } || result.cappedWindows > 0 ? nil : HeardNames.correct(result.text)
+        } catch is CancellationError {
+            return nil
         } catch {
             NSLog("Aurafall voice: transcription failed: \(error)")
             return nil
