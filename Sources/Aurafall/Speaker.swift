@@ -51,6 +51,17 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     private var farewell: Script?
     var isSayingGoodbye: Bool { isSpeaking && farewell != nil && script === farewell }
 
+    /// Says something short while the user waits for the reply, which then follows it. False if this isn't the moment.
+    func fillIn(_ text: String, in language: Language) -> Bool {
+        guard maySpeak, !isSpeaking, PhoneLink.shared.origin == nil else { return false }
+        let words = Script(text)
+        read(words, in: language)
+        filler = words
+        return true
+    }
+    private var filler: Script?
+    var isFillingIn: Bool { isSpeaking && filler != nil && script === filler }
+
     /// Starts on a reply that is still being written. Add the rest to what this returns, then `finish` it. Nil if nobody is to hear it now.
     func begin(_ text: String) -> Script? {
         if PhoneLink.shared.origin != nil { return PhoneLink.shared.begin(text.plainText) }
@@ -59,12 +70,19 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         let script = Script()
         script.add(text)
         read(script, in: Language.of(text))
-        script.onMore = { [weak script] in if let script { Voice.shared.replyGoesOn(script.text) } }
+        script.onMore = { [weak self, weak script] in if let script, self?.script === script { Voice.shared.replyGoesOn(script.text) } }
         return script
     }
 
     func isReading(_ script: Script) -> Bool { self.script === script || next?.script === script }
-    private var next: (script: Script, language: Language)?, waiting: Task<Void, Never>?   // until "bye" has been said
+    /// Ends this one, and leaves what is said before it alone.
+    func stop(_ script: Script) {
+        if self.script === script { return stop() }
+        guard next?.script === script else { return }
+        waiting?.cancel()
+        (next, waiting) = (nil, nil)
+    }
+    private var next: (script: Script, language: Language)?, waiting: Task<Void, Never>?   // until "bye" or a filler has been said
 
     func finish(_ script: Script, with rest: String, whole: String) {
         script.add(rest.plainText)
@@ -73,12 +91,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func read(_ script: Script, in language: Language) {
-        if isSayingGoodbye {   // "open Notes, bye Jarvis": what came of it is told after the "bye", not over it
+        if isSayingGoodbye || isFillingIn {   // "open Notes, bye Jarvis": what came of it is told after the "bye", not over it
             next?.script.end()
             next = (script, language)
             guard waiting == nil else { return }
             waiting = Task {
-                while isSayingGoodbye { try? await Task.sleep(for: .milliseconds(20)); if Task.isCancelled { return } }
+                while isSayingGoodbye || isFillingIn { try? await Task.sleep(for: .milliseconds(20)); if Task.isCancelled { return } }
                 let after = next
                 (next, waiting) = (nil, nil)
                 if let after { read(after.script, in: after.language) }
