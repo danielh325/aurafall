@@ -6,9 +6,16 @@ struct TaskSettings: View {
     @ObservedObject var shortcuts = TaskShortcuts.shared
     @State private var draft: TaskDraft?
     @State private var problem: String?
+    @State private var showsAll = false
+
+    static let shown = 5
+    /// Those that ended last come first.
+    static func finished(_ tasks: [ScheduledTask]) -> [ScheduledTask] {
+        tasks.filter(\.state.isOver).sorted { ($0.ended ?? .distantPast, $0.id) > ($1.ended ?? .distantPast, $1.id) }
+    }
 
     var body: some View {
-        let waiting = scheduler.waiting, over = scheduler.tasks.filter(\.state.isOver).reversed()
+        let waiting = scheduler.waiting, over = Self.finished(scheduler.tasks)
         Form {
             Section {
                 HStack {
@@ -51,7 +58,7 @@ struct TaskSettings: View {
             }
             if !over.isEmpty {
                 Section("Finished") {
-                    ForEach(Array(over)) { task in
+                    ForEach(showsAll ? over : Array(over.prefix(Self.shown))) { task in
                         HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(task.action).lineLimit(2)
@@ -63,6 +70,7 @@ struct TaskSettings: View {
                         }
                         .buttonStyle(.borderless)
                     }
+                    if over.count > Self.shown { Button(showsAll ? "Less" : "More (\(over.count - Self.shown))") { showsAll.toggle() }.buttonStyle(.borderless) }
                 }
             }
         }

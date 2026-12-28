@@ -518,18 +518,30 @@ extension SharedAgentTests {
     #expect(!wrong.contains { $0.hasPrefix("ALLOWED") })
 }
 
+@MainActor @Test func finishedTasksThatEndedLastComeFirst() {
+    func task(_ id: Int, _ state: ScheduledTask.State, ended: Double?) -> ScheduledTask {
+        var task = ScheduledTask(id: id, trigger: .now, action: "Task \(id)", giveUp: Date())
+        (task.state, task.ended) = (state, ended.map { Date(timeIntervalSince1970: $0) })
+        return task
+    }
+    let all = [task(1, .done, ended: 900), task(2, .waiting, ended: nil), task(3, .failed, ended: 100), task(4, .acting, ended: nil), task(5, .stopped, ended: 500), task(6, .expired, ended: nil)]
+    #expect(TaskSettings.finished(all).map(\.id) == [1, 5, 3, 6] && TaskSettings.shown == 5)
+}
+
 /// Draws the pages into files, to look at. Opt-in: AURAFALL_DRAW=/tmp swift test --filter drawsTasks
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_DRAW"] != nil)) func drawsTasks() async throws {
     let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AURAFALL_DRAW"]!), stage = Stage()
     stage.now = Date()
     stage.usage = .init(at: stage.now, short: .init(used: 36, resets: stage.now + 5000))
-    _ = try await stage.add { $0.trigger = .at(stage.now + 5); $0.action = "Open the film" }
-    await stage.step(after: 6)
+    for number in 1...8 {   // more than the page shows at first
+        _ = try await stage.add { $0.trigger = .at(stage.now + 5); $0.action = "Open film \(number)" }
+        await stage.step(after: 6)
+    }
     _ = try await stage.add { $0.place = .usage; $0.trigger = .condition("My GPT usage has reset"); $0.action = "Tell ChatGPT to go on"; $0.message = .init(text: "Continue where you left off", app: "ChatGPT", chat: "Sales report") }
     await stage.step()
     var draft = TaskDraft(stage.scheduler.waiting[0], asNew: false)
     draft.every = nil
-    for (name, page, height) in [("tasks", AnyView(TaskSettings(scheduler: stage.scheduler)), 640.0), ("editor", AnyView(TaskEditor(draft: draft, scheduler: stage.scheduler) {}), 460)] {
+    for (name, page, height) in [("tasks", AnyView(TaskSettings(scheduler: stage.scheduler)), 1000.0), ("editor", AnyView(TaskEditor(draft: draft, scheduler: stage.scheduler) {}), 460)] {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: name == "tasks" ? 720 : 520, height: height), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: page.environmentObject(AppSettings.shared).tint(Brand.coral))
