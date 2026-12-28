@@ -328,7 +328,13 @@ class Phone(private val context: Context) {
 
     private fun show(new: MacState) {
         val isExpected = narrator.waiting
+        val hasMoved = new.macListens != null && new.macListens != state.value.state?.macListens
         update { copy(state = new, isConnected = true) }
+        if (hasMoved) {
+            // Without anything of ours in the state, the Mac gives the answer as well.
+            if (new.heard == null && new.confirm == null && new.question == null) narrator.giveUp()
+            leaveToMac()
+        }
         if (new.reply != null && new.isClever) spoken.heard(new.lang)
         narrator.next(new)?.let {
             lastReply = it
@@ -524,6 +530,14 @@ class Phone(private val context: Context) {
         if (!keepsSound) sound.release()
     }
 
+    /** The Mac hears them as well, so the rest of the conversation is its own. The phone waits for its name again. */
+    private fun leaveToMac() {
+        if (!state.value.isActive) return
+        fallAsleep()
+        update { copy(notice = context.getString(R.string.mac_listens)) }
+        nudges.value++
+    }
+
     /** Whenever nobody is using the button and the phone itself is quiet. */
     private fun listenByItself() {
         standby?.cancel()
@@ -610,7 +624,7 @@ class Phone(private val context: Context) {
 
     /** One after the other: whoever goes on talking wants the first thing done as well. */
     private fun sendInLine(said: Sound.Said) {
-        val request = Request.spoken(said.pcm, state.value.state?.confirm, spokenCode, ByItself(said.nameEnds, isLocked))
+        val request = Request.spoken(said.pcm, state.value.state?.confirm, spokenCode, ByItself(said.nameEnds, isLocked), said.at)
         val before = inLine
         inLine = scope.launch {
             before?.join()
@@ -691,6 +705,10 @@ class Phone(private val context: Context) {
                 }
             }
             "locked" -> tell(context.getString(R.string.unlock_first))
+            "mac" -> {
+                if (confirm == null) narrator.takeBack()?.let(::speak)
+                if (request.byItself != null) leaveToMac() else update { copy(notice = context.getString(R.string.mac_listens)) }
+            }
             // A conversation hears every noise and everybody. Only the name on its own means something.
             "noise" -> {
                 if (confirm == null) narrator.takeBack()?.let(::speak)

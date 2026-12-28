@@ -298,7 +298,7 @@ final class Voice {
                 let text = await Dictation.shared.transcribe(samples)
                 guard !Task.isCancelled else { return }
                 guard let text else { continue }
-                if isLeaving(text, atPause: isPause) { return Session.shared.leave(aloud: true) }
+                if isLeaving(text, atPause: isPause) { return sayBye(text) }
                 guard let rest = Self.name.rest(of: text) else { continue }
                 if Self.isScreenLocked() {   // also if it only just was
                     if who.isObeyed {
@@ -339,7 +339,7 @@ final class Voice {
             for share in isMixed ? await OwnWords().pick(from: heard).shares : [] {
                 let text = await Dictation.shared.transcribe(share.sound) ?? ""
                 guard !Task.isCancelled else { return }
-                if isLeaving(text, atPause: isPause) { return Session.shared.leave(aloud: true) }
+                if isLeaving(text, atPause: isPause) { return sayBye(text) }
                 if let rest = Self.name.rest(of: text), !Self.isScreenLocked() { return await wake(saying: rest) }
             }
             if isPause, who == .someoneElse, !isMixed, tap.lastLoud == voiceEnd { tap.keepLast(Self.nameOnset) }   // the owner may be the next to speak
@@ -625,7 +625,7 @@ final class Voice {
             if let said = transcript, mandarin == nil, !isInstant, who.isObeyed, !ear.isCut, Self.words(liveText).count >= Self.words(said).count, session.isInstant(liveText) { (transcript, isInstant) = (liveText, true) }
             if let transcript, who != .someoneElse, Self.isGoodbye(transcript), !holdsHi {   // too short to be sure who it was, and harmless
                 session.input = ""
-                return session.leave(aloud: true)
+                return sayBye(transcript)
             }
             if transcript == "" {   // only its name, or its own "Hi!"
                 let nameEnded = tap.lastLoud
@@ -706,6 +706,7 @@ final class Voice {
     /// From someone else only "stop" counts: it is harmless and may be urgent.
     private func endRequest(_ transcript: String?, by who: VoiceCheck.Verdict = .off) async {
         utterance += 1   // late results for this request must not count towards the next
+        let during = lastSaid
         let session = Session.shared, finished = partials, samples = tap.takeSamples(), live = mandarin ?? liveText, withName = saidWithName, ear = ear, opened = Agent.shared.opened
         Agent.shared.opened = []
         self.ear = OwnWords()
@@ -734,12 +735,32 @@ final class Voice {
         if isIgnored, !isHush, !heard.isEmpty { VoiceCheck.shared.turnedAway(who) }
         if heard.isEmpty || isIgnored { Agent.shared.cancelEarly() } else {
             let next = Agent.shared.opened   // they may already be saying something else
+            var note = note(on: heard, live: live, by: who, ear)
+            switch session.asksToStop(heard) ? .new : SaidOnce.shared.hears(heard, by: .mac, during: during) {
+            case .copy(let ear, _):   // a phone was quicker
+                Agent.shared.cancelEarly()
+                PhoneLink.shared.isHeardHere(ear)
+                return await listening.value
+            case .more(let done): note = [note, SaidOnce.note(done)].compactMap { $0 }.joined(separator: "\n")
+            case .new: break
+            }
+            SaidOnce.shared.did(heard, by: .mac, during: during)
             Agent.shared.opened = opened
-            session.submit(heard, note: note(on: heard, live: live, by: who, ear), isSpokenHere: true)
+            session.submit(heard, note: note, isSpokenHere: true)
             if session.micOn, !session.asksToStop(heard) { session.showHeard(heard) }   // not after "bye"
             Agent.shared.opened = next
         }
         await listening.value
+    }
+
+    /// When what was just said began and ended.
+    private var lastSaid: ClosedRange<Date> { let end = tap.lastLoud; return min(tap.lastStart, end)...end }
+
+    /// Whoever said it into a phone's conversation too only hears one "bye".
+    private func sayBye(_ text: String) {
+        let during = lastSaid, isCopy = if case .copy = SaidOnce.shared.hears(text, by: .mac, during: during) { true } else { false }
+        if !isCopy { SaidOnce.shared.did(text, by: .mac, during: during) }
+        Session.shared.leave(aloud: !isCopy)
     }
 
     /// "Wait", "hold on a second": said over a reply it did what it was for, and Claude would only start talking again.

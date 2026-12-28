@@ -334,13 +334,18 @@ final class PhoneLink: ObservableObject {
     var isCalledToo: () async -> Bool = { await Voice.shared.isCalledToo() }
 
     private func run(_ r: HTTPRequest, by phone: UUID) async -> PhoneAnswer {
-        let said: String
+        let said: String, came = Date(), isByItself = r.headers["x-by-itself"] != nil
+        var during: ClosedRange<Date>?   // when it was said, if the phone knows
         var language = language(of: r)
         let stopsBefore = Session.shared.stops
         var note: String?, byOwner = false   // typed words never unlock the Mac: anyone can type on a phone that isn't locked
         switch r.headers["content-type"]?.prefix(while: { $0 != ";" }).lowercased() {
         case "audio/wav", "audio/aac":
             guard let samples = await Self.recording(in: r) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
+            if let ago = r.headers["x-spoken-ago"].flatMap(Int.init), (0...600_000).contains(ago) {
+                let end = came.addingTimeInterval(-Double(ago) / 1000)
+                during = end.addingTimeInterval(-Double(samples.count) / 16_000)...end
+            }
             let named = isAuto(r) ? nil : language
             if named?.isChinese == true, let problem = await chineseProblem() { return .error(503, problem) }
             let who: VoiceCheck.Verdict
@@ -378,15 +383,56 @@ final class PhoneLink: ObservableObject {
         guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed meanwhile
         phones.noteLanguage(language, of: phone)
 
+        let session = Session.shared, isStop = session.asksToStop(text)
+        if isByItself { conversing.insert(phone) } else { conversing.remove(phone) }
+        if let during, !isStop {   // stopping twice does no harm
+            switch SaidOnce.shared.hears(text, by: .phone(phone), during: during) {
+            case .copy(_, let isLatest):   // the Mac or another phone was quicker
+                guard !isByItself, isLatest, answerInstead(on: phone, to: text) else { return .json(["status": "mac", "heard": text]) }
+                return .json(["status": "accepted", "heard": text])
+            case .more(let done): note = [note, SaidOnce.note(done)].compactMap { $0 }.joined(separator: "\n")
+            case .new: break
+            }
+        }
+
         // Whoever is near a locked phone can say "Hi Jarvis", so a yes has to wait for its owner.
         if r.headers["x-locked"] != nil, Session.shared.confirmID != nil, Self.isYes(text) || Session.shared.confirmsTask && TaskAnswer.read(text) == .yes { return .json(["status": "locked", "heard": text]) }
+        if let during { SaidOnce.shared.did(text, by: .phone(phone), during: during) }
         if settlesConfirm(text, from: phone) { return .json(["status": "accepted", "heard": text]) }
-        let session = Session.shared, isStop = session.asksToStop(text)
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
         session.submit(text, from: phone, note: note, byOwner: byOwner)
         heard = text
         update()
         return .json(["status": isStop ? "stopped" : Voice.isGoodbye(text) ? "bye" : "accepted", "heard": text])
+    }
+
+    /// Phones in a conversation, which nobody is holding or touching.
+    private var conversing: Set<UUID> = []
+    /// When the Mac last took the conversation over from each phone. A new number tells its app to wait for its name again.
+    private var handedOver: [UUID: Int] = [:]
+
+    /// The Mac has just heard what a phone sent first, so from now on they are talking to the Mac. Whoever used the phone's button wants it there.
+    func isHeardHere(_ ear: SaidOnce.Ear) {
+        guard case .phone(let phone) = ear, conversing.contains(phone) else { return }
+        handedOver[phone] = max(Int(Date().timeIntervalSince1970 * 1000), (handedOver[phone] ?? 0) + 1)
+        // The answer comes here too, unless the phone is already giving it or was asked something.
+        let isAsking = switch Session.shared.phase { case .asking, .confirming: true; default: false }
+        if origin == phone, reply == nil, !isAsking { origin = nil }
+        update()
+    }
+
+    /// The Mac was quicker with something said into a phone on purpose, so it isn't done again, but the phone gets the answer. False if the Mac is already giving it.
+    private func answerInstead(on phone: UUID, to text: String) -> Bool {
+        let session = Session.shared
+        guard origin == nil, !Speaker.shared.isSpeaking else { return false }
+        if session.phase == .idle {
+            guard let told = session.reply, !told.isEmpty else { return false }
+            origin = phone
+            say(told)
+        } else { origin = phone }
+        heard = text
+        update()
+        return true
     }
 
     /// While the Mac waits for a yes, anything but a yes is a no, and more than "no" is a new request. True if the text was only an answer.
@@ -622,6 +668,7 @@ final class PhoneLink: ObservableObject {
         let own = phones.language(of: phone), shown = question ?? waiting?["what"] as? String ?? text.map(own.own)
         func mine(_ value: Any?) -> Any { isMine ? value ?? NSNull() : NSNull() }
         var state: [String: Any] = ["phase": phase, "label": own.own(label), "lang": mine(shown.map { Language.of($0, expecting: own).rawValue }), "heard": mine(heard), "reply": mine(text.map(own.own)), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isAway, "auto": true]
+        if let moved = handedOver[phone] { state["macListens"] = moved }
         if let alerts = agentAlerts[phone], !alerts.isEmpty {
             state["agentAlerts"] = alerts.map { $0.json(AgentJobs.shared.ongoing(for: phone)) }
             state["agentAlertsReady"] = session.canAnnounceAgentAlert

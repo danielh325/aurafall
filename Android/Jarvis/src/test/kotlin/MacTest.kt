@@ -55,6 +55,20 @@ class MacTest {
         assertEquals(listOf("zh", "zh", "zh", "zh", "auto", "en"), requests.map { it.requestHeaders.getFirst("X-Language") })
     }
 
+    @Test fun `says how long ago it was spoken, anew for every try`() = runBlocking {
+        serve { if (requests.size < 2) it.close() else it.answer(200, """{"status":"mac","heard":"open notes"}""") }
+        val request = Request.spoken(ByteArray(320), null, byItself = ByItself(null, false), saidAt = System.currentTimeMillis() - 1_000)
+        val answer = untilAnswered(120_000, System::currentTimeMillis, { delay(300) }) { left -> mac.say(request, left) }
+        assertEquals(Answer("mac", "open notes"), answer)
+        val ago = requests.map { it.requestHeaders.getFirst("X-Spoken-Ago").toLong() }
+        assertTrue("$ago", ago[0] >= 1_000 && ago[1] >= ago[0] + 300 && ago[1] < 20_000)
+        assertEquals(listOf("1", "1"), requests.map { it.requestHeaders.getFirst("X-By-Itself") })
+        mac.say(Request.typed("open notes"), 5_000)
+        mac.say(Request.spoken(ByteArray(320), null), 5_000)   // with the button
+        assertEquals(listOf(false, true), requests.drop(2).map { it.requestHeaders.containsKey("X-Spoken-Ago") })
+        assertTrue(requests.drop(2).none { it.requestHeaders.containsKey("X-By-Itself") })
+    }
+
     @Test fun `acknowledges a spoken agent alert without submitting a voice request`() = runBlocking {
         serve { it.sendResponseHeaders(204, -1); it.close() }
         val id = "020da63d-81bb-4dd4-8f67-b8df913e6b86"

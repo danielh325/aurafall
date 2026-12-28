@@ -25,6 +25,7 @@
     <string name="stopped">已停止。</string>
     <string name="not_you">听起来不像你的声音，所以没有执行。</string>
     <string name="not_caught">我没听清。</string>
+    <string name="mac_listens">你的 Mac 也听到了，由它来回答。</string>
     <string name="no_longer_waiting">这件事已经不需要回答了。</string>
     <string name="stop_not_reached">停止指令没有送到 Mac。</string>
     <string name="sound_busy">其他应用正在使用声音。</string>

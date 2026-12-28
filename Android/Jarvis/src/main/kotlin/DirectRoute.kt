@@ -134,7 +134,7 @@ class DirectRoute(private val ticket: String, private val key: ByteArray) : Rout
     private suspend fun <T> talk(stream: BiStream, out: Outgoing, read: (Reply) -> T): T = coroutineScope {
         val small = if (out.method == "POST") out.smaller() else null
         val body = small?.second ?: out.body
-        val headers = out.headers + listOfNotNull("X-Sound" to "adpcm", small?.let { "Content-Type" to it.first }, "Content-Length" to "${body.size}")
+        val headers = out.headers + out.late() + listOfNotNull("X-Sound" to "adpcm", small?.let { "Content-Type" to it.first }, "Content-Length" to "${body.size}")
         val head = "${out.method} ${out.path} HTTP/1.1\r\n" + headers.entries.joinToString("") { "${it.key}: ${it.value}\r\n" } + "\r\n"
         try { withTimeout(out.left) { stream.send().writeAll(head.toByteArray() + body) } } catch (_: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()

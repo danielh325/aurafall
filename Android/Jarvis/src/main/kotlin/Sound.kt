@@ -97,8 +97,8 @@ class Sound(private val context: Context) {
 
     // MARK: "Hey Jarvis"
 
-    /** What was said without a button: the sound, and where the name ends in it, in ms, if it is in there. */
-    class Said(val pcm: ByteArray, val nameEnds: Int?, val goesOn: Boolean = true)
+    /** What was said without a button: the sound, where the name ends in it, in ms, if it is in there, and when it was over. */
+    class Said(val pcm: ByteArray, val nameEnds: Int?, val goesOn: Boolean = true, val at: Long = System.currentTimeMillis())
 
     /** A call rings or is going on. Nobody is listened to then. */
     val isInCall get() = audio.mode != AudioManager.MODE_NORMAL
@@ -170,12 +170,13 @@ class Sound(private val context: Context) {
         val frame = ShortArray(FRAME_SAMPLES)
         var verdict = EndOfSpeech.Verdict.LISTENING
         var time = 0
+        var endedAt = 0L
         while (true) {
             if (answer.isCompleted) {
                 if (!answer.await()) return@coroutineScope null
                 calledAt = volume
                 if (!end.heardSpeech && time >= WAITS_MS) return@coroutineScope Said(name, ms(name), goesOn = false)
-                if (verdict == EndOfSpeech.Verdict.FINISHED) return@coroutineScope Said(pcm.toByteArray(), ms(name))
+                if (verdict == EndOfSpeech.Verdict.FINISHED) return@coroutineScope Said(pcm.toByteArray(), ms(name), at = endedAt)
             }
             if (!read.fill(frame)) throw SoundBusy()
             time += FRAME_MS
@@ -184,6 +185,7 @@ class Sound(private val context: Context) {
             val level = loudness(frame, frame.size)
             if (answer.isCompleted) onLevel(level)
             verdict = end.hear(level)
+            endedAt = System.currentTimeMillis()
         }
         @Suppress("UNREACHABLE_CODE") null
     }
