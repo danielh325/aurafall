@@ -65,11 +65,15 @@ func e2eDictationTranscribesSpeech() async throws {
 /// 16 kHz samples of a Mac voice saying something.
 func spoken(_ text: String, by voice: String, rate: Int = 175) throws -> [Float] { Dictation.resample(try recording(of: text, by: voice, rate: rate)) }
 
+private let recordingsAtOnce = DispatchSemaphore(value: 4)   // the Mac's voice froze with ten
+
 /// Kept for the next run, as the Mac takes a second or more for each, and much longer when it is overloaded.
 private func recording(of text: String, by voice: String, rate: Int) throws -> AVAudioPCMBuffer {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aurafall-voices")
     let url = folder.appendingPathComponent("\(voice) \(rate) \(text.prefix(180)).aiff".replacingOccurrences(of: "/", with: "-"))
     if !FileManager.default.fileExists(atPath: url.path) {
+        recordingsAtOnce.wait()
+        defer { recordingsAtOnce.signal() }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let draft = folder.appendingPathComponent("\(UUID().uuidString).aiff")
         let say = Process()
