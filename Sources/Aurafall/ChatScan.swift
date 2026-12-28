@@ -2,8 +2,7 @@ import AppKit
 import ApplicationServices
 import os
 
-/// Tells the user when any AI chat on this Mac has finished, also those Jarvis has nothing to do with. Every 5 seconds it notes which chats
-/// have begun to work, silently, and whether the noted ones are done. Only titles and states are kept, and only in memory.
+/// Follows chats on this Mac, including those the user started, without bringing an app forward.
 @MainActor
 final class ChatScan {
     static let shared = ChatScan()
@@ -49,7 +48,7 @@ final class ChatScan {
     lazy var readers = ChatReaders()
 
     private var ledgers: [Source: ChatLedger] = [:]
-    private var told: [(app: ChatApp, title: String, by: Source, at: Date)] = []
+    private var told: [(app: ChatApp, title: String, needsInput: Bool, by: Source, at: Date)] = []
     private var loop: Task<Void, Never>?
     var recorded: [SeenChat] { ledgers.values.flatMap(\.running) }
 
@@ -94,14 +93,17 @@ final class ChatScan {
 
     private func tell(_ ending: ChatLedger.Ending, by source: Source) {
         let chat = ending.chat, now = hands.now(), title = OpenView.plain(chat.title)
+        let needsInput = ending.outcome.needsInput
         told.removeAll { now.timeIntervalSince($0.at) > Self.sameWithin }
         // Two places can tell of one chat, and one of them may not know its title yet.
-        let isTwice = told.contains { $0.app == chat.app && $0.by != source && ($0.title == title || $0.title.isEmpty || title.isEmpty) }
+        let isTwice = told.contains {
+            $0.app == chat.app && $0.needsInput == needsInput && $0.by != source && ($0.title == title || $0.title.isEmpty || title.isEmpty)
+        }
         // Never a title.
         Self.log.notice("\(chat.app.rawValue, privacy: .public): \(String(describing: ending.outcome), privacy: .public), on screen \(chat.wasOnScreen), followed \(chat.isFollowed), twice \(isTwice)")
         guard !chat.isFollowed, !isTwice else { return }
-        told.append((chat.app, title, source, now))
-        guard !chat.wasOnScreen else { return }
+        told.append((chat.app, title, needsInput, source, now))
+        guard needsInput || !chat.wasOnScreen else { return }
         hands.announce(AgentAlert(agent: chat.agent, place: chat.place, title: chat.title, language: Language.of(chat.title), outcome: ending.outcome), listener())
     }
 
@@ -193,7 +195,8 @@ final class ChatReaders {
     /// The list says nothing about how the open chat ended, but its window does: a finished answer has its buttons.
     private func proven(_ chats: [SeenChat], in target: Target, showing view: OpenView, _ surface: ChatSurface) async -> [SeenChat] {
         let app: ChatApp = surface == .harness ? .harness : .claude
-        guard let i = chats.firstIndex(where: view.shows), chats[i].state == .running || chats[i].state == .quiet && openAnswers[app]?.title == chats[i].key else {
+        guard let i = chats.firstIndex(where: view.shows),
+              chats[i].state == .running || openAnswers[app]?.title == chats[i].key else {
             openAnswers[app] = nil
             return chats
         }
@@ -202,7 +205,10 @@ final class ChatReaders {
         if chats[i].state == .running {
             if openAnswers[app]?.title != chats[i].key { openAnswers[app] = (chats[i].key, sample.responseControls) }
         } else if !sample.generating, let before = openAnswers[app], Self.isAnswered(sample, before: before.controls) {
-            chats[i].state = .ended(.finished)
+            if chats[i].state == .quiet || chats[i].state == .ended(.finished) {
+                let hasNewQuestion = sample.responseControls > before.controls && sample.turns.last?.replyQuestion == true
+                chats[i].state = .ended(hasNewQuestion ? .needsInput(.question) : .finished)
+            }
         }
         return chats
     }
@@ -240,9 +246,16 @@ final class ChatReaders {
             if known[other] != nil { seen.append(one.chat) }
         }
         if sample.generating || known[key] != nil {
-            let state: SeenChat.State = sample.generating ? .running : sample.turns.last?.answered == true ? .ended(.finished) : .quiet
+            let state: SeenChat.State
+            if sample.generating {
+                state = .running
+            } else if let turn = sample.turns.last, turn.answered {
+                state = .ended(turn.replyQuestion ? .needsInput(.question) : .finished)
+            } else {
+                state = .quiet
+            }
             let chat = SeenChat(app: .chatGPT, key: key, agent: "ChatGPT", place: .desktop, title: sample.conversation, state: state, host: "com.openai.codex")
-            known[key] = state == .ended(.finished) ? nil : (chat, 0)
+            known[key] = state.isActive || state == .quiet ? (chat, 0) : nil
             seen.append(chat)
         }
         return seen
@@ -265,19 +278,17 @@ final class ChatReaders {
 
     struct OrcaAgent: Decodable {
         let orcaSessionId: UUID?, paneKey: String?, agent: String, state: String, workspace: String?, repo: String?, title: String?, updatedAt: Double?
+        let lastAssistantMessage: String?
         private struct Listing: Decodable { let agents: [OrcaAgent] }
         static func all() async throws -> [OrcaAgent] { let listing: Listing = try await OrcaChats.shared.run(["agent", "list"]); return listing.agents }
 
-        var place: String {
-            let (repo, workspace) = (repo ?? "", workspace ?? "")
-            return String((repo.isEmpty || workspace.localizedCaseInsensitiveContains(repo) ? workspace : "\(repo) \(workspace)").prefix(OrcaChats.Chat.longestPlace)).trimmingCharacters(in: .whitespaces)
-        }
+        var place: String { OrcaChats.Chat.spokenPlace(repo: repo ?? "", workspace: workspace ?? "") }
         /// `ending` looks up how it really ended, as Orca also calls a chat done that was stopped or failed.
         func seen(ending: () -> AgentAlert.Outcome) -> SeenChat? {
             guard let key = orcaSessionId?.uuidString ?? paneKey else { return nil }
             let now: SeenChat.State = switch state {
             case "working": .running
-            case "blocked", "waiting": .waiting
+            case "blocked", "waiting": .needsInput(.input)
             case "done": .ended(ending())
             default: .quiet
             }
@@ -285,9 +296,13 @@ final class ChatReaders {
         }
     }
     private var working: Set<String> = []
+    private var firstReplies: [String: Int] = [:]
 
     private func orca() async -> ChatLedger.Reading {
-        guard NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == ClaudeCodeRecords.orca }) else { working = []; return .closed }
+        guard NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == ClaudeCodeRecords.orca }) else {
+            (working, firstReplies) = ([], [:])
+            return .closed
+        }
         guard let agents = try? await OrcaAgent.all() else { return .unreadable }
         // Only for those that were at work a moment ago is it worth a look into the records.
         let over = agents.filter { $0.state == "done" && working.contains($0.orcaSessionId?.uuidString ?? $0.paneKey ?? "") }
@@ -303,8 +318,24 @@ final class ChatReaders {
             }
             return found
         }.value
-        working = Set(agents.filter { ["working", "blocked", "waiting"].contains($0.state) }.compactMap { $0.orcaSessionId?.uuidString ?? $0.paneKey })
-        return .chats(agents.compactMap { one in one.seen { outcomes[one.orcaSessionId?.uuidString ?? one.paneKey ?? ""] ?? .finished } })
+        let seen = agents.compactMap { one in
+            one.seen {
+                let key = one.orcaSessionId?.uuidString ?? one.paneKey ?? ""
+                let outcome = outcomes[key] ?? .finished
+                if outcome == .finished, let before = firstReplies[key], let reply = one.lastAssistantMessage,
+                   before != one.lastAssistantMessage.hashValue, AgentAlert.Attention.inReply(reply) != nil {
+                    return .needsInput(.question)
+                }
+                return outcome
+            }
+        }
+        working = Set(seen.filter { $0.state.isActive }.map(\.key))
+        firstReplies = firstReplies.filter { working.contains($0.key) }
+        for one in agents {
+            guard let key = one.orcaSessionId?.uuidString ?? one.paneKey, working.contains(key), firstReplies[key] == nil else { continue }
+            firstReplies[key] = one.lastAssistantMessage.hashValue
+        }
+        return .chats(seen)
     }
     /// With no record Orca's word counts. Several that ended at the same moment only help if they say the same.
     nonisolated static func agreed(_ endings: [AgentAlert.Outcome]) -> AgentAlert.Outcome {
