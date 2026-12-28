@@ -146,7 +146,7 @@ enum Tools {
         if name == "confirm_action" {
             Agent.shared.wasConfirmed = true
             if result.text == approved, let steps = args["steps"] as? [Any], !steps.isEmpty {
-                result = await attempt("do_steps", args)
+                result = await $isApproved.withValue(true) { await attempt("do_steps", args) }
                 result.text = approved + ". " + result.text
             }
         }
@@ -155,10 +155,13 @@ enum Tools {
     }
 
     private static let approved = "approved"
+    /// The user has just agreed to these steps.
+    @TaskLocal static var isApproved = false
 
     private static func attempt(_ name: String, _ args: [String: Any]) async -> ToolResult {
         do {
             var result = try await dispatch(name, args)
+            if !result.isError { PressWhenShown.finished(name) }
             // Neither leaves anything to look at: the jobs run, the drawing is there.
             if !result.isError, let say = name == "start_agents" ? args["say"] : name == "annotate" && args["done"] as? Bool == true ? args["text"] : nil {
                 let told = Agent.shared.tell(say)
@@ -183,6 +186,7 @@ enum Tools {
             try await Agent.shared.finishOpening()
             try await yieldToHuman()
             try control.check(control.generation)
+            if name != PressWhenShown.toolName { PressWhenShown.did(name, a) }
         }
         if TaskScheduler.shared.isActing, name == "type_text" || name == "press_keys", let why = TaskScheduler.shared.refusal(of: name, a, in: await frontApp()) { throw ToolError.failed(why) }
         if name == "type_text" || name == "press_keys" {
@@ -213,6 +217,7 @@ enum Tools {
             let clicks = max(1, min(3, int(a["clicks"]) ?? 1))
             session.phase = .acting(clicks > 1 ? "Double-clicking" : "Clicking")
             try await control.click(at: p, button: button, count: clicks)
+            PressWhenShown.last?.point = p
         case "move_mouse":
             try await control.move(to: try await point(a, "x", "y"))
         case "drag":
@@ -245,7 +250,7 @@ enum Tools {
             guard let url = URL(string: try string(a, "url")), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
                 throw ToolError.invalid("Only http(s) URLs are allowed")
             }
-            guard NSWorkspace.shared.open(url) else { throw ToolError.failed("Couldn't open \(url.absoluteString)") }
+            try await AppControl.open(url.absoluteString)
         case "wait":
             return try await wait(a)
         case "set_status":
@@ -543,6 +548,7 @@ enum Tools {
     }
 
     static func screenshotResult(_ prefix: String, skipIfUnchanged: Bool = false) async throws -> ToolResult {
+        PressWhenShown.looked()
         if let standIn {
             let look = await standIn("screenshot", [:])
             return ToolResult(text: prefix + " " + look.text, imageBase64: look.imageBase64)
@@ -554,6 +560,10 @@ enum Tools {
         let found = await MainActor.run { frontElements() }
         finishAX()
         let shot = try await capture.value
+        AXTree.seen = found
+        // Read while Claude thinks, so what comes up later can be told from what was there.
+        let isListed = found.map { !$0.isLate && $0.all.count >= PressWhenShown.fewThings } ?? false
+        PressWhenShown.seenWords = isListed ? nil : Task { try? await PressWhenShown.Window.front().words() }
         let size = shot.mapping.imageSize
         var hasher = Hasher()
         hasher.combine(shot.jpeg)

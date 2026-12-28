@@ -51,6 +51,10 @@ The Mac pilot used the Aurafall debug bridge from checkout `270e96a`, Claude Cod
 
 Aurafall saved the correct code in the transfer task and reached the step cap before returning done. Its token count was unavailable for that task. The standalone reference switched between Mail and Notes repeatedly without saving. In the separate transfer-only trial, both Sonnet 5.6 and Opus 5.6 succeeded in six steps when prompted to retain a note, and Aurafall again saved the code within eight steps. The two runs overlapped briefly, and the second Aurafall process waited for SwiftPM. Treat all timings as observations of these configurations under local load.
 
+## Buttons that come up later
+
+`scripts/localbench/run --later --seed 17` has 15 tasks in which each button only comes up 0.06 to 0.9 seconds after the one before it: a download, an export and a setup of four pages, plus two traps, an unexpected question in between and an older page with the same button. Without `--agents` it checks that every page can be solved the right way and only that way. Give Aurafall enough steps for a live run, since every look at the screen counts as one (`--steps 300`).
+
 ## The randomized 100-task suite
 
 `scripts/localbench/run --hundred --seed 17` exercises the scorer offline with a correct, wrong and untouched state for each case. The seed fixes ten variants each of offers, document editing, invoice math, file choice, code transfer, popups, dictation, interruption, calendars and inventory. These are repeated variations on ten templates. They do not represent 100 independent desktop skills.

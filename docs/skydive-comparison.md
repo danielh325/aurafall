@@ -81,6 +81,29 @@ Thirty-five everyday requests across apps, with real Claude on a [simulated Mac]
 
 The user gets the reply equally fast, as it was already given before the check. The prompt was adjusted with these requests, so they are no independent test. The [100 single-screen tasks](localbench.md#aurafall-against-plain-claude-both-already-running) are.
 
+### Fifth pass · the Mac waits for the next button
+
+Skydive's model watches a live video of the screen. Claude takes single pictures, and each look costs about 1.25 seconds, so a button that only comes up after a step used to cost another look. Now Claude names it in advance (`press_when_shown "Save"`) and the Mac watches for it: in the app's own list of what is in its window, or, if there is none, in a picture read on the Mac. It presses once the button has stood still for two looks in a row, about 0.1 seconds after it came up in a list and 0.3 seconds in a picture.
+
+| Rule | Why |
+| --- | --- |
+| A button that was already there is only pressed once the page has changed. Clocks, counters and a single status line don't count as a change. After a choice or typing in a form, a second in which nothing changes is enough | A slow page still shows the old "Download" |
+| Only in the app Claude saw in front, or the one a step has just opened | Another app can come to the front by itself, with a "Continue" of its own |
+| Two with the same name, or a name that doesn't come up: Claude looks | A wrong press costs more than a look |
+| An app's list that takes longer than 0.15 seconds isn't used, only the picture | Half a list can hide the second "Save", or the question that "OK" answers |
+| Names that send, pay, delete, publish or allow something are refused outside `confirm_action`, and so is "OK" next to such words | Nobody has seen what they do yet |
+
+Forty-five tasks on [pages with buttons that come up after 0.06 to 0.9 seconds](localbench.md#buttons-that-come-up-later) (seeds 37, 41 and 43), once per build, both builds at the same time, with real Claude, on a MacBook in Low Power Mode:
+
+| | Right | Until done, mean | Cost |
+| --- | ---: | ---: | ---: |
+| Before (`2f8d076`) | 45 of 45 | 9.4 s | $0.024 |
+| After | 45 of 45 | 4.5 s | $0.012 |
+
+The pages' own delays are included. Where an unexpected question came up in between, it only went from 9.2 to 6.1 seconds, as the Mac first waits two seconds for the button that doesn't come. Twenty of the 100 single-screen tasks, where nothing comes up later, took 1.7 seconds before and 1.6 after, all of them right. Rules that these pages don't use (tabs, choices in forms) changed after the first 30 tasks.
+
+These pages can only be seen as pictures. The way through an app's own list is tested with simulated windows, not yet with real apps. The reader knows only Latin letters. On an ordinary monitor it recognised 93 % of 70 button names in several fonts and colours, on a Retina screen 98 %; what it can't read, Claude looks at.
+
 #### Compare future builds
 
 On each revision run the full Swift tests first, then collect the following log on the same Mac with similar load. Change the filename for the candidate. Keep the same compiler configuration across both builds. These debug test logs are for new comparisons, separate from the optimized parser table.

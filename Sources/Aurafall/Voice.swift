@@ -880,6 +880,11 @@ final class AudioTap: @unchecked Sendable {
     func keepEverything() { lock.withLock { isWaiting = false } }
     func waitForVoice() { lock.withLock { (isWaiting, isAnnounced) = (true, false); past = [] } }
 
+    /// The microphone hears Aurafall's own sound, maybe louder than the user. Until it has gone, only what the detector takes for a voice counts as one.
+    func expectChime() { lock.withLock { chimeEnds = Date() + TimeInterval(Chime.length) + Self.chimeDelay } }
+    private var chimeEnds = Date.distantPast
+    private static let chimeDelay: TimeInterval = 0.3   // macOS takes a moment to play it
+
     init() { DispatchQueue.global().async { SpeechDetector.prepare() } }   // or the first word would wait for it
 
     func setMuted(_ value: Bool, overhearing: Bool = false) {
@@ -923,8 +928,10 @@ final class AudioTap: @unchecked Sendable {
     }
 
     private func take(_ resampled: [Float], _ buffer: AVAudioPCMBuffer) {
-        let level = Self.level(resampled)
         lock.lock()
+        let mayBeChime = isWaiting && Date() < chimeEnds
+        if mayBeChime { detector.hear(resampled) }
+        let level = mayBeChime && !detector.hearsVoice ? 0 : Self.level(resampled)
         samples += resampled
         if isWaiting, samples.count > 2 * Self.waitingSamples { samples = Array(samples.suffix(Self.waitingSamples)) }
         // A louder utterance must not set the threshold for the next one.

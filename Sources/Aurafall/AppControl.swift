@@ -3,11 +3,12 @@ import ApplicationServices
 
 /// How an open_app target should be resolved.
 enum AppTarget: Equatable {
-    case path(String), bundleID(String), name(String)
+    case path(String), page(URL), bundleID(String), name(String)
 
     static func classify(_ raw: String) -> AppTarget {
         let s = raw.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("/") || s.hasPrefix("~") { return .path((s as NSString).expandingTildeInPath) }
+        if let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased() ?? "") { return .page(url) }
         // Reverse-DNS like com.apple.Safari: dots, no spaces, and not just "Foo.app".
         let parts = s.split(separator: ".")
         if parts.count >= 3, !s.contains(" "), !s.lowercased().hasSuffix(".app") { return .bundleID(s) }
@@ -110,6 +111,8 @@ enum AppControl {
             } else {
                 app = try await ws.open(url, configuration: config)
             }
+        case .page(let url):
+            app = try await ws.open(url, configuration: config)
         case .bundleID(let id):
             guard let url = ws.urlForApplication(withBundleIdentifier: id) else { throw ToolError.invalid("No app with bundle id \(id)") }
             app = try await ws.openApplication(at: url, configuration: config)
@@ -256,6 +259,21 @@ enum AppControl {
             return WindowInfo(id: id, pid: pid, app: w[kCGWindowOwnerName as String] as? String ?? "?", title: title, frame: r,
                               onScreen: hereIDs.contains(id))
         }
+    }
+
+    /// Where this app's front window is, which can be a dialog or an open menu, but not a tooltip.
+    static func frontFrame(of pid: pid_t) -> CGRect? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.lazy.filter { $0[kCGWindowOwnerPID as String] as? pid_t == pid }.compactMap {
+            ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+        }.first { $0.height > 40 }
+    }
+
+    /// The app that would get a click here.
+    static func owner(at p: CGPoint) -> pid_t? {
+        let point = CGPoint(x: p.x, y: (NSScreen.screens.first?.frame.height ?? 0) - p.y)
+        let window = CGWindowID(NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0))
+        return (CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]])?.first?[kCGWindowOwnerPID as String] as? pid_t
     }
 
     /// Lines telling Claude what is open, so "the other window" or "that app" makes sense without looking around.

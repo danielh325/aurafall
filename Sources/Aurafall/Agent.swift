@@ -54,6 +54,8 @@ final class Agent {
       write something: open_app, press_keys cmd+n, type_text with ALL the text including line breaks
       fill a form: click the first field, type_text, press_keys tab, type_text, press_keys tab, type_text
       gather facts: browser_navigate, browser_read, browser_navigate, browser_read (look:false; the text comes back)
+      go on with what a step brings up, without looking, when the user names it or you know its words: click Export, press_when_shown "PDF", press_when_shown "Save"
+      go through pages, however long each takes: click Next, press_when_shown "Next", press_when_shown "Next", press_when_shown "Finish"
       arithmetic in Calculator: open_app, type_text "12*30="
     Also don't take a screenshot you don't need (action tools already return one); go straight to URLs, app names, \
     menu_select, ui_press and shortcuts instead of looking around. Start writing the steps at once instead of planning them first, and keep replies brief.
@@ -106,7 +108,7 @@ final class Agent {
     and prefer elements in open menus and dialogs. If a tool says stale_target, call ui_tree again. Use \
     menu_select or the keyboard for menus (cmd+shift+/ searches an app's Help menu), and keyboard shortcuts \
     (⌘L, ⌘T, ⌘W, ⌘`, ⌘,) whenever they exist.
-    - After any action that changes the screen a lot (new app, page, dialog, Space), look again before continuing.
+    - After any action that changes the screen a lot (new app, page, dialog, Space), look again before continuing, unless wait or press_when_shown can take it from there.
     - Never draw a signature or type into password fields.
     - Move between apps like a real user: open_app (name, bundle id or file path), activate_app, \
     press_keys cmd+tab, or click_dock_item. list_apps / list_windows tell you what is open before you guess.

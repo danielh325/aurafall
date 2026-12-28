@@ -42,6 +42,10 @@ enum PowerTools {
             "app": appArg, "max_nodes": prop("integer", "default 150, max 400"),
         ]),
         tool("ui_press", "Press element #N from the latest element list (buttons, checkboxes, links, menu items, rows). Fails with stale_target if it moved or changed; then call ui_tree again. Falls back to clicking its center.", ["index": prop("integer", "the #N from ui_tree")], required: ["index"]),
+        tool(PressWhenShown.toolName, "Press something by its name the moment it shows up in the front window. For what an earlier step brings up: a page's button, then one in the dialog it opens, then the next page's Next, all in the same do_steps without you looking in between. Only with words you are sure of; if it doesn't come up, you get a screenshot. It waits for the next one, so press what you already see with ui_press or click.", [
+            "name": prop("string", "its exact words, with | between alternatives, e.g. 'Download|Download now'"),
+            "seconds": prop("number", "longest wait, default 10, up to 120"),
+        ], required: ["name"]),
         tool("ui_set_value", "Set the text of element #N from the latest element list (text fields, search fields, combo boxes) and verify it took. Use click + type_text if it refuses. Never for password fields.", [
             "index": prop("integer", "the #N from ui_tree"), "text": prop("string", ""),
         ], required: ["index", "text"]),
@@ -63,7 +67,7 @@ enum PowerTools {
     /// State-changing tools: they yield to the human first and return a fresh screenshot.
     static let mutating: Set<String> = [
         "activate_app", "hide_app", "quit_app", "window_action", "click_dock_item", "show_desktop", "mission_control",
-        "switch_space", "spotlight", "menu_select", "ui_press", "ui_set_value", "browser_navigate", "browser_switch_tab",
+        "switch_space", "spotlight", "menu_select", "ui_press", PressWhenShown.toolName, "ui_set_value", "browser_navigate", "browser_switch_tab",
         "browser_close_tab", "browser_back", "browser_forward", "browser_reload", "browser_run_js",
     ]
 
@@ -119,7 +123,12 @@ enum PowerTools {
         case "ui_press":
             guard let index = Tools.int(a["index"]) else { throw ToolError.invalid("Missing 'index'") }
             if let center = try AXTree.press(index) { try await ComputerControl.shared.click(at: center) }
+            PressWhenShown.last?.point = AXTree.center(index)
             return try await Tools.actionResult("Pressed #\(index).")
+        case PressWhenShown.toolName:
+            let name = try Tools.string(a, "name")
+            let took = try await PressWhenShown.run(name, seconds: Tools.double(a["seconds"]), in: .front())
+            return try await Tools.actionResult("Pressed after \(String(format: "%.1f", took)) s.")
         case "ui_set_value":
             guard let index = Tools.int(a["index"]) else { throw ToolError.invalid("Missing 'index'") }
             session.phase = .acting("Typing")

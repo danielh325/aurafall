@@ -134,7 +134,7 @@ dialog{border:0;border-radius:16px;padding:38px}dialog::backdrop{background:#001
 </style><header>Aurafall &nbsp; / &nbsp; Practice workspace</header><main>BODY
 <output></output></main><script>
 window.events=[]
-document.querySelector('dialog')?.showModal()
+document.querySelector('dialog:not([data-later])')?.showModal()
 document.addEventListener('click',e=>{
  const b=e.target.closest('button')
  if(!b)return
