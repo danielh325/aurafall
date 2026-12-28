@@ -526,13 +526,37 @@ func e2eShortCommandsActAtOnce() async throws {
     #expect(tap.samplesSoFar().count == AudioTap.onset)
 }
 
-/// Silently: the notes are there and quiet, and macOS plays them away from the main thread.
-@Test func listeningSoundsAreShortAndQuiet() async {
+/// Silently: the notes are loud enough, don't crackle and fade out, and macOS plays them away from the main thread.
+@Test func listeningSoundsAreShortAndClear() async {
     for notes in [Chime.rising, Chime.falling] {
         let samples = Chime.samples(notes)
-        #expect(samples.count == 22_050 && samples.map(abs).max()! > 0.1 && samples.map(abs).max()! < 0.3 && samples.suffix(100).allSatisfy { abs($0) < 0.002 })
+        #expect(samples.count == 26_460 && samples.map(abs).max()! > 0.3 && samples.map(abs).max()! < 0.6 && samples.suffix(100).allSatisfy { abs($0) < 0.002 })
     }
     for isListening in [true, false] { #expect(await Chime.shared.play(isListening: isListening, volume: 0)) }
+}
+
+/// The microphone hears them too, up to louder than the user.
+@Test func itsOwnSoundsAreNobodyTalking() throws {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, words = try audio([("scroll down", silence: 0)]).samples
+    func isTaken(_ sound: [Float], isExpected: Bool = true) throws -> Bool {
+        let tap = AudioTap(), calls = LiveTexts()
+        tap.ingest(try AurafallTests.sound(0.001))
+        tap.onVoice = { calls.add("voice") }
+        if isExpected { tap.expectChime() }
+        for start in stride(from: 0, to: sound.count - 512, by: 512) {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
+            buffer.frameLength = 512
+            for i in 0..<512 { buffer.floatChannelData![0][i] = sound[start + i] }
+            tap.ingest(buffer)
+        }
+        return !calls.all.isEmpty
+    }
+    for notes in [Chime.rising, Chime.falling] {
+        let chime = Chime.samples(notes, rate: 24_000)
+        #expect(try isTaken(chime, isExpected: false))
+        for volume in [0.1, 0.5, 1, 1.8] as [Float] { #expect(try !isTaken(chime.map { $0 * volume }), "\(notes) at \(volume)") }
+        #expect(try isTaken(zip(chime, words).map { $0 * 0.5 + $1 }), "words over \(notes)")
+    }
 }
 
 @Test func theGreetingSetsProximityEvenWhenLoudConversationIsStillBuffered() throws {
