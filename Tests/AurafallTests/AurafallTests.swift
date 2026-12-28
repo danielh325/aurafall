@@ -816,3 +816,7 @@ func makeClaude(_ script: String) throws -> URL {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
     return file
 }
+
+@MainActor @Test func newUsersGetTenSecondsToCancel() {
+    #expect(AppSettings.shared.confirmSeconds == 10 && AppSettings.confirmRange.contains(10))
+}
