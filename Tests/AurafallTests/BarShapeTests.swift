@@ -246,6 +246,13 @@ extension SharedAgentTests {
             #expect(await AppControl.waitUntil(6) { BarRest.shared.isResting })
             session.input = "Open Notes and write down"
             try await picture("\(anchor)-3-some")
+            session.input = ""
+            session.showHeard("What's the weather tomorrow?")
+            try await picture("\(anchor)-3-heard")
+            session.phase = .thinking
+            session.showHeard("Please find the cheapest flight to Boston next Friday, compare it with the train and tell me which one gets me there before noon.")
+            try await picture("\(anchor)-3-heard-long")
+            session.phase = .idle
             session.input = String(repeating: "Then send the summary of this week to Sam and ask when we can meet. ", count: 5)
             try await picture("\(anchor)-4-long")
             (session.input, session.reply) = ("", "I opened Notes, wrote down the three points from your meeting and moved the call with Sam to half past three.")

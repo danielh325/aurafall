@@ -67,6 +67,26 @@ final class Session: ObservableObject {
         }
     }
 
+    /// What it understood of a spoken request: shown in the empty bar until the reply is there, or for a moment if none comes.
+    @Published private(set) var heardText: String?
+    private var heardTask: Task<Void, Never>?
+    static var heardAtLeast = 2.0   // tests wait less
+    func showHeard(_ text: String) {
+        heardTask?.cancel()
+        heardText = text
+        let end = Date() + Self.heardAtLeast
+        heardTask = Task {
+            while Date() < end || isWorking && visibleReply == nil {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                if !input.isEmpty { break }   // the next one is on its way
+                if case .asking = phase { break }
+            }
+            heardText = nil
+        }
+    }
+    private func hideHeard() { heardTask?.cancel(); if heardText != nil { heardText = nil } }
+
     /// Shown for a moment where it otherwise says "Listening".
     @Published private(set) var notice: String?
     private var noticeTask: Task<Void, Never>?
@@ -87,7 +107,7 @@ final class Session: ObservableObject {
     /// The bar has to be there in full. Otherwise it is only a pill.
     var hasSomethingToShow: Bool {
         if case .error = phase { return visibleReply != nil }   // said once it has been read
-        return phase != .idle || micOn || startedEarly || notice != nil || !input.isEmpty || visibleReply != nil
+        return phase != .idle || micOn || startedEarly || notice != nil || heardText != nil || !input.isEmpty || visibleReply != nil
     }
 
     // MARK: User actions
@@ -372,6 +392,7 @@ final class Session: ObservableObject {
     /// "Bye" puts the bar away and ends the listening. Work under way carries on, but nothing that still needed the user's word.
     /// `aloud`: it was said at the Mac, so it says bye back.
     func leave(aloud: Bool = false) {
+        hideHeard()
         let saysBye = aloud && Speaker.shared.answersToItsName && !Voice.isScreenLocked()
         isWordEnough = saysBye && micOn
         defer { if saysBye { Speaker.shared.sayGoodbye() } }   // last, as leaving silences it
@@ -388,6 +409,7 @@ final class Session: ObservableObject {
     /// Stops everything immediately: agent, pending prompts, overlays.
     func stop() {
         stops += 1
+        hideHeard()
         unlocker.stop()
         LiveGuide.shared.cancel()
         ComputerControl.shared.interruptInput()

@@ -42,7 +42,7 @@ final class Voice {
     /// Chinese has no spaces to count by, so there Claude waits for the first pause.
     private static let enoughWords = 6, moreWords = 3, mostBeginnings = 3
 
-    private static func words(_ text: String) -> [String] {
+    static func words(_ text: String) -> [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
     }
     /// Chinese has no spaces, so there each character counts as a word.
@@ -58,6 +58,8 @@ final class Voice {
     private var liveText = "", liveTextChanged = Date()
     /// What the request says so far, if that is Mandarin. The live text is only ever English, so then it means nothing.
     private var mandarin: String?
+    /// What was said in one breath with its name. The live recognizer only gets to it afterwards.
+    private var saidWithName = ""
     private var begun = (utterance: 0, times: 0, words: 0)   // how much of the current request Claude was given while it was being said
 
     private var standby: Task<Void, Never>?   // keeps the microphone on for "Hi Jarvis"
@@ -197,7 +199,7 @@ final class Voice {
         partials?.cancel()
         partials = nil
         Agent.shared.opened = []
-        liveText = ""
+        (liveText, saidWithName) = ("", "")
         tap.reset(sink: nil)
         Session.shared.micOn = false
         openForName()
@@ -315,7 +317,7 @@ final class Voice {
                     return
                 }
                 tap.drop(start)   // also if it isn't sure who that was: "hi Jarvis" is short, and whatever is asked for then is looked at again
-                return await wake(saying: rest)
+                return await wake(saying: rest, isTheirs: who.isObeyed)
             }
             // Retry a soft, isolated name once on the same recording. This
             // pass may wake or dismiss, never run a command or unlock the Mac.
@@ -378,7 +380,8 @@ final class Voice {
     func heardItsName(at time: Date = Date()) { calledAt = time }
 
     /// Shows the bar and listens. `rest` is what was already said after the name; the recording goes on, so nothing is lost.
-    private func wake(saying rest: String) async {
+    /// `isTheirs`: somebody who counts said it, so it may be shown.
+    private func wake(saying rest: String, isTheirs: Bool = false) async {
         let session = Session.shared
         guard Date() > phoneAnswers else {
             follower = nil
@@ -399,7 +402,9 @@ final class Voice {
             return
         }
         (follower, partials, liveText, liveTextChanged) = (nil, recognizer, rest, Date())
-        tap.reset(sink: recognizer, keepSamples: true)
+        saidWithName = rest
+        if isTheirs, !rest.isEmpty { showRest(of: utterance, tap.samplesSoFar()) }
+        tap.reset(sink: recognizer, keepSamples: true, catchesUp: !isDone)
         let greets = rest.isEmpty && Speaker.shared.answersToItsName
         session.isWordEnough = greets
         session.micOn = true
@@ -408,10 +413,30 @@ final class Voice {
         if !isDone || tap.lastLoud != nameEnded { follow() }   // still talking, or again already
     }
 
+    /// Shows what was said with the name at once, unless somebody else's words may be among it.
+    private func showRest(of id: Int, _ recording: [Float]) {
+        Task {
+            if VoiceCheck.shared.isOn, await VoiceCheck.shared.mayBeMixed(recording) { return }
+            guard id == utterance, Session.shared.micOn, Session.shared.input.isEmpty, !ear.isCut, !saidWithName.isEmpty else { return }
+            Session.shared.input = saidWithName
+        }
+    }
+
+    /// The live text of a request that began with its name. That may be misheard, and while the recognizer catches up it has fewer words than are known already.
+    static func catchingUp(_ text: String, hadName: Bool, with known: String) -> String {
+        guard !known.isEmpty else { return text }
+        var text = text
+        if !hadName {
+            guard let first = words(known).first, let start = text.range(of: "\\b\(NSRegularExpression.escapedPattern(for: first))\\b", options: [.regularExpression, .caseInsensitive]) else { return known }
+            text = String(text[start.lowerBound...])
+        }
+        return words(text).count < words(known).count ? known : text
+    }
+
     /// Said again while it is already listening, its name isn't part of the request.
     private func withoutName(_ text: String) -> String {
         if AppSettings.shared.wakeByName, let rest = Self.name.rest(of: text) ?? Self.name.rest(ofChinese: text) ?? (Self.name.isAlone(text) ? "" : nil) {
-            heardItsName()
+            if saidWithName.isEmpty { heardItsName() }   // or it is still the same call
             return rest
         }
         return wasGreeted ? Self.withoutGreeting(text) : text
@@ -425,6 +450,7 @@ final class Voice {
         farWords = 0
         ear = OwnWords()
         mandarin = nil
+        saidWithName = ""
         let id = utterance
         let onText: @Sendable (String) -> Void = { text in Task { @MainActor in Voice.shared.heard(text, utterance: id) } }
         let settings = AppSettings.shared
@@ -442,7 +468,9 @@ final class Voice {
         let count = words.split(separator: " ").count
         if tap.isOnlyNear, follower == nil { farWords = count; return }
         let near = farWords == 0 ? words : words.split(separator: " ").dropFirst(farWords).joined(separator: " ")
-        let text = withoutName(HeardNames.correct(near))
+        let corrected = HeardNames.correct(near)
+        var text = withoutName(corrected)
+        if !saidWithName.isEmpty { text = Self.catchingUp(text, hadName: text != corrected, with: saidWithName) }
         if AppSettings.shared.wakeByName, Self.words(text).isEmpty || Self.name.isBeginning(text) {   // only its name so far. Half of it must not stay behind as a request.
             if mandarin == nil { forgetLiveText() }   // the live text of Chinese is English nonsense
             if !Self.words(words).isEmpty { follow() }
@@ -519,7 +547,7 @@ final class Voice {
                         session.input = liveText
                         openAhead(liveText)
                     }
-                    if !isOwner || ear.isCut, wasOwner { session.input = "" }
+                    if !isOwner || ear.isCut, wasOwner || session.input == saidWithName { session.input = "" }
                     nextEar = Date() + Self.earEvery
                 }
                 continue
@@ -615,8 +643,8 @@ final class Voice {
     /// Takes back what the live text has put in the bar. What the user typed there stays.
     private func forgetLiveText() {
         let session = Session.shared
-        if !session.input.isEmpty, session.input == liveText || session.input == mandarin { session.input = "" }
-        liveText = ""
+        if !session.input.isEmpty, [liveText, mandarin, saidWithName].contains(session.input) { session.input = "" }
+        (liveText, saidWithName) = ("", "")
     }
 
     private func ignoreNoise() {
@@ -678,11 +706,11 @@ final class Voice {
     /// From someone else only "stop" counts: it is harmless and may be urgent.
     private func endRequest(_ transcript: String?, by who: VoiceCheck.Verdict = .off) async {
         utterance += 1   // late results for this request must not count towards the next
-        let session = Session.shared, finished = partials, samples = tap.takeSamples(), live = mandarin ?? liveText, ear = ear, opened = Agent.shared.opened
+        let session = Session.shared, finished = partials, samples = tap.takeSamples(), live = mandarin ?? liveText, withName = saidWithName, ear = ear, opened = Agent.shared.opened
         Agent.shared.opened = []
         self.ear = OwnWords()
         follower = nil
-        liveText = ""
+        (liveText, saidWithName) = ("", "")
         let listening = Task {
             let fresh = await makePartials()
             guard !Task.isCancelled, session.micOn else { fresh?.cancel(); return }   // the request was "stop" or "bye"
@@ -699,7 +727,7 @@ final class Voice {
         let heard = withoutName(text ?? (ear.isCut ? "" : live)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard session.micOn else { listening.cancel(); return }
         if Self.isScreenLocked(), !session.asksToStop(heard) { listening.cancel(); return stop() }   // locked while they were talking
-        if ear.isOwner || !VoiceCheck.shared.isOn { session.input = "" }   // what others say never got there
+        if ear.isOwner || !VoiceCheck.shared.isOn || session.input == withName { session.input = "" }   // what others say never got there
         let isHush = hasTalkedOver && session.isFree && Self.onlyAsksForQuiet(heard)
         (hasTalkedOver, wasGreeted, holdsHi) = (false, false, false)
         let isIgnored = isHush || !who.isObeyed && !session.asksToStop(heard) && !(who == .unsure && Self.isGoodbye(heard))
@@ -708,6 +736,7 @@ final class Voice {
             let next = Agent.shared.opened   // they may already be saying something else
             Agent.shared.opened = opened
             session.submit(heard, note: note(on: heard, live: live, by: who, ear), isSpokenHere: true)
+            if session.micOn, !session.asksToStop(heard) { session.showHeard(heard) }   // not after "bye"
             Agent.shared.opened = next
         }
         await listening.value
@@ -959,8 +988,11 @@ final class AudioTap: @unchecked Sendable {
         return taken
     }
 
-    func reset(sink: PartialRecognizer?, keepSamples: Bool = false) {
+    /// `catchesUp`: the recognizer also gets what was said before it was there.
+    func reset(sink: PartialRecognizer?, keepSamples: Bool = false, catchesUp: Bool = false) {
         lock.lock(); defer { lock.unlock() }
+        // Before anything newer. The old recognizer wants everything in the microphone's own format, so it does without.
+        if catchesUp, sink is AnalyzerPartials, let before = ChineseSpeech.buffer(samples, rate: Dictation.sampleRate) { sink?.append(before) }
         self.sink = sink
         if !keepSamples { (samples, past, isWaiting, isAnnounced, nearLevel, loudness, softLeft) = ([], [], true, false, 0, 0, 0) }
     }
