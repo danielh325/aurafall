@@ -28,6 +28,34 @@ private func chat(_ title: String, _ state: SeenChat.State, key: String? = nil, 
     #expect(ledger.take(.chats([chat("Rome", .ended(.finished))])).count == 1)
 }
 
+@Test func anInputPauseIsAnnouncedOnceAndThenTheChatCanFinish() {
+    var ledger = ChatLedger()
+    func see(_ state: SeenChat.State) -> [AgentAlert.Outcome] {
+        ledger.take(.chats([chat("Rome", state)])).map(\.outcome)
+    }
+    #expect(see(.needsInput(.question)) == [.needsInput(.question)])
+    #expect(see(.waiting).isEmpty)
+    #expect(see(.quiet).isEmpty)
+    #expect(see(.needsInput(.question)).isEmpty)
+    #expect(see(.running).isEmpty)
+    #expect(see(.needsInput(.approval)) == [.needsInput(.approval)])
+    #expect(see(.needsInput(.approval)).isEmpty)
+    #expect(see(.ended(.finished)) == [.finished])
+    #expect(see(.ended(.finished)).isEmpty)
+    #expect(see(.ended(.needsInput(.question))).isEmpty)   // an old reply was already there
+    #expect(see(.running).isEmpty)
+    #expect(see(.ended(.needsInput(.question))) == [.needsInput(.question)])
+}
+
+@Test func aClippedTitleCanUseAFullTitleForTheSameChat() {
+    var ledger = ChatLedger()
+    _ = ledger.take(.chats([chat("Trip to Rome", .running, key: "same")]))
+    let question = ledger.take(.chats([chat("Trip to Ro…", .needsInput(.question), key: "same")]))
+    #expect(question.map(\.chat.title) == ["Trip to Rome"])
+    let finish = ledger.take(.chats([chat("Tax re…", .ended(.finished), key: "same")]))
+    #expect(finish.map(\.chat.title) == ["Tax re…"])   // this isn't the previous full title
+}
+
 @Test func whatIsLostFromViewIsNeverCalledFinished() {
     // Gone from the list, or resting without a word about how it ended.
     for later in [[], [chat("Rome", .quiet)]] {
@@ -120,7 +148,7 @@ private func part(_ role: String, _ depth: Int, _ label: String = "", value: Str
         + row("Trip", "Trip Running", "a1") + row("Rome", "Rome Unread response", "b2") + row("Running shoes", "Running shoes", "c3") + row("旅行", "旅行 正在运行", "d4") + row("Tax", "Tax Needs approval", "e5")
     let chats = try #require(ChatSidebar.claude(parts))
     #expect(chats.map(\.title) == ["Trip", "Rome", "Running shoes", "旅行", "Tax"])
-    #expect(chats.map(\.state) == [.running, .ended(.finished), .quiet, .running, .waiting])
+    #expect(chats.map(\.state) == [.running, .ended(.finished), .quiet, .running, .needsInput(.approval)])
     #expect(chats[0].key == "claude.ai/chat/a1" && ChatSidebar.claude([part("AXWindow", 0)]) == nil)
     let view = OpenView(app: "com.anthropic.claudefordesktop", window: "Claude", parts: parts)
     #expect(chats.map(view.shows) == [false, true, false, false, false])
@@ -135,7 +163,10 @@ private func part(_ role: String, _ depth: Int, _ label: String = "", value: Str
         + row("运行中", "旅行", "刚刚") + row("Completed", "2 subagents running", "Poem", "1h") + row("Running", "Letter") + row("Needs work", "4d")
     let chats = try #require(ChatSidebar.harness(parts))
     #expect(chats.map(\.title) == ["Trip to Rome", "Tax", "Fix the tests", "Shop", "Running", "旅行", "Poem", "Letter", "Needs work"])
-    #expect(chats.map(\.state) == [.ended(.finished), .running, .quiet, .waiting, .quiet, .running, .running, .running, .quiet])
+    #expect(chats.map(\.state) == [.ended(.finished), .running, .quiet, .needsInput(.approval), .quiet, .running, .running, .running, .quiet])
+    #expect(ChatSidebar.state("Waiting for answer") == .needsInput(.question))
+    #expect(ChatSidebar.state("计划待审") == .needsInput(.approval))
+    #expect(ChatSidebar.state("Needs input") == .needsInput(.input))
     #expect(OpenView(app: "com.deepseek.dsh", window: "", parts: parts).shows(chats[2]) && !OpenView(app: "com.deepseek.dsh", window: "", parts: parts).shows(chats[1]))
 }
 
@@ -172,7 +203,7 @@ private func part(_ role: String, _ depth: Int, _ label: String = "", value: Str
 @Test func orcaTellsStatesApart() throws {
     let json = #"{"orcaSessionId":"010E8F17-02F9-4911-9EDD-653F8F60547C","kind":"chat","agent":"claude","state":"%","workspace":"main","repo":"Jarvis","title":"Fix it","updatedAt":1798399904471}"#
     func seen(_ state: String, _ outcome: AgentAlert.Outcome = .finished) throws -> SeenChat { try #require(JSONDecoder().decode(ChatReaders.OrcaAgent.self, from: Data(json.replacing("%", with: state).utf8)).seen { outcome }) }
-    #expect(try seen("working").state == .running && seen("blocked").state == .waiting && seen("waiting").state == .waiting && seen("done").state == .ended(.finished) && seen("asleep").state == .quiet)
+    #expect(try seen("working").state == .running && seen("blocked").state == .needsInput(.input) && seen("waiting").state == .needsInput(.input) && seen("done").state == .ended(.finished) && seen("asleep").state == .quiet)
     #expect(try seen("done", .cancelled).state == .ended(.cancelled) && seen("done").place == .orca("Jarvis main"))
     #expect(try JSONDecoder().decode(ChatReaders.OrcaAgent.self, from: Data(#"{"paneKey":"p","agent":"codex","state":"working"}"#.utf8)).seen { .finished }?.agent == "Codex")   // without a repository or an ID
     #expect(ChatReaders.agreed([]) == .finished && ChatReaders.agreed([.failed, .failed]) == .failed && ChatReaders.agreed([.finished, .cancelled]) == .unconfirmed)
@@ -210,8 +241,15 @@ private func folder() throws -> URL {
     let stop = #"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#
     let error = #"{"type":"assistant","isApiErrorMessage":true,"message":{"role":"assistant","stop_reason":"stop_sequence","content":[{"type":"text","text":"API Error"}]}}"#
     let helper = #"{"type":"assistant","isSidechain":true,"message":{"role":"assistant","stop_reason":"tool_use","content":[]}}"#, other = #"{"type":"last-prompt","message":"x"}"#
+    let ask = #"{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","name":"AskUserQuestion","id":"q1"}]}}"#
+    let selection = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"q1"}]}}"#
+    try say("asks", [ask, helper])
+    #expect(read()["asks"]?.state == .needsInput(.question))
+    try say("asks", [ask, selection])
+    #expect(read()["asks"]?.state == .waiting)
     try session("term", 20, "idle", "cli")
-    for (lines, outcome) in [([tool, answer, other], AgentAlert.Outcome.finished), ([answer, tool, stop, other], .cancelled), ([error, other], .failed), ([answer, tool], .unconfirmed), ([answer, helper], .finished), ([], .unconfirmed)] {
+    let clarify = answer.replacingOccurrences(of: "Done.", with: "Could you clarify the format?")
+    for (lines, outcome) in [([tool, answer, other], AgentAlert.Outcome.finished), ([answer, tool, stop, other], .cancelled), ([error, other], .failed), ([answer, tool], .unconfirmed), ([answer, helper], .finished), ([clarify], .needsInput(.question)), ([], .unconfirmed)] {
         try say("term", lines)
         #expect(read()["term"]?.state == .ended(outcome), "\(outcome)")
     }
@@ -337,6 +375,23 @@ extension SharedAgentTests {
         await scene.see(.claudeCode, chat("旅行计划", .ended(.cancelled), key: "1", app: .terminal))
         #expect(scene.told.last?.text.contains("被停止") == true)
         #expect(scene.told.allSatisfy { $0.text.utf16.count <= AgentAlert.longest })
+    }
+
+    @MainActor @Test func asksOnScreenAndRoutesLaterAlertsToThePhone() async {
+        let scene = Scene(), phone = UUID()
+        defer { scene.end() }
+        scene.view = OpenView(app: "com.anthropic.claudefordesktop", titles: ["Trip to Rome - Claude"])
+        scene.phone = (phone, true)
+        await scene.see(.claudeWindow, chat("Trip to Rome", .needsInput(.question)))
+        #expect(scene.told.count == 1 && scene.told[0].phone == nil)
+        #expect(scene.told.first?.text == "Claude in the desktop app has a question for you about “Trip to Rome”.")
+        await scene.see(.claudeWindow, chat("Trip to Rome", .needsInput(.question)))
+        scene.isAtMac = false
+        scene.readings[.claudeCode] = .chats([chat("Trip to Rome", .needsInput(.input), key: "from-log")])
+        await scene.see(.claudeWindow, chat("Trip to Rome", .needsInput(.question)))
+        #expect(scene.told.count == 1)   // the other reader saw the same pause
+        await scene.see(.claudeWindow, chat("Trip to Rome", .ended(.finished)))
+        #expect(scene.told.count == 2 && scene.told.last?.phone == phone)
     }
 
     @MainActor @Test func nothingIsToldAboutTheChatInFrontOfTheUser() async {

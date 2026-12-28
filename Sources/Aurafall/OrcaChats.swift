@@ -17,8 +17,12 @@ final class OrcaChats {
         let state: String
         var address: String { "orca_session_id:" + (orcaSessionId?.uuidString.lowercased() ?? "") }
         /// How to say where it is: "Jarvis main".
-        var place: String { String((workspace.localizedCaseInsensitiveContains(repo) ? workspace : "\(repo) \(workspace)").prefix(Self.longestPlace)).trimmingCharacters(in: .whitespaces) }
+        var place: String { Self.spokenPlace(repo: repo, workspace: workspace) }
         static let longestPlace = 28
+        static func spokenPlace(repo: String, workspace: String) -> String {
+            let place = repo.isEmpty || workspace.localizedCaseInsensitiveContains(repo) ? workspace : "\(repo) \(workspace)"
+            return AgentAlert.brief(place, limit: longestPlace)
+        }
         var displayAgent: String { agent == "codex" ? "Codex" : agent.capitalized }
     }
 
@@ -31,6 +35,15 @@ final class OrcaChats {
         let status: String
         let outcome: String?
         let reason: String?
+        var blockedOn: String? = nil
+        var attention: AgentAlert.Attention? {
+            guard status == "timed_out" else { return nil }
+            switch blockedOn {
+            case "question": return .question
+            case "permission": return .approval
+            default: return nil
+            }
+        }
         var terminal: AgentAlert.Outcome? {
             switch status {
             case "timed_out": return nil
@@ -77,10 +90,17 @@ final class OrcaChats {
         let task = Task {
             defer { following[receipt.requestId] = nil }
             var outcome: AgentAlert.Outcome = .unconfirmed
+            var announced: AgentAlert.Attention?
             while clock.now - started < Self.timeToTrack && !Task.isCancelled {
                 do {
-                    let check: Check = try await run(["agent", "wait", receipt.requestId.uuidString.lowercased(), "--timeout", "30"])
+                    let check: Check = try await run(["agent", "wait", receipt.requestId.uuidString.lowercased(), "--timeout", "5"])
+                    guard !Task.isCancelled else { return }
                     if let ended = check.terminal { outcome = ended; break }
+                    if let attention = check.attention, attention != announced {
+                        AgentJobs.shared.queue(AgentAlert(agent: chat.displayAgent, place: place, title: title, language: language,
+                                                          outcome: .needsInput(attention)), for: phone)
+                    }
+                    if check.status == "timed_out" { announced = check.attention }
                     if check.status != "timed_out" { try? await Task.sleep(for: Self.retryDelay) }
                 } catch {
                     // Reads can be retried after Orca restarts. Never resend the prompt.

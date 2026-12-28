@@ -58,7 +58,8 @@ enum ChatSidebar {
             guard let title = texts.dropFirst(marks.count).first else { return nil }
             let states = marks.map(state)
             // A finished chat whose helpers are still at work isn't over.
-            let now = states.first { $0 == .waiting } ?? states.first { $0 == .running } ?? states.first ?? .quiet
+            let input = states.first { if case .needsInput = $0 { return true }; return false }
+            let now = input ?? states.first { $0 == .running } ?? states.first ?? .quiet
             return SeenChat(app: .harness, key: title, hasLastingKey: false, agent: "DeepSeek Harness", place: nil, title: title, state: now, host: "com.deepseek.dsh")
         }
         return chats.isEmpty ? nil : chats
@@ -66,11 +67,13 @@ enum ChatSidebar {
 
     private static let running: Set<String> = ["running", "进行中", "运行中", "正在运行", "responding", "正在回复"]
     private static let finished: Set<String> = ["completed", "已完成", "unread response", "unread", "未读回复", "有未读回复", "未读"]
-    private static let waiting: Set<String> = ["waiting for approval", "plan awaiting review", "waiting for answer", "等待审批", "计划待审", "等待回答"]
+    private static let questions: Set<String> = ["waiting for answer", "waiting for your answer", "等待回答", "等你回答"]
+    private static let approvals: Set<String> = ["needs approval", "waiting for approval", "plan awaiting review", "等待审批", "计划待审", "需要批准"]
+    private static let input: Set<String> = ["needs input", "waiting for input", "waiting for user", "等待输入", "等待用户"]
 
     private static func isMark(_ text: String) -> Bool {
         let text = tidy(text)
-        return running.contains(text) || finished.contains(text) || waiting.contains(text) || hasHelpers(text)
+        return state(text) != .waiting && !text.isEmpty
     }
     /// "3d", "now": how long ago, which comes after the title.
     private static func isAge(_ text: String) -> Bool { text.wholeMatch(of: #/\d+ ?(s|m|h|d|w|mo|y|min|hr|秒|分钟|分|小时|天|周|个月|月|年)前?|now|just now|刚刚/#) != nil }
@@ -83,6 +86,9 @@ enum ChatSidebar {
         if status.isEmpty { return .quiet }
         if running.contains(status) || hasHelpers(status) { return .running }
         if finished.contains(status) { return .ended(.finished) }
+        if questions.contains(status) { return .needsInput(.question) }
+        if approvals.contains(status) { return .needsInput(.approval) }
+        if input.contains(status) { return .needsInput(.input) }
         return .waiting
     }
 }

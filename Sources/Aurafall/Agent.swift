@@ -204,7 +204,7 @@ final class Agent {
     /// Claude is doing something for the user; a head start doesn't count until the user has finished.
     var isAtWork: Bool { turnActive && early == nil || isReplying }
 
-    private static let reconnecting = Phase.acting("Reconnecting")
+    static let reconnecting = Phase.acting("Reconnecting")
     /// How often in a row a request may be carried on without reaching Claude. Each time, Claude Code itself tries for one to three minutes.
     static let offlineLimit = 10
     private var timesOffline = 0
@@ -225,6 +225,12 @@ final class Agent {
     /// The last reply given that way in this request, also once Claude has found something to put right.
     private var given: String?
     var isChecking: Bool { told != nil }
+    /// The user has heard the outcome, even if Claude is still putting something right.
+    var hasReplied: Bool { told != nil || given != nil }
+    /// Words are coming in that may be the reply. Before an action, they turn out to be none.
+    var isWritingReply: Bool { isReplying && toolsInReply == 0 && !streamingText.isEmpty }
+    /// The last reply was "…": the user is talking to somebody else, and until Claude says something again, nothing else should either.
+    private(set) var isKeepingSilent = false
     /// Things Claude may do during that check without it meaning that something went wrong.
     private static let checks: Set<String> = ["remember", "screenshot", "wait", "ui_tree", "browser_read", "browser_tabs", "list_windows"]
     private var request = "", callsInTurn = 0
@@ -235,7 +241,7 @@ final class Agent {
     func tell(_ say: Any?, steps: [[String: Any]]? = nil) -> String {
         guard turnActive, early == nil, let say = say as? String, !say.isWordless else { return "" }
         if Self.isOK(say), told != nil || keepReply() { return "" }
-        (told, given) = (say, say)
+        (told, given, isKeepingSilent) = (say, say, false)
         routine = steps.flatMap { Routine(request: request, steps: $0, say: say) }
         Self.record("Aurafall: \(say)")
         Session.shared.log("\(AppName.current): \(say)")
@@ -307,7 +313,7 @@ final class Agent {
     private func stopAloud() {
         if let script = aloud?.script {
             script.end()
-            if Speaker.shared.isReading(script) { Speaker.shared.stop() }
+            Speaker.shared.stop(script)
         }
         aloud = nil
         reader = SentenceReader()
@@ -872,6 +878,7 @@ final class Agent {
                 if block["type"] as? String == "text", let t = block["text"] as? String, !t.isEmpty {
                     if told != nil && isFinished || (Self.isOK(t) || t.isWordless) && (told != nil || keepReply()) { continue }
                     told = nil
+                    isKeepingSilent = t.isWordless
                     if t.isWordless { session.reply = nil; continue }   // "…" is how Claude stays silent
                     session.reply = t
                     session.log("\(AppName.current): \(t)")

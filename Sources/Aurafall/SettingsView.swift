@@ -185,7 +185,7 @@ struct ChatScanSettings: View {
 
     var body: some View {
         Section {
-            Toggle("Tell me when any AI chat finishes", isOn: $settings.watchChats)
+            Toggle("Tell me when AI chats finish or need input", isOn: $settings.watchChats)
                 .onChange(of: settings.watchChats) { ChatScan.shared.applySetting() }
             if settings.watchChats {
                 ForEach(ChatApp.allCases) { app in
@@ -197,7 +197,7 @@ struct ChatScanSettings: View {
             }
         } header: { Text("Chat alerts") } footer: {
             Hint("Also for chats you started yourself, not only those \(AppName.current) sent.",
-                 more: "Every 5 seconds it looks which chats are at work and which are done. You hear nothing about a chat you are looking at. If you are away, your phone tells you.\n\nOnly titles and states are read. They stay on this Mac, unless your phone is told. In ChatGPT it can only follow the chat that is open.")
+                 more: "It checks supported apps without switching windows, with a five-second pause between scans. It can tell you when an agent asks a question or needs approval, including in the chat you have open. Completion alerts are quiet for the chat you are looking at. If you are away, your phone tells you.\n\nJarvis checks titles, status, and where available the end of a recent reply on this Mac. It sends only the short alert to your phone. In ChatGPT it can follow the open chat and longer work.")
         }
     }
 }

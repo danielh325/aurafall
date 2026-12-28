@@ -147,10 +147,12 @@ final class Session: ObservableObject {
             ReactionLog.shared.chose("routine")
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
+            Meanwhile.shared.begin(text, mayBeLong: false)   // it has the steps already
             return run(routine, text)
         }
         phase = .thinking
         Agent.shared.send(text, note: note)
+        Meanwhile.shared.begin(text)
     }
 
     /// Something the user scheduled earlier. Nobody may be looking, so `TaskScheduler` makes everything risky wait for a yes.
@@ -312,6 +314,7 @@ final class Session: ObservableObject {
                 Agent.shared.note("tried shortcuts for the next request. Done: \(done.isEmpty ? "nothing" : done.joined(separator: " ")) Then: \(why)")
                 phase = .thinking
                 Agent.shared.send(text)
+                Meanwhile.shared.begin(text)
                 return
             } catch {
                 reply = (error as? ToolError)?.message ?? error.localizedDescription

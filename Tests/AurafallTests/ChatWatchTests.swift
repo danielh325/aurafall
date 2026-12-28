@@ -2,6 +2,38 @@ import Foundation
 import Testing
 @testable import Aurafall
 
+@Test func aDesktopPauseKeepsFollowingTheOriginalTurn() {
+    func sample(_ generating: Bool, _ attention: AgentAlert.Attention? = nil, answered: Bool = false, question: Bool = false) -> ChatProgress.Sample {
+        .init(conversation: "Rome", generating: generating, responseControls: answered ? 1 : 0,
+              turns: [.init(said: 1, answered: answered, replyQuestion: question)], attention: attention)
+    }
+    var watch = ChatProgress(baseline: .init(conversation: "Rome", generating: false, responseControls: 0))
+    #expect(watch.check(sample(true), at: .seconds(1)) == .pending)
+    #expect(watch.check(sample(false, .question), at: .seconds(2)) == .needsInput(.question))
+    #expect(watch.check(sample(false, .question), at: .seconds(120)) == .pending)
+    #expect(watch.check(sample(true), at: .seconds(124)) == .pending)
+    #expect(watch.check(sample(false, .approval), at: .seconds(126)) == .needsInput(.approval))
+    #expect(watch.check(sample(false, answered: true), at: .seconds(129)) == .pending)
+    #expect(watch.check(sample(false, answered: true), at: .seconds(131)) == .finished)
+    #expect(!watch.completedWithQuestion)
+
+    watch = ChatProgress(baseline: .init(conversation: "Rome", generating: false, responseControls: 0))
+    #expect(watch.check(sample(true), at: .seconds(1)) == .pending)
+    #expect(watch.check(sample(false, answered: true, question: true), at: .seconds(2)) == .pending)
+    #expect(watch.check(sample(false, answered: true, question: true), at: .seconds(4)) == .finished)
+    #expect(watch.completedWithQuestion)
+}
+
+@Test func anOrcaReceiptSeparatesPromptsFromCompletion() throws {
+    for (block, expected) in [("question", AgentAlert.Attention.question), ("permission", .approval)] {
+        let json = #"{"status":"timed_out","stage":"turn_running","blockedOn":"\#(block)"}"#
+        let check = try JSONDecoder().decode(OrcaChats.Check.self, from: Data(json.utf8))
+        #expect(check.attention == expected && check.terminal == nil)
+    }
+    let timeout = try JSONDecoder().decode(OrcaChats.Check.self, from: Data(#"{"status":"timed_out","stage":"turn_running"}"#.utf8))
+    #expect(timeout.attention == nil && timeout.terminal == nil)
+}
+
 private func result(_ samples: [(String, Bool, Int, Double)], from baseline: (String, Int)) -> ChatProgress.Result {
     var progress = ChatProgress(baseline: .init(conversation: baseline.0, generating: false, responseControls: baseline.1))
     for (chat, generating, controls, second) in samples {
