@@ -40,7 +40,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 | Keep the Mac awake | Say "keep my Mac awake for two hours", or pick a time in **Settings › Stay awake** and click **Start**. The time that is left counts down in the bar. The screen stays on, so it doesn't lock by itself either |
 | Leave it running while you're out | Say "turn on away mode", then close the lid. That is **Stay awake** with both of its switches on: **Keep running when I close the lid** and **Black screen when I start**. The screen goes black at once, and you have 10 seconds to close the lid. A test for your own MacBook is in the same place. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
 | Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
-| Hear when any AI chat is done | Switch on **Settings › General › Chat alerts** and the apps you want. [More](#chat-alerts) |
+| Hear when an AI chat finishes or needs input | Switch on **Settings › General › Chat alerts** and the apps you want. [More](#chat-alerts) |
 | Have something done later | Say "when my GPT usage has reset, send Continue in my ChatGPT chat" or "at eleven tonight, run the tests", or use **Settings › Tasks**. [More](#scheduled-tasks) |
 | Change its settings by asking | "Talk a bit faster", "move your bar to the left" or "stop reading replies aloud". It asks once and changes nothing without your yes. Safety settings, permissions and phones stay in **Settings**, for you alone |
 | Move to another Mac, or keep a backup | **Settings › Backup** saves the settings you pick in a file, along with Teach answers and task shortcuts, and reads one back. You see every change first and can undo it |
@@ -160,7 +160,7 @@ Say it, from your phone too, or fill it in under **Settings › Tasks**. If some
 
 ## Chat alerts
 
-Aurafall tells you when an answer it asked for is there. With **Settings › General › Chat alerts** it does so for every AI chat on your Mac, also those you started yourself. All of it is off at first, and each app has its own switch.
+Aurafall follows jobs and messages it starts. **Settings › General › Chat alerts** adds chats you started yourself in the supported Mac apps. The setting is off at first, and each app has its own switch.
 
 | App | What it follows |
 |---|---|
@@ -170,10 +170,11 @@ Aurafall tells you when an answer it asked for is there. With **Settings › Gen
 | Orca | Every chat and agent |
 | Terminal | Claude Code and Codex |
 
-- **Every 5 seconds** it notes which chats are at work and whether the noted ones are done. A chat that begins and ends in between is missed, and so is one that was done before you switched this on.
-- **You hear nothing** about a chat you are looking at. If you have left the Mac, your phone is told instead.
-- **If it can't tell how a chat ended,** it says that it couldn't confirm it. Stopped or failed isn't called finished where the app shows the difference. A chat that waits for your OK isn't over, so you hear nothing yet.
-- **It only reads titles and states,** keeps them in memory and sends them nowhere but to your phone. Websites aren't read.
+- The scanner pauses for **five seconds between passes**. It reads local status without switching windows. A chat can begin and finish between passes, and the scanner skips work that was already finished.
+- **Input alerts** can announce a question or a request for approval once per pause, even when you have the chat open. Jarvis keeps tracking structured prompts until the agent continues or the task ends. When it can read the latest completed reply, Jarvis can also recognize some direct clarification questions in plain text.
+- **Completion alerts** are quiet for the chat you are looking at. If you have left the Mac, Jarvis routes the alert to your phone. It reports a stop or failure when the app shows the difference, and says it could not confirm completion when the evidence is unclear.
+- An alert can say the full chat title if it fits. When the title is cut off, the alert uses the agent and location or a complete title already seen for that chat.
+- Jarvis checks local titles, statuses, and available reply endings. It sends the short alert to your phone. Browser chat sites are outside the scanner's coverage.
 - **An update of one of these apps can break this,** because they have no official way to ask.
 
 ## Safety and privacy

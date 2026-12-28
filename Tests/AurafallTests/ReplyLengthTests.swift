@@ -168,6 +168,22 @@ extension SharedAgentTests {
     #expect(text(.orca("Jarvis main"), .zh) == "Orca（Jarvis main）里的 Claude 已完成任务“Lid question”。")
 }
 
+@Test func spokenAlertsOmitClippedTitlesAndRecognizeDirectClarifications() {
+    for title in ["Trip to Ro…", "“Trip to Ro...”", "Short…tail", String(repeating: "量", count: 57)] {
+        let alert = AgentAlert(agent: "Claude", place: .desktop, title: title, language: .en, outcome: .needsInput(.question))
+        #expect(alert.text == "Claude in the desktop app has a question for you.")
+        let finished = AgentAlert(agent: "Claude", place: .desktop, title: title, language: .en, outcome: .finished)
+        #expect(finished.text == "Claude in the desktop app finished the task.")
+    }
+    let chinese = AgentAlert(agent: "Claude", place: .orca(""), title: "旅行计划", language: .zh, outcome: .needsInput(.approval))
+    #expect(chinese.text == "Orca 里的 Claude 在等你批准，任务是“旅行计划”。")
+    #expect(chinese.spoken([.init(agent: "Claude", place: .orca(""), title: "旅行计划", phone: nil)]) == chinese.text)
+    #expect(AgentAlert.Attention.inReply("I found both files. Could you clarify which one you mean?") == .question)
+    #expect(AgentAlert.Attention.inReply("可以请你确认使用哪个文件吗？") == .question)
+    #expect(AgentAlert.Attention.inReply("Why does it work? Here is the explanation.") == nil)
+    #expect(AgentAlert.Attention.inReply("Would you like me to explain this further?") == nil)
+}
+
 @Test func anAlertMentionsWhatIsStillRunning() {
     let alert = AgentAlert(agent: "Claude", place: .desktop, title: "Lid question", language: .en, outcome: .finished)
     let orca = AgentAlert.Ongoing(agent: "Claude", place: .orca("Jarvis main"), title: "Lid question", phone: nil), job = AgentAlert.Ongoing(agent: "Codex", place: .background, title: "Tests", phone: nil)

@@ -42,16 +42,38 @@ struct AgentAlert: Codable, Equatable {
     let id: UUID
     let text: String
     let language: Language
+    // Optional for alerts already saved on disk by an earlier version.
+    private var includeOngoing: Bool? = nil
 
-    init(job: AgentJob) {
+    init(job: AgentJob, attention: Attention? = nil) {
         self.init(agent: job.name, place: .background, title: job.title ?? job.task, language: job.language,
-                  outcome: job.state == .done ? .finished : .failed)
+                  outcome: job.state == .done ? attention.map(Outcome.needsInput) ?? .finished : .failed)
     }
 
     /// About something other than an agent, in a sentence of its own.
     init(text: String, language: Language) { (id, self.text, self.language) = (UUID(), String(text.prefix(Self.longest)), language) }
 
-    enum Outcome { case finished, failed, cancelled, unconfirmed }
+    enum Attention: Equatable {
+        case question, approval, input
+
+        /// A direct request with no structured prompt. Require it at the end of the reply.
+        static func inReply(_ reply: String) -> Self? {
+            guard let line = reply.split(whereSeparator: \.isNewline).last?.trimmingCharacters(in: .whitespaces),
+                  line.last == "?" || line.last == "？" else { return nil }
+            let request = line.split { ".!。！？?".contains($0) }.last?.trimmingCharacters(in: .whitespaces) ?? line
+            return request.wholeMatch(of: #/(?i)(could you (clarify|confirm|specify|tell me)\b.*|which .+ (do you (want|prefer|mean)|should I (use|choose)).*|should I (use|choose|proceed)\b.*|(?:请问|能否|可以请你|你指的是|你想选|你希望我用).+)/#) == nil ? nil : .question
+        }
+    }
+
+    enum Outcome: Equatable {
+        case finished, failed, cancelled, unconfirmed
+        case needsInput(Attention)
+
+        var needsInput: Bool {
+            if case .needsInput = self { return true }
+            return false
+        }
+    }
 
     /// Claude can be busy in several places at once, so an alert says which one it is about.
     enum Place: Equatable {
@@ -63,7 +85,9 @@ struct AgentAlert: Codable, Equatable {
             case .background: isChinese ? "后台的 \(agent) " : "\(agent) in the background"
             case .desktop: isChinese ? "桌面应用里的 \(agent) " : "\(agent) in the desktop app"
             case .terminal: isChinese ? "终端里的 \(agent) " : "\(agent) in the terminal"
-            case .orca(let workspace): isChinese ? "Orca（\(workspace)）里的 \(agent) " : "\(agent) in Orca, \(workspace),"
+            case .orca(let workspace):
+                workspace.isEmpty ? (isChinese ? "Orca 里的 \(agent) " : "\(agent) in Orca")
+                    : (isChinese ? "Orca（\(workspace)）里的 \(agent) " : "\(agent) in Orca, \(workspace),")
             }
         }
         /// For the log, which never has names of the user's.
@@ -73,16 +97,23 @@ struct AgentAlert: Codable, Equatable {
     /// Something else that was started and isn't over.
     struct Ongoing { let agent: String, place: Place?, title: String, phone: UUID? }
 
-    static func brief(_ title: String) -> String {
-        let first = title.plainText.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        let label = first.split(whereSeparator: \.isWhitespace).prefix(8).joined(separator: " ")
-        return String(label.prefix(56)).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+    static func isClipped(_ title: String) -> Bool {
+        // Some windows shorten a label in the middle, or put it in quotes.
+        title.contains("…") || title.contains("...")
+    }
+
+    static func brief(_ title: String, limit: Int = 56) -> String {
+        let firstLine = title.plainText.split(whereSeparator: \.isNewline).first ?? ""
+        let label = firstLine.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !isClipped(label), label.utf16.count <= limit else { return "" }
+        return label.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
     }
 
     /// The alert and what is still under way, as of when it is heard. Without that, "Claude has finished" sounds as if it were about all of them.
     func spoken(_ ongoing: [Ongoing]) -> String {
+        guard includeOngoing != false else { return text }
         // As much as fits, the most telling first.
-        ending(ongoing).map { text + $0 }.first { $0.utf16.count <= Self.longest } ?? text
+        return ending(ongoing).map { text + $0 }.first { $0.utf16.count <= Self.longest } ?? text
     }
     /// The Android app leaves out alerts that are longer.
     static let longest = 160
@@ -101,7 +132,20 @@ struct AgentAlert: Codable, Equatable {
         self.language = language
         let agent = place?.name(name, in: language) ?? name + (language.isChinese ? " " : "")
         let brief = Self.brief(title)
-        if outcome == .unconfirmed {
+        if case .needsInput(let attention) = outcome {
+            includeOngoing = false
+            let status = switch (attention, language.isChinese) {
+            case (.question, false): "has a question for you"
+            case (.approval, false): "is waiting for your approval"
+            case (.input, false): "needs your input"
+            case (.question, true): "有问题等你回答"
+            case (.approval, true): "在等你批准"
+            case (.input, true): "需要你的回复"
+            }
+            text = language.isChinese
+                ? "\(agent)\(status)\(brief.isEmpty ? "" : "，任务是“" + brief + "”")。"
+                : "\(agent) \(status)\(brief.isEmpty ? "" : " about “" + brief + "”")."
+        } else if outcome == .unconfirmed {
             text = language.isChinese ? "无法确认\(agent)是否完成了任务\(brief.isEmpty ? "" : "“" + brief + "”")。"
                 : "I couldn't confirm whether \(agent) finished the task\(brief.isEmpty ? "" : " “" + brief + "”")."
         } else if language.isChinese {
@@ -109,7 +153,7 @@ struct AgentAlert: Codable, Equatable {
             case .finished: "已完成任务"
             case .failed: "未能完成任务"
             case .cancelled: "被停止，未完成任务"
-            case .unconfirmed: ""
+            case .unconfirmed, .needsInput: ""
             }
             text = "\(agent)\(status)\(brief.isEmpty ? "" : "“" + brief + "”")。"
         } else {
@@ -117,7 +161,7 @@ struct AgentAlert: Codable, Equatable {
             case .finished: "finished the task"
             case .failed: "couldn't finish the task"
             case .cancelled: "was stopped before finishing the task"
-            case .unconfirmed: ""
+            case .unconfirmed, .needsInput: ""
             }
             text = "\(agent) \(status)\(brief.isEmpty ? "" : " “" + brief + "”")."
         }
@@ -252,12 +296,12 @@ final class AgentJobs: ObservableObject {
         let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
         jobs[i].state = ok ? .done : .failed
         jobs[i].result = String((ok || !text.isEmpty ? text : String(errors.suffix(500))).prefix(Self.resultLimit))
-        queueCompletion(of: jobs[i])
+        queueCompletion(of: jobs[i], attention: ok ? AgentAlert.Attention.inReply(text) : nil)
     }
 
     /// Store completion before the list of visible jobs can drop it.
-    private func queueCompletion(of job: AgentJob) {
-        queue(AgentAlert(job: job), for: job.requestedBy)
+    private func queueCompletion(of job: AgentJob, attention: AgentAlert.Attention? = nil) {
+        queue(AgentAlert(job: job, attention: attention), for: job.requestedBy)
     }
 
     /// Everything started from the same place as the alert that hasn't finished.

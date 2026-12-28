@@ -28,19 +28,21 @@ enum ChatSurface: String, Codable, CaseIterable {
 
 /// A quiet window alone is insufficient. Require a generation signal followed by the controls of a new response.
 struct ChatProgress {
-    enum Result: Equatable { case pending, finished, unconfirmed }
+    enum Result: Equatable { case pending, needsInput(AgentAlert.Attention), finished, unconfirmed }
     struct Sample: Equatable {
         var conversation: String
         var generating: Bool
         var responseControls: Int
         /// The user's messages in the window, oldest first.
         var turns: [Turn] = []
+        var attention: AgentAlert.Attention? = nil
     }
     struct Turn: Equatable {
         /// What was said, as a hash that is only good while Jarvis runs.
         let said: Int
         /// Its answer shows the controls that only a complete answer has.
         var answered = false
+        var replyQuestion = false
     }
 
     /// Nothing was sent, or this app's stop button isn't recognised.
@@ -64,6 +66,8 @@ struct ChatProgress {
     private let baseline: Sample
     /// The message being followed. Chats get new titles at any time, but what was said stays.
     private var followed: Int?
+    private var announced: AgentAlert.Attention?
+    private(set) var completedWithQuestion = false
 
     init(baseline: Sample) {
         self.baseline = baseline
@@ -76,7 +80,7 @@ struct ChatProgress {
     private static func newControls(_ sample: Sample) -> Int { sample.conversation.hasSuffix("Claude Code") ? 2 : 1 }
 
     mutating func check(_ sample: Sample, at time: Duration) -> Result {
-        if followed == nil, sample.generating, let last = sample.turns.last,
+        if followed == nil, sample.generating || sample.attention != nil && baseline.attention == nil, let last = sample.turns.last,
            sample.turns.count > baseline.turns.count || last.said != baseline.turns.last?.said {
             followed = last.said
         }
@@ -98,13 +102,16 @@ struct ChatProgress {
         }
         elsewhereSince = nil
         // A later message of the user's can be under way already.
+        if index == sample.turns.count - 1, let attention = sample.attention { return pause(for: attention) }
         if sample.generating, index == sample.turns.count - 1 {
-            quietSamples = 0
-            quietSince = nil
+            resume()
             return .pending
         }
         quietSamples = sample.turns[index].answered ? quietSamples + 1 : 0
-        if quietSamples >= 2 { return .finished }
+        if quietSamples >= 2 {
+            completedWithQuestion = announced != .question && sample.turns[index].replyQuestion
+            return .finished
+        }
         let since = quietSince ?? time
         quietSince = since
         return time - since > Self.quietLimit ? .unconfirmed : .pending
@@ -129,10 +136,13 @@ struct ChatProgress {
             conversation = sample.conversation
         }
         elsewhereSince = nil
+        if let attention = sample.attention, sawGeneration || baseline.attention == nil {
+            sawGeneration = true
+            return pause(for: attention)
+        }
         if sample.generating {
             sawGeneration = true
-            quietSamples = 0
-            quietSince = nil
+            resume()
             return .pending
         }
         guard sawGeneration else { return time > Self.startLimit ? .unconfirmed : .pending }
@@ -145,6 +155,20 @@ struct ChatProgress {
         let since = quietSince ?? time
         quietSince = since
         return time - since > Self.quietLimit ? .unconfirmed : .pending
+    }
+
+    private mutating func pause(for attention: AgentAlert.Attention) -> Result {
+        quietSamples = 0
+        quietSince = nil
+        guard announced != attention else { return .pending }
+        announced = attention
+        return .needsInput(attention)
+    }
+
+    private mutating func resume() {
+        announced = nil
+        quietSamples = 0
+        quietSince = nil
     }
 }
 
@@ -183,21 +207,29 @@ struct DesktopChatWindow: @unchecked Sendable {
     private static let names = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXChildrenAttribute, kAXValueAttribute]
 
     /// nil when the window is gone or couldn't be read whole, as part of a tree can hide the stop button.
-    nonisolated func sample() -> ChatProgress.Sample? {
+    nonisolated func sample(surface: ChatSurface? = nil) -> ChatProgress.Sample? {
         let end = ContinuousClock.now.advanced(by: .seconds(2))
+        let readSidebar = surface == .claudeDesktop || surface == .harness
+        let names = Self.names + (readSidebar ? ["AXURL", "AXDOMClassList"] : [])
         var controls = 0, generating = false, document: String?, windowTitle: String?
-        var pending = [element], visits = 0
+        var pending = [(element, 0)], visits = 0, parts: [WindowPart] = []
         var turns: [ChatProgress.Turn] = [], inAnswer = false, awaitingText = false
-        while let item = pending.popLast() {
+        var answerEnding = ""
+        while let (item, depth) = pending.popLast() {
             guard visits < 6000, ContinuousClock.now < end else { return nil }
             visits += 1
             var values: CFArray?
-            guard AXUIElementCopyMultipleAttributeValues(item, Self.names as CFArray, [], &values) == .success,
-                  let got = values as? [CFTypeRef], got.count == Self.names.count else {
+            guard AXUIElementCopyMultipleAttributeValues(item, names as CFArray, [], &values) == .success,
+                  let got = values as? [CFTypeRef], got.count == names.count else {
                 if visits == 1 { return nil }
                 continue   // elements come and go while an answer is being written
             }
             let role = got[0] as? String
+            if readSidebar {
+                parts.append(WindowPart(role: role ?? "", depth: depth, label: Self.words(got[1]) ?? Self.words(got[2]) ?? "",
+                                        value: Self.words(got[5]) ?? "", url: got[6] as? URL,
+                                        classes: (got[7] as? [String])?.joined(separator: " ") ?? ""))
+            }
             if visits == 1 { windowTitle = got[1] as? String }
             if role == "AXWebArea", document == nil {
                 document = got[1] as? String
@@ -207,7 +239,11 @@ struct DesktopChatWindow: @unchecked Sendable {
                 if labels.contains(where: ChatButtons.meansGenerating) { generating = true }
                 if labels.contains(where: ChatButtons.endsResponse) {
                     controls += 1
-                    if inAnswer, !turns.isEmpty { turns[turns.count - 1].answered = true }
+                    if inAnswer, !turns.isEmpty {
+                        turns[turns.count - 1].answered = true
+                        turns[turns.count - 1].replyQuestion = AgentAlert.Attention.inReply(answerEnding) != nil
+                        inAnswer = false
+                    }
                 }
             }
             if role == "AXHeading" {
@@ -218,17 +254,29 @@ struct DesktopChatWindow: @unchecked Sendable {
                     awaitingText = true
                     continue   // its own words are read already
                 }
-                if ChatButtons.startsAnswer(heading) { inAnswer = true; awaitingText = false }
+                if ChatButtons.startsAnswer(heading) { inAnswer = true; awaitingText = false; answerEnding = "" }
             }
             // ChatGPT's heading only says who; the message follows.
             if awaitingText, role == kAXStaticTextRole, let said = Self.words(got[5]) {
                 turns[turns.count - 1] = .init(said: said.hashValue)
                 awaitingText = false
             }
-            if let children = got[4] as? [AXUIElement] { pending.append(contentsOf: children.reversed()) }
+            if inAnswer, role == kAXStaticTextRole, let words = Self.words(got[5]) {
+                answerEnding = String((answerEnding + " " + words).suffix(500))
+            }
+            if let children = got[4] as? [AXUIElement] { pending += children.reversed().map { ($0, depth + 1) } }
         }
         guard let conversation = document ?? windowTitle else { return nil }
-        return .init(conversation: conversation, generating: generating, responseControls: controls, turns: turns)
+        return .init(conversation: conversation, generating: generating, responseControls: controls, turns: turns,
+                     attention: surface.flatMap { Self.attention(in: $0, windowTitle: windowTitle ?? "", parts: parts) })
+    }
+
+    private nonisolated static func attention(in surface: ChatSurface, windowTitle: String, parts: [WindowPart]) -> AgentAlert.Attention? {
+        guard !parts.isEmpty else { return nil }
+        let chats = surface == .claudeDesktop ? ChatSidebar.claude(parts) : ChatSidebar.harness(parts)
+        let view = OpenView(app: surface.bundleIDs.first!, window: windowTitle, parts: parts)
+        guard let chat = chats?.first(where: view.shows), case .needsInput(let attention) = chat.state else { return nil }
+        return attention
     }
 
     private nonisolated static func words(_ value: CFTypeRef?) -> String? {
@@ -330,7 +378,7 @@ final class ChatWatch {
         AXUIElementSetAttributeValue(AX.app(front.processIdentifier, timeout: AX.messagingTimeout), "AXManualAccessibility" as CFString, kCFBooleanTrue)
         AXUIElementSetMessagingTimeout(focused, 0.5)
         let target = DesktopChatWindow(element: focused)
-        let seen = await Task.detached(priority: .utility, operation: { target.sample() }).value
+        let seen = await Task.detached(priority: .utility, operation: { target.sample(surface: surface) }).value
         switch Self.start(over: tracking[surface]?.answering, seeing: seen) {
         case .refuse(let why): throw ToolError.failed(why)
         case .keepCurrent: return
@@ -347,7 +395,7 @@ final class ChatWatch {
                 // Short answers come and go quickly, so look often until one begins.
                 try? await Task.sleep(for: progress.sawGeneration ? .seconds(1.5) : .milliseconds(400))
                 guard !Task.isCancelled else { return }
-                guard let sample = await Task.detached(priority: .utility, operation: { target.sample() }).value, !Task.isCancelled else {
+                guard let sample = await Task.detached(priority: .utility, operation: { target.sample(surface: surface) }).value, !Task.isCancelled else {
                     if lastRead.duration(to: .now) > .seconds(60) { break }   // the window was closed
                     continue
                 }
@@ -357,11 +405,16 @@ final class ChatWatch {
                     if tracking[surface]?.answering == false || sample.generating && !progress.isElsewhere { tracking[surface]?.chat = sample.conversation }
                     tracking[surface]?.answering = true
                 }
+                if case .needsInput(let attention) = next {
+                    report(surface, title: title, phone: phone, language: language, outcome: .needsInput(attention))
+                    continue
+                }
                 if next != .pending {
                     // Never the chat's title or text.
                     Self.log.notice("\(surface.rawValue, privacy: .public): \(String(describing: next), privacy: .public), saw it answering: \(progress.sawGeneration), reply controls \(baseline.responseControls) then \(sample.responseControls)")
-                    report(surface, title: title, phone: phone, language: language,
-                           outcome: next == .finished ? .finished : .unconfirmed)
+                    let outcome: AgentAlert.Outcome = next == .finished
+                        ? (progress.completedWithQuestion ? .needsInput(.question) : .finished) : .unconfirmed
+                    report(surface, title: title, phone: phone, language: language, outcome: outcome)
                     return
                 }
             }

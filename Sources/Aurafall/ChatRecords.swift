@@ -93,30 +93,51 @@ struct ClaudeCodeRecords: Sendable {
             guard !one.entry.hasPrefix("sdk"), one.entry != "orca", open.tree.parents[one.pid] != nil, let host = open.host(of: one.pid), host != Self.orca else { return nil }
             let isDesktop = one.entry == "claude-desktop"
             let state: SeenChat.State = switch one.status {
-            case "busy": .running
+            case "busy": hasOpenQuestion(in: one.id) ? .needsInput(.question) : .running
             case "idle": .ended(ending(of: one.id))
-            default: .waiting   // whatever else it may be, it isn't over
+            default: hasOpenQuestion(in: one.id) ? .needsInput(.question) : .waiting
             }
             return SeenChat(app: isDesktop ? .claude : .terminal, key: one.id, agent: "Claude Code", place: isDesktop ? .desktop : .terminal, title: one.name, state: state, host: host)
         })
     }
     static let orca = "com.stablyai.orca"
 
-    /// From the end of what was said. Idle alone could also mean that the user stopped it.
-    func ending(of session: String) -> AgentAlert.Outcome {
+    private func transcript(for session: String) -> URL? {
         let projects = home.appendingPathComponent("projects")
         let folders = (try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
-        guard let file = folders.map({ $0.appendingPathComponent(session + ".jsonl") }).first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return .unconfirmed }
+        return folders.map { $0.appendingPathComponent(session + ".jsonl") }.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    private static func turn(_ line: Data) -> (type: String, content: [String: Any], failed: Bool)? {
+        guard let data = LogTail.json(line), let type = data["type"] as? String, type == "assistant" || type == "user",
+              data["isSidechain"] as? Bool != true, data["isMeta"] as? Bool != true,
+              let content = data["message"] as? [String: Any] else { return nil }
+        return (type, content, data["isApiErrorMessage"] as? Bool == true)
+    }
+
+    private func hasOpenQuestion(in session: String) -> Bool {
+        guard let file = transcript(for: session), let (lines, _) = LogTail.lines(of: file, last: 200_000) else { return false }
+        for line in lines.reversed() {
+            guard let turn = Self.turn(line) else { continue }
+            guard turn.type == "assistant", !turn.failed, let parts = turn.content["content"] as? [[String: Any]] else { return false }
+            return parts.contains { $0["type"] as? String == "tool_use" && $0["name"] as? String == "AskUserQuestion" }
+        }
+        return false
+    }
+
+    /// From the end of what was said. Idle alone could also mean that the user stopped it.
+    func ending(of session: String) -> AgentAlert.Outcome {
+        guard let file = transcript(for: session) else { return .unconfirmed }
         for limit in [200_000, 3_000_000] {
             guard let (lines, _) = LogTail.lines(of: file, last: limit) else { return .unconfirmed }
             for line in lines.reversed() where line.range(of: Data(#""message""#.utf8)) != nil {
-                guard let d = LogTail.json(line), let type = d["type"] as? String, type == "user" || type == "assistant", d["isSidechain"] as? Bool != true, d["isMeta"] as? Bool != true,
-                      let message = d["message"] as? [String: Any] else { continue }
-                let parts = message["content"] as? [[String: Any]], text = message["content"] as? String ?? parts?.compactMap { $0["text"] as? String }.joined(separator: " ") ?? ""
+                guard let (type, message, failed) = Self.turn(line) else { continue }
+                let parts = message["content"] as? [[String: Any]]
+                let text = message["content"] as? String ?? parts?.compactMap { $0["text"] as? String }.joined(separator: "\n") ?? ""
                 if type == "user" { return text.contains("[Request interrupted by user") ? .cancelled : .unconfirmed }
-                if d["isApiErrorMessage"] as? Bool == true { return .failed }
+                if failed { return .failed }
                 switch message["stop_reason"] as? String {
-                case "end_turn", "stop_sequence": return .finished
+                case "end_turn", "stop_sequence": return AgentAlert.Attention.inReply(text) == nil ? .finished : .needsInput(.question)
                 case "refusal", "max_tokens": return .failed
                 default: return .unconfirmed
                 }

@@ -19,11 +19,19 @@ enum ChatApp: String, CaseIterable, Identifiable {
 struct SeenChat: Equatable {
     enum State: Equatable {
         case running
-        /// For a yes, or for an answer from the user. Not over.
+        /// The source cannot tell what the chat is waiting for.
         case waiting
+        case needsInput(AgentAlert.Attention)
         case ended(AgentAlert.Outcome)
         /// Not at work any more, but nothing says how it ended.
         case quiet
+
+        var isActive: Bool {
+            switch self {
+            case .running, .waiting, .needsInput: true
+            case .ended, .quiet: false
+            }
+        }
     }
     var app: ChatApp
     /// Stays the same while it runs, if the app has something like that. Else it is made of the title.
@@ -41,11 +49,11 @@ struct SeenChat: Equatable {
     var host: String?
 }
 
-/// Remembers the chats of one app that were seen at work, and says once how each ended. Chats that were over already are never in it.
+/// Remembers live chats, when they need input, and how they ended.
 struct ChatLedger {
     enum Reading { case chats([SeenChat]), unreadable, closed }
     struct Ending: Equatable { let chat: SeenChat, outcome: AgentAlert.Outcome }
-    private struct Entry { var chat: SeenChat, doubts = 0, looks = 0 }
+    private struct Entry { var chat: SeenChat, doubts = 0, looks = 0, asked = false }
 
     /// Looks in a row, for 30 seconds. Lists are redrawn while they are being read, and a chat may be between two states.
     static let doubtLimit = looks(in: 30)
@@ -85,7 +93,7 @@ struct ChatLedger {
 
     private mutating func take(_ chats: [SeenChat]) -> [Ending] {
         var seen: [String: SeenChat] = [:], endings: [Ending] = []
-        gaveUp.formIntersection(chats.filter { $0.state == .running || $0.state == .waiting }.map(\.key))
+        gaveUp.formIntersection(chats.filter { $0.state.isActive }.map(\.key))
         for chat in Self.numbered(chats) { seen[chat.key] = chat }
         takeNewName(seen)
         for (key, entry) in entries {
@@ -94,31 +102,51 @@ struct ChatLedger {
                 continue
             }
             now.isFollowed = now.isFollowed || entry.chat.isFollowed
+            if now.hasLastingKey, AgentAlert.isClipped(now.title), !AgentAlert.brief(entry.chat.title).isEmpty {
+                let prefix = OpenView.plain(now.title)
+                if !prefix.isEmpty, OpenView.plain(entry.chat.title).hasPrefix(prefix) { now.title = entry.chat.title }
+            }
             switch now.state {
-            case .running, .waiting:
-                entries[key] = entry.looks < Self.lookLimit ? Entry(chat: now, looks: entry.looks + 1) : nil
-                if entries[key] == nil { gaveUp.insert(key); endings.append(Ending(chat: now, outcome: .unconfirmed)) }
+            case .running, .waiting, .needsInput:
+                guard entry.looks < Self.lookLimit else {
+                    entries[key] = nil
+                    gaveUp.insert(key)
+                    endings.append(Ending(chat: now, outcome: .unconfirmed))
+                    continue
+                }
+                var asked = now.state != .running && entry.asked
+                if case .needsInput(let attention) = now.state, !asked {
+                    endings.append(Ending(chat: now, outcome: .needsInput(attention)))
+                    asked = true
+                }
+                entries[key] = Entry(chat: now, looks: entry.looks + 1, asked: asked)
             case .ended(let outcome):
                 entries[key] = nil
-                endings.append(Ending(chat: now, outcome: outcome))
+                if !outcome.needsInput || !entry.asked { endings.append(Ending(chat: now, outcome: outcome)) }
             case .quiet:
                 now.wasOnScreen = now.wasOnScreen || entry.chat.wasOnScreen
-                doubt(key, Entry(chat: now, doubts: entry.doubts, looks: entry.looks), &endings)
+                doubt(key, Entry(chat: now, doubts: entry.doubts, looks: entry.looks, asked: entry.asked), &endings)
             }
         }
-        for (key, chat) in seen where chat.state == .running && entries[key] == nil && !gaveUp.contains(key) { entries[key] = Entry(chat: chat) }
+        for (key, chat) in seen where entries[key] == nil && !gaveUp.contains(key) {
+            if chat.state == .running { entries[key] = Entry(chat: chat) }
+            if case .needsInput(let attention) = chat.state {
+                entries[key] = Entry(chat: chat, asked: true)
+                endings.append(Ending(chat: chat, outcome: .needsInput(attention)))
+            }
+        }
         return endings
     }
 
     private mutating func doubt(_ key: String, _ entry: Entry, _ endings: inout [Ending]) {
         let doubts = entry.doubts + 1
-        entries[key] = doubts < Self.doubtLimit ? Entry(chat: entry.chat, doubts: doubts, looks: entry.looks) : nil
+        entries[key] = doubts < Self.doubtLimit ? Entry(chat: entry.chat, doubts: doubts, looks: entry.looks, asked: entry.asked) : nil
         if doubts >= Self.doubtLimit { endings.append(Ending(chat: entry.chat, outcome: .unconfirmed)) }
     }
 
     /// Two chats of the same name can't be told apart, but how many of them still work can.
     private static func numbered(_ chats: [SeenChat]) -> [SeenChat] {
-        func order(_ state: SeenChat.State) -> Int { switch state { case .running: 0; case .waiting: 1; case .quiet: 2; case .ended: 3 } }
+        func order(_ state: SeenChat.State) -> Int { switch state { case .needsInput: 0; case .running: 1; case .waiting: 2; case .quiet: 3; case .ended: 4 } }
         var counts: [String: Int] = [:]
         return chats.enumerated().sorted { (order($0.element.state), $0.offset) < (order($1.element.state), $1.offset) }.map { _, chat in
             guard !chat.hasLastingKey else { return chat }
@@ -133,9 +161,9 @@ struct ChatLedger {
     /// and a finished one with an unknown name may be an older chat that has only now come into view.
     private mutating func takeNewName(_ seen: [String: SeenChat]) {
         let gone = entries.filter { !$0.value.chat.hasLastingKey && seen[$0.key] == nil }
-        let new = seen.values.filter { !$0.hasLastingKey && $0.state == .running && entries[$0.key] == nil }
+        let new = seen.values.filter { !$0.hasLastingKey && $0.state.isActive && entries[$0.key] == nil }
         guard gone.count == 1, new.count == 1, let (old, entry) = gone.first, let chat = new.first else { return }
         entries[old] = nil
-        entries[chat.key] = Entry(chat: entry.chat, looks: entry.looks)
+        entries[chat.key] = Entry(chat: entry.chat, looks: entry.looks, asked: entry.asked)
     }
 }
