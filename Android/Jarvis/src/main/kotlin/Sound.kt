@@ -250,13 +250,15 @@ class Sound(private val context: Context) {
     private fun bytes(samples: ShortArray, count: Int) = ByteArray(count * 2) { i -> (samples[i / 2].toInt() shr if (i % 2 == 0) 0 else 8).toByte() }
     private fun ms(pcm: ByteArray) = pcm.size / 2 * 1000 / SAMPLE_RATE
 
-    /** Records until the person stops talking or [finishRecording]. Null if there was nothing to hear. */
-    suspend fun record(onLevel: (Double) -> Unit): ByteArray? = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) {
+    /** Hands off the finished recording before playing the end tone. Returns null if there was nothing to hear. */
+    suspend fun record(onLevel: (Double) -> Unit, onRecorded: (ByteArray) -> Unit): ByteArray? = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) {
         isFinished = false
         try {
             val headset = connectHeadset()
             play(Tone.START, headset != null)
             val pcm = listen(headset, onLevel)
+            currentCoroutineContext().ensureActive()
+            pcm?.let(onRecorded)
             play(Tone.END, headset != null)
             pcm
         } finally { disconnectHeadset() }

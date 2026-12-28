@@ -342,7 +342,7 @@ class Phone(private val context: Context) {
 
     /** Wait for an ordinary request or reply to finish, and use the same silence policy as other unsolicited speech. */
     private fun maySpeakAgentAlert(): Boolean = state.value.let { ui ->
-        ui.isReadyForAgentAlert && speaking?.isActive != true && outgoing?.isActive != true &&
+        ui.isReadyForAgentAlert && !isPressed.value && speaking?.isActive != true && outgoing?.isActive != true &&
             !narrator.waiting && sound.mayInterrupt && SystemClock.elapsedRealtime() > isOverUntil
     }
 
@@ -432,7 +432,7 @@ class Phone(private val context: Context) {
         if (mac == null) return
         if (state.value.isListening) return sound.finishRecording()
         if (!HeadsetButton.wantsToTalk(key, state.value.isSpeaking, SystemClock.elapsedRealtime() - sound.connectedAt)) return voice.cancelChildren()
-        if (SystemClock.elapsedRealtime() - talkingEnded < SAME_PRESS_MS) return   // meant to end the recording that just ended
+        if (isPressed.value || SystemClock.elapsedRealtime() - talkingEnded < SAME_PRESS_MS) return   // meant to end the recording that just ended
         if (!canRecord) return tell(context.getString(R.string.allow_microphone))
         turnOnAgain()
         voice.cancelChildren()
@@ -442,7 +442,12 @@ class Phone(private val context: Context) {
         val confirm = state.value.state?.confirm   // what a yes is about, even if the Mac has moved on by the end of it
         update { copy(isListening = true, notice = null, unsent = null) }
         talking = scope.launch {
-            val pcm = try { sound.record(::hears) } catch (e: SoundBusy) {
+            val pcm = try {
+                sound.record(::hears) { recorded ->
+                    update { copy(isListening = false, level = 0.0) }
+                    send(Request.spoken(recorded, confirm, spokenCode))
+                }
+            } catch (e: SoundBusy) {
                 return@launch update { copy(notice = context.getString(R.string.sound_busy)) }
             } finally {
                 isPressed.value = false
@@ -450,7 +455,7 @@ class Phone(private val context: Context) {
                 lastTalk = talkingEnded
                 update { copy(isListening = false, level = 0.0) }
             }
-            if (pcm == null) tell(context.getString(R.string.heard_nothing)) else send(Request.spoken(pcm, confirm, spokenCode))
+            if (pcm == null) tell(context.getString(R.string.heard_nothing))
         }
     }
 
@@ -674,7 +679,16 @@ class Phone(private val context: Context) {
                 val rest = if (confirm == null) narrator.takeBack() else null   // work under way goes on, and its reply still comes
                 val wasActive = state.value.isActive
                 if (wasActive) fallAsleep(keepsSound = true)
-                scope.launch(voice) { try { sound.greet(greeting("bye")) } catch (_: SoundBusy) { } finally { if (wasActive) { sound.release(); nudges.value++ }; rest?.let(::speak) } }
+                scope.launch(voice) {
+                    try {
+                        talking?.join()
+                        sound.greet(greeting("bye"))
+                    } catch (_: SoundBusy) {
+                    } finally {
+                        if (wasActive) { sound.release(); nudges.value++ }
+                        rest?.let(::speak)
+                    }
+                }
             }
             "locked" -> tell(context.getString(R.string.unlock_first))
             // A conversation hears every noise and everybody. Only the name on its own means something.
