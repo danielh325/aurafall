@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// Saves the settings and what Teach learned in a file, and reads one back.
 struct BackupSettings: View {
     @ObservedObject private var importing = SettingsImport.shared
-    @State private var withNotes = false
+    @State private var parts = SettingsFile.Part.usual
     @State private var found: Found?
     @State private var news: (text: String, isGood: Bool)?
 
@@ -15,13 +15,20 @@ struct BackupSettings: View {
 
     var body: some View {
         Section {
-            Toggle("Include private notes", isOn: $withNotes)
-            if withNotes {
-                Text("Adds your custom instructions, memory and comments on replies. The file isn't encrypted, so anyone who gets it can read them.")
-                    .font(.caption).foregroundStyle(Brand.ember)
+            ForEach(SettingsFile.Part.allCases) { part in
+                Toggle(isOn: Binding { parts.contains(part) } set: { on in if on { parts.insert(part) } else { parts.remove(part) } }) {
+                    Text(part.rawValue)
+                    Text(part.detail)
+                }
             }
+            if parts.contains(.notes) { Text("The file isn't encrypted, so anyone who gets it can read your notes.").font(.caption).foregroundStyle(Brand.ember) }
+            Button("Export…", action: export).disabled(parts.isEmpty)
+        } header: { Text("Put in the file") } footer: {
+            Hint("Take the file to another Mac, or keep it as a backup.",
+                 more: "Never in it: passwords, keys, permissions, paired phones, whose voice counts, waiting tasks and “Start at login”. Set those up again on the other Mac.")
+        }
+        Section {
             HStack {
-                Button("Export…", action: export)
                 Button("Import…", action: choose)
                 if importing.undo != nil {
                     Spacer()
@@ -30,8 +37,7 @@ struct BackupSettings: View {
             }
             if let news { Text(news.text).font(.caption).foregroundStyle(news.isGood ? AnyShapeStyle(.green) : AnyShapeStyle(.red)) }
         } footer: {
-            Hint("Your settings, Teach answers and shortcuts as a file, to keep or to take to another Mac.",
-                 more: "Passwords, keys, paired phones, your voice and safety settings are never in it.")
+            Hint("You see every change before it is made.")
         }
         .sheet(item: $found) { found in
             ImportPreview(name: found.name, contents: found.contents) { isWanted in
@@ -45,7 +51,7 @@ struct BackupSettings: View {
         let panel = NSSavePanel()
         (panel.nameFieldStringValue, panel.allowedContentTypes) = (SettingsFile.name(), [.json])
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        attempt("Saved as \(url.lastPathComponent).") { try SettingsFile.export(withNotes: withNotes).write(to: url, options: .atomic) }
+        attempt("Saved as \(url.lastPathComponent).") { try SettingsFile.export(parts).write(to: url, options: .atomic) }
     }
 
     private func choose() {
@@ -75,7 +81,10 @@ struct ImportPreview: View {
                 Section(contents.changes.isEmpty ? "Nothing to change" : "This will change") {
                     if contents.changes.isEmpty { Text("Everything usable in \(name) is already set on this Mac.") }
                     ForEach(values, id: \.title) { change in
-                        LabeledContent(change.title) { Text("\(change.old) → \(change.new)") }
+                        LabeledContent { Text(verbatim: "\(change.old) → \(change.new)").multilineTextAlignment(.trailing) } label: {
+                            Text(change.title)
+                            if let note = change.note { Text(note).foregroundStyle(Brand.ember) }
+                        }
                     }
                     if values.isEmpty, !texts.isEmpty { Text("Only the text below.") }
                 }

@@ -1,14 +1,34 @@
 import SwiftUI
 
 /// The user's settings and what Teach learned, as a file to keep or take to another Mac. Only what is listed here ever goes into it or comes out of it:
-/// no passwords, keys, phones or voice, and nothing that decides what the app may do without asking.
+/// no passwords, keys, phones or voice, and nothing that lets other people or phones in. The user picks which parts go into it.
 @MainActor
 enum SettingsFile {
     static let kind = "aurafall-settings", version = 1, maxBytes = 1_000_000
     private static let textLimit = 10_000
 
     /// What has to be told about a new value. The settings pages do this only while they are open.
-    enum Effect: Hashable { case shortcut, voice, chinese, bar, claude }
+    enum Effect: Hashable { case shortcut, voice, chinese, bar, claude, wake, alerts, reactions, frames }
+
+    /// What the user can choose to put in a file.
+    enum Part: String, CaseIterable, Identifiable {
+        case general = "General and appearance", voice = "Voice and language", ai = "AI", teach = "Teach", shortcuts = "Task shortcuts", awake = "Stay awake", alerts = "Chat alerts", notes = "Private notes"
+        var id: Self { self }
+        var detail: String {
+            switch self {
+            case .general: "Shortcut, speeds, pause before sending, bar and reply colors"
+            case .voice: "Voices, talking speed, wake name, sounds, Chinese"
+            case .ai: "Which AI and model, without its key"
+            case .teach: "Your answers, what it learned from them, and learning from reactions"
+            case .shortcuts: "The numbered ones, not tasks that are waiting"
+            case .awake: "Time, lid, black screen and battery limit"
+            case .alerts: "Which apps it tells you about"
+            case .notes: "Custom instructions, memory and your comments on replies"
+            }
+        }
+        /// Notes can say private things, so only if asked for.
+        static let usual = Set(allCases).subtracting([.notes]), all = Set(allCases)
+    }
 
     /// One thing an import would change.
     struct Change {
@@ -16,6 +36,8 @@ enum SettingsFile {
         /// It becomes part of Claude's instructions, so the user has to see all of it.
         var isInstruction = false
         var effect: Effect?
+        /// What the user should know before saying yes.
+        var note: String?
         /// Makes the change and returns what takes it back.
         let make: @MainActor () -> @MainActor () -> Void
     }
@@ -26,38 +48,51 @@ enum SettingsFile {
     struct Item {
         let key, title: String
         var effect: Effect?
+        var part = Part.general
+        /// Whether Claude may change it when asked to, see `SettingsByName`.
+        var isByName = true
         let get: @MainActor (AppSettings) -> Any
         /// Nil if this can't be a value of the setting.
         let change: @MainActor (Any, AppSettings) -> Change?
     }
 
     private static func item<Value: Equatable>(_ key: String, _ title: String, _ path: ReferenceWritableKeyPath<AppSettings, Value>, _ effect: Effect? = nil,
-                                               show: @escaping (Value) -> String, read: @escaping (Any) -> Value?) -> Item {
-        Item(key: key, title: title, effect: effect, get: { $0[keyPath: path] }) { raw, settings in
+                                               show: @escaping (Value) -> String, write: @escaping (Value) -> Any = { $0 }, note: @escaping (_ old: Value, _ new: Value) -> String? = { _, _ in nil },
+                                               read: @escaping (Any) -> Value?) -> Item {
+        Item(key: key, title: title, effect: effect, get: { write($0[keyPath: path]) }) { raw, settings in
             guard let new = read(raw) else { return nil }
-            return Change(title: title, old: show(settings[keyPath: path]), new: show(new), effect: effect) {
+            return Change(title: title, old: show(settings[keyPath: path]), new: show(new), effect: effect, note: note(settings[keyPath: path], new)) {
                 let old = settings[keyPath: path]
                 settings[keyPath: path] = new
                 return { settings[keyPath: path] = old }
             }
         }
     }
-    private static func flag(_ key: String, _ title: String, _ path: ReferenceWritableKeyPath<AppSettings, Bool>, _ effect: Effect? = nil) -> Item {
-        item(key, title, path, effect, show: { $0 ? "On" : "Off" }, read: bool)
+    private static func flag(_ key: String, _ title: String, _ path: ReferenceWritableKeyPath<AppSettings, Bool>, _ effect: Effect? = nil, whenOn note: String? = nil) -> Item {
+        item(key, title, path, effect, show: { $0 ? "On" : "Off" }, note: { $1 ? note : nil }, read: bool)
     }
     private static func choice(_ key: String, _ title: String, _ path: ReferenceWritableKeyPath<AppSettings, String>, _ effect: Effect? = nil,
                                show: @escaping (String) -> String = { $0.capitalized }, isValid: @escaping (String) -> Bool) -> Item {
         item(key, title, path, effect, show: show) { ($0 as? String).flatMap { isValid($0) ? $0 : nil } }
     }
 
-    static let items: [Item] = [
+    static let items: [Item] = items(.general, [
         choice("shortcut", "Shortcut", \.shortcutRaw, .shortcut, show: { $0 }) { ShortcutPreset(rawValue: $0) != nil },
-        choice("model", "Model", \.speedTierRaw, .claude) { SpeedTier(rawValue: $0) != nil },
         choice("actionSpeed", "Action speed", \.actionSpeedRaw) { ActionSpeed(rawValue: $0) != nil },
         item("mouseSpeed", "Mouse speed", \.mouseSpeed, show: { "\(Int(($0 * 100).rounded()))%" }) { raw in
             guard bool(raw) == nil, let speed = raw as? Double, (0...1).contains(speed) else { return nil }
             return speed
         },
+        choice("replyBackground", "Reply background", \.replyBackgroundHex, show: { $0.isEmpty ? "Glass" : $0.capitalized }, isValid: isColor),
+        choice("replyText", "Reply text", \.replyTextHex, show: { $0.isEmpty ? "Standard" : $0.capitalized }, isValid: isColor),
+        choice("barPosition", "Bar position", \.barAnchor, .bar) { ["left", "center", "right"].contains($0) },
+    ]) + items(.general, isByName: false, [
+        item("pauseBeforeSending", "Pause before sending or deleting", \.confirmSeconds, show: { "\(Int($0)) s" }, note: { $1 < $0 ? "You then have less time to cancel." : nil }) { raw in
+            guard let seconds = whole(raw), AppSettings.confirmRange.contains(Double(seconds)) else { return nil }
+            return Double(seconds)
+        },
+        flag("keepScreenFrame", "Keep a recent screen frame during tasks", \.liveFrames, .frames),
+    ]) + items(.voice, [
         flag("sendVoiceWhenIPause", "Send voice requests when I pause", \.voiceAutoSend),
         flag("listeningSounds", "Listening sounds", \.listeningSounds),
         choice("name", "Name it listens for", \.wakeName, show: { $0.isEmpty ? WakeName.standard : $0 }) { $0.count <= 40 && $0 == cleaned($0) && !$0.contains(where: \.isNewline) },
@@ -72,10 +107,32 @@ enum SettingsFile {
             return speed
         },
         flag("understandChinese", "Understand Chinese", \.understandChinese, .chinese),
-        choice("replyBackground", "Reply background", \.replyBackgroundHex, show: { $0.isEmpty ? "Glass" : $0.capitalized }, isValid: isColor),
-        choice("replyText", "Reply text", \.replyTextHex, show: { $0.isEmpty ? "Standard" : $0.capitalized }, isValid: isColor),
-        choice("barPosition", "Bar position", \.barAnchor, .bar) { ["left", "center", "right"].contains($0) },
-    ]
+    ]) + items(.voice, isByName: false, [
+        flag("listenForName", "Listen for its name", \.wakeByName, .wake, whenOn: "The microphone then stays on, and macOS may ask you to allow it."),
+    ]) + items(.ai, [
+        choice("model", "Model", \.speedTierRaw, .claude) { SpeedTier(rawValue: $0) != nil },
+    ]) + items(.teach, isByName: false, [
+        flag("learnFromReactions", "Learn from my reactions", \.logReactions, .reactions, whenOn: "It then keeps what you say about replies, on this Mac."),
+        flag("tryOtherLengths", "Try other reply lengths", \.learnReplyLength),
+    ]) + items(.awake, isByName: false, [
+        item("awakeMinutes", "Stay awake for", \.awakeMinutes, show: { $0 == 0 ? "No limit" : StayAwakeRequest.spoken($0, inChinese: false) }) { whole($0).flatMap { (0...StayAwakeRequest.longest).contains($0) ? $0 : nil } },
+        flag("awakeWithLidClosed", "Keep running when I close the lid", \.awakeWithLidClosed),
+        flag("awakeBlackScreen", "Black screen when I start", \.awakeBlackScreen),
+        item("awakeBattery", "Stay awake stops, on battery, at", \.awayBattery, show: { "\($0)%" }) { whole($0).flatMap { StayAwakeSettings.batteries.contains($0) ? $0 : nil } },
+    ]) + items(.alerts, isByName: false, [
+        flag("chatAlerts", "Tell me when any AI chat finishes", \.watchChats, .alerts),
+        item("chatAlertApps", "Apps it watches", \.watchedChatApps, .alerts, show: names, write: { apps in ChatApp.allCases.filter(apps.contains).map(\.rawValue) }) { raw in
+            guard let given = raw as? [String] else { return nil }
+            let apps = given.compactMap(ChatApp.init(rawValue:))
+            return apps.count == given.count ? Set(apps) : nil
+        },
+    ])
+
+    private static func items(_ part: Part, isByName: Bool = true, _ items: [Item]) -> [Item] {
+        items.map { var item = $0; (item.part, item.isByName) = (part, isByName); return item }
+    }
+    private static func names(_ apps: Set<ChatApp>) -> String { apps.isEmpty ? "None" : ChatApp.allCases.filter(apps.contains).map(\.name).joined(separator: ", ") }
+    private static func whole(_ raw: Any) -> Int? { bool(raw) == nil ? raw as? Int : nil }
 
     private static func isColor(_ text: String) -> Bool { text.isEmpty || text.count <= 20 && Color(hex: text) != nil }
     private static func voiceName(_ id: String) -> String {
@@ -100,20 +157,20 @@ enum SettingsFile {
 
     // MARK: Export
 
-    /// `withNotes`: also custom instructions, memory and corrections, which can say private things.
-    static func export(withNotes: Bool, now: Date = Date()) throws -> Data {
+    static func export(_ parts: Set<Part>, now: Date = Date()) throws -> Data {
         let settings = AppSettings.shared, teaching = Teaching.shared
         var file: [String: Any] = ["kind": kind, "version": version, "saved": now.ISO8601Format(),
-                                   "settings": Dictionary(uniqueKeysWithValues: items.map { ($0.key, $0.get(settings)) })]
+                                   "settings": Dictionary(uniqueKeysWithValues: items.filter { parts.contains($0.part) }.map { ($0.key, $0.get(settings)) })]
+        if parts.contains(.ai), let ai = AI(settings) { file["ai"] = ai.saved }
         var teach: [String: Any] = [:]
         if !teaching.lessons.isEmpty { teach["answers"] = teaching.lessons.map { ["situation": $0.id, "wanted": $0.wanted] as [String: Any] } }
         if !settings.reportGuide.isEmpty { teach["guide"] = settings.reportGuide }
-        if !teach.isEmpty {
+        if parts.contains(.teach), !teach.isEmpty {
             teach["briefReplies"] = settings.briefReplies
             file["teach"] = teach
         }
-        if !TaskShortcuts.shared.all.isEmpty, let shortcuts = try JSONSerialization.jsonObject(with: JSONEncoder().encode(TaskShortcuts.shared.all)) as? [Any] { file["shortcuts"] = shortcuts }
-        if withNotes {
+        if parts.contains(.shortcuts), !TaskShortcuts.shared.all.isEmpty, let shortcuts = try JSONSerialization.jsonObject(with: JSONEncoder().encode(TaskShortcuts.shared.all)) as? [Any] { file["shortcuts"] = shortcuts }
+        if parts.contains(.notes) {
             var notes: [String: Any] = [:]
             if !settings.customInstructions.isEmpty { notes["customInstructions"] = settings.customInstructions }
             if !settings.memory.isEmpty { notes["memory"] = settings.memory }
@@ -121,6 +178,44 @@ enum SettingsFile {
             if !notes.isEmpty { file["notes"] = notes }
         }
         return try JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    }
+
+    /// Which AI answers. The key never goes along.
+    private struct AI: Equatable {
+        let provider: Provider
+        var address = "", model = ""
+
+        /// Nil while none is chosen, or it isn't set up.
+        @MainActor init?(_ settings: AppSettings) {
+            guard !settings.mustChooseAI else { return nil }
+            if settings.provider != .other { provider = settings.provider; return }
+            guard let service = settings.service else { return nil }
+            (provider, address, model) = (.other, service.url.absoluteString, service.model)
+        }
+
+        @MainActor init?(_ saved: [String: Any]) {
+            guard let provider = (saved["provider"] as? String).flatMap(Provider.init(rawValue:)) else { return nil }
+            self.provider = provider
+            guard provider == .other else { return }
+            guard let address = saved["address"] as? String, let model = saved["model"] as? String, address.count <= 500, model.count <= 200, address == cleaned(address), model == cleaned(model),
+                  let service = Service(address: address, model: model) else { return nil }
+            (self.address, self.model) = (service.url.absoluteString, service.model)
+        }
+
+        var saved: [String: String] { provider == .other ? ["provider": provider.rawValue, "address": address, "model": model] : ["provider": provider.rawValue] }
+        var text: String { provider == .other ? "\(address) (\(model))" : provider.rawValue }
+        /// Pictures of the screen go there, so the user has to know.
+        var note: String? {
+            guard provider != .claude, let service = Service(address: provider.preset?.address ?? address, model: provider.preset?.model ?? model) else { return nil }
+            return service.isLocal ? "A model on this Mac. It has to be running here." : "Your requests and pictures of your screen then go to \(service.url.host() ?? address). Its key isn't in the file: add it in General."
+        }
+
+        @MainActor func use(_ settings: AppSettings) -> @MainActor () -> Void {
+            let old = (settings.providerRaw, settings.serviceAddress, settings.serviceModel, settings.mustChooseAI)
+            (settings.providerRaw, settings.mustChooseAI) = (provider.rawValue, false)
+            if provider == .other { (settings.serviceAddress, settings.serviceModel) = (address, model) }
+            return { (settings.providerRaw, settings.serviceAddress, settings.serviceModel, settings.mustChooseAI) = old }
+        }
     }
 
     static func name(now: Date = Date()) -> String { "\(AppName.current) settings \(now.formatted(.iso8601.year().month().day())).json" }
@@ -170,6 +265,12 @@ enum SettingsFile {
         }
         let unknown = Set(values.keys).subtracting(items.map(\.key)).count
         if unknown > 0 { found.skipped.append(unknown == 1 ? "1 setting that can't be imported" : "\(unknown) settings that can't be imported") }
+
+        if file["ai"] != nil {
+            if let ai = AI(section("ai")) {
+                add(Change(title: "AI", old: AI(settings)?.text ?? "Not chosen yet", new: ai.text, effect: .claude, note: ai.note) { ai.use(settings) })
+            } else { found.skipped.append("AI: not a possible one") }
+        }
 
         let teach = section("teach")
         if let raw = teach["answers"] {
@@ -286,6 +387,10 @@ final class SettingsImport: ObservableObject {
         if effects.contains(.voice) { Speaker.shared.warmUp() }
         if effects.contains(.chinese) { ChineseSpeech.shared.applySetting() }
         if effects.contains(.bar) { BarController.shared.moveToAnchor() }
+        if effects.contains(.wake) { Voice.shared.updateStandby() }
+        if effects.contains(.alerts) { ChatScan.shared.applySetting() }
+        if effects.contains(.reactions) { ReactionLog.shared.applySetting() }
+        if effects.contains(.frames), !settings.liveFrames { ScreenCapture.shared.stopStream() }
         if effects.contains(.claude) { Agent.shared.restartWhenIdle() }
     }
 }

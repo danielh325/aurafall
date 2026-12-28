@@ -254,10 +254,10 @@ extension SharedAgentTests {
         let store = TaskShortcuts.shared, scheduler = TaskScheduler.shared, importing = SettingsImport()
         importing.tell = { _ in }
         defer { store.replace(with: []) }
-        let without = try #require(try JSONSerialization.jsonObject(with: SettingsFile.export(withNotes: false)) as? [String: Any])
+        let without = try #require(try JSONSerialization.jsonObject(with: SettingsFile.export(SettingsFile.Part.usual)) as? [String: Any])
         #expect(without["shortcuts"] == nil)
         let mine = try store.save(gpt()), quick = try store.save(TaskShortcut(number: 12, when: .now, action: "Open Notes"))
-        let saved = try SettingsFile.export(withNotes: false)
+        let saved = try SettingsFile.export(SettingsFile.Part.usual)
         let file = try #require(try JSONSerialization.jsonObject(with: saved) as? [String: Any])
         #expect((file["shortcuts"] as? [Any])?.count == 2)
 
