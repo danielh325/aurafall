@@ -66,6 +66,8 @@ Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <k
 
 ## Hearing you from further away
 
+Your Mac doesn't hear "Hi Jarvis" while it's asleep, or with the lid closed unless another microphone is connected. On battery it goes to sleep as usual. On the charger it stays awake to listen.
+
 If "Hi Jarvis" only works when you're close, turn up your microphone. Go to **System Settings › Sound › Input**, choose the microphone you use, and move **Input volume** to the maximum.
 
 On one MacBook Air, that took it from about 3 meters to roughly 8–10, by one person's estimate. Your Mac and your room may differ.

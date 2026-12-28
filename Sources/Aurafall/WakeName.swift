@@ -91,6 +91,24 @@ struct WakeName {
         readings.compactMap { $0 }.contains { confirmsFusedGoodbye($0, retry: retry) }
     }
 
+    /// A joined farewell is only a reason to check the last word separately.
+    /// Never take the last word alone as a dismissal or accept a longer request.
+    func needsNameCheck(_ readings: [String?]) -> Bool {
+        guard letters == "jarvis" else { return false }
+        return readings.compactMap { $0 }.contains {
+            let words = Self.words($0)
+            guard words.count == 1, let word = words.first?.text, (7...9).contains(word.count),
+                  ["baj", "bij", "byj"].contains(String(word.prefix(3))), word.hasSuffix("s") else { return false }
+            return Self.edits(String(word.dropFirst(2)), "javas") <= 2
+        }
+    }
+
+    func isNameAlone(_ text: String) -> Bool {
+        let words = Self.words(text)
+        guard words.count == 1, let word = words.first?.text, word.first == letters.first else { return false }
+        return matches(word)
+    }
+
     /// A quiet "Bye Jarvis" can be joined into one word ("Bijarvis",
     /// "Bajavas"). Require two short readings with similar onsets and at least
     /// one phonetic name match. Never use this for wake-up or ordinary text.
@@ -165,11 +183,38 @@ enum Microphone {
     /// What the user knows the microphone in use as. `chosen`: by Aurafall; nil is the Mac's standard one. For that the engine has a device of its own,
     /// called "CADefaultDeviceAggregate-24691-0" and something else after every launch. AVCaptureDevice would take half a second when first asked.
     static func name(of chosen: AudioDeviceID?) -> String? {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var device = chosen ?? kAudioObjectUnknown, name: Unmanaged<CFString>?, size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        if chosen == nil { AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) }
-        (address.mSelector, size) = (kAudioObjectPropertyName, UInt32(MemoryLayout<Unmanaged<CFString>?>.size))
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr ? name?.takeRetainedValue() as String? : nil
+        var address = global(kAudioObjectPropertyName), name: Unmanaged<CFString>?, size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        return AudioObjectGetPropertyData(chosen ?? standard(), &address, 0, nil, &size, &name) == noErr ? name?.takeRetainedValue() as String? : nil
+    }
+
+    private static func global(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private static func standard() -> AudioDeviceID {
+        var address = global(kAudioHardwarePropertyDefaultInputDevice), device = AudioDeviceID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
+        return device
+    }
+
+    /// A closed lid disconnects the Mac's own microphone, so waiting for its name there would only cost power.
+    static func isShutIn() -> Bool {
+        guard AwayCalls.lidClosed() else { return false }
+        var address = global(kAudioDevicePropertyTransportType), kind: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(builtInInsteadOfBluetooth() ?? standard(), &address, 0, nil, &size, &kind) == noErr && kind == kAudioDeviceTransportTypeBuiltIn
+    }
+
+    /// An open microphone keeps the whole Mac awake, which costs far more than listening does. Can be changed while it is open.
+    @discardableResult
+    static func letMacSleep(_ allowed: Bool) -> Bool { set(kAudioHardwarePropertySleepingIsAllowed, allowed ? 1 : 0) }
+
+    /// Sound may come a little later. Counts for microphones opened from then on.
+    @discardableResult
+    static func savePower(_ on: Bool) -> Bool { set(kAudioHardwarePropertyPowerHint, on ? AudioHardwarePowerHint.favorSavingPower.rawValue : 0) }
+
+    private static func set(_ selector: AudioObjectPropertySelector, _ value: UInt32) -> Bool {
+        var address = global(selector), value = value
+        return AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
     }
 
     static func builtIn() -> AudioDeviceID? {

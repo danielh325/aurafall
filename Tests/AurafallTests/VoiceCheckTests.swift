@@ -232,6 +232,29 @@ extension SharedAgentTests {
     #expect(try await VoiceFilter.Stream(filter, key).hear([]).isEmpty)
 }
 
+/// While others talk for hours, only the last seconds are kept, and each look goes on from the one before.
+@MainActor @Test func theFilterGoesOnWhileTheBeginningIsForgotten() async throws {
+    let request = "open the calendar for next week and tell me what is on it", sentence = VoiceCheckSettings.sentences[0]
+    await record([(owner, 175, request), (owner, 175, sentence)])
+    let filter = try await VoiceFilter(), own = try spoken(sentence, by: owner), key = try filter.key(for: (0..<VoiceFilter.sampleLength).map { own[$0 % own.count] }), said = try spoken(request, by: owner)
+    let whole = try await VoiceFilter.Stream(filter, key).hear(said), live = VoiceFilter.Stream(filter, key)
+    let window = 24_000
+    try #require(said.count > 2 * window)
+    var start = 0, last: [Float] = []
+    for upTo in stride(from: 5_000, to: said.count, by: 5_000) + [said.count] {
+        start = max(0, upTo - window)
+        last = try await live.hear(Array(said[start..<upTo]), from: start)
+        #expect(last.count == upTo - start)
+    }
+    let same = Array(whole[start...])
+    #expect(AudioTap.level(zip(same, last).map(-)) < AudioTap.level(same) * 0.2)
+    // After a gap, or if it goes back, it starts anew instead of mixing up what belongs where.
+    for start in [said.count * 3, 0] {
+        let fresh = try await VoiceFilter.Stream(filter, key).hear(Array(said.prefix(window))), after = try await live.hear(Array(said.prefix(window)), from: start)
+        #expect(AudioTap.level(zip(fresh, after).map(-)) < AudioTap.level(fresh) * 0.01)
+    }
+}
+
 @Test func whoSaysWhatIsInOrder() async throws {
     func share(_ guest: String?, _ stretches: [Range<Int>]) -> OwnWords.Share { .init(guest: guest, sound: [Float](repeating: guest == nil ? 1 : 2, count: 100), stretches: stretches) }
     // Pauses of one person don't matter, unless somebody else begins there.
