@@ -1,7 +1,7 @@
 import Foundation
 
 /// "Stay awake": keeps the Mac and its screen on for a while. Two choices go with it: whether it goes on with the lid closed, and whether the screen goes black
-/// once the user has left. With both it is what used to be away mode, for work that goes on from the phone.
+/// at once. With both it is what used to be away mode, for work that goes on from the phone.
 ///
 ///     off → here (on, the user is still at the Mac) → gone (black screen, or a closed lid) → locking → off
 ///
@@ -67,13 +67,13 @@ final class Away: ObservableObject {
         }
     }
 
-    /// Without a touch for this long, the user has walked off with the lid open.
-    static let walkedOff: TimeInterval = 5 * 60
     /// With a closed lid the heat stays in, and nobody notices it. Being slowed down for this long is enough then; a fanless Mac on its battery gets less time.
     static let hotFor: (battery: TimeInterval, charger: TimeInterval) = (3 * 60, 10 * 60)
     static let hotBattery = 45.0
-    /// Closing the lid, clicking "I'm leaving now" and changing displays all move the pointer a little.
+    /// Closing the lid and changing displays move the pointer a little.
     static let grace: TimeInterval = 3
+    /// After a start with a black screen, the user still has to let go of the Mac, or close it.
+    static let startGrace: TimeInterval = 10
 
     @Published private(set) var phase = Phase.off
     @Published private(set) var ended: Ended?
@@ -86,7 +86,7 @@ final class Away: ObservableObject {
 
     private let hw: AwayHardware
     private var settings: AppSettings { .shared }
-    private var lastTouch = Date.distantPast, quietUntil = Date.distantPast
+    private var quietUntil = Date.distantPast
     private var seenBrightness: Float?, owedBrightness: Float?
     private var leaving: (why: Reason, noticed: Date)?
     private var hotSince: Date?
@@ -132,10 +132,10 @@ final class Away: ObservableObject {
         if let problem = listen(wanted.blackScreen || wanted.withLidClosed ? .touches : .time) { return try giveUp(problem) }
         if !hold() { return try giveUp("macOS didn't let \(AppName.current) keep the Mac awake.") }
         sleeping?.cancel()
-        (lidClosed, usesStandIn, ended, lastTouch) = (hw.lidClosed(), false, nil, hw.now())
+        (lidClosed, usesStandIn, ended) = (hw.lidClosed(), false, nil)
         seenBrightness = owedBrightness ?? hw.brightness()
         phase = .here
-        if lidClosed, !hw.docked(), plan.withLidClosed { leave() }
+        if plan.blackScreen { leave(quiet: Self.startGrace) } else if lidClosed, !hw.docked(), plan.withLidClosed { leave() }
     }
 
     func extend(minutes: Int) { if isOn, until != .distantFuture { until += Double(minutes) * 60 } }
@@ -145,11 +145,11 @@ final class Away: ObservableObject {
     func end() { if isOn { finish(.turnedOff) } }
 
     /// The user has gone: the screen goes black, and from now on an opened lid or a touch locks the Mac.
-    func leave() {
+    func leave(quiet: TimeInterval = Away.grace) {
         guard phase == .here, plan.isGuarded else { return }
         phase = .gone
         hw.handOver()
-        quietUntil = hw.now().addingTimeInterval(Self.grace)
+        quietUntil = hw.now().addingTimeInterval(quiet)
         cover(.black)
         guard hw.watchdog(.gone(owedBrightness)) else { return finish(.lostHold) }
         addScreenIfNeeded()
@@ -180,7 +180,7 @@ final class Away: ObservableObject {
         if wasClosed, !lidClosed, plan.isGuarded { return finish(.opened) }
         if event == .slept { return finish(.slept) }
         // Whoever locks a Mac that only stays awake wants it to go on with what it is doing.
-        if event == .locked, phase == .gone || plan.blackScreen { return finish(.locked) }
+        if event == .locked, phase == .gone { return finish(.locked) }
         // It is about to sleep, as it should. If the user wanted it guarded, it is locked first.
         if lidClosed, !hw.docked(), !plan.withLidClosed { return finish(.closed) }
         // powerd writes the same switch, for example when the charger changes, and the Mac then sleeps within milliseconds.
@@ -189,18 +189,16 @@ final class Away: ObservableObject {
         if phase == .here {
             if !lidClosed { seenBrightness = owedBrightness ?? hw.brightness() ?? seenBrightness }
             let closedNow = lidClosed && (!wasClosed || !hw.docked())
-            if plan.withLidClosed && closedNow || plan.blackScreen && hw.now().timeIntervalSince(lastTouch) >= Self.walkedOff { leave() }
-        } else if event == .displays {
-            if lidClosed { quietUntil = hw.now().addingTimeInterval(Self.grace) }
-            cover(.black)
-            addScreenIfNeeded()
+            if plan.withLidClosed, closedNow { leave() }
         } else {
+            if lidClosed, !wasClosed || event == .displays { quietUntil = max(quietUntil, hw.now().addingTimeInterval(Self.grace)) }
+            if event == .displays { cover(.black) }
             addScreenIfNeeded()
         }
     }
 
     private func touched() {
-        if phase == .here { lastTouch = hw.now() } else if hw.now() >= quietUntil { finish(.touched) }
+        if phase == .gone, hw.now() >= quietUntil { finish(.touched) }
     }
 
     /// A closed lid can take the built-in screen away, and without any screen there is nothing to see or click.

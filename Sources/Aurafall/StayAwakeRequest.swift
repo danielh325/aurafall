@@ -118,9 +118,9 @@ struct StayAwakeRequest: Equatable {
         let plan = away.plan, minutes = away.timeLeft.map { Int(($0 / 60).rounded()) }
         if inChinese {
             let time = minutes.map { "接下来 \(spoken($0, inChinese: true))，" } ?? "在你关闭之前，"
-            return time + "Mac 会保持唤醒" + (plan.withLidClosed ? "，合上盖子也一样。" : "。") + (plan.blackScreen ? "你离开后屏幕会变黑，有人碰它就会锁定。" : plan.withLidClosed ? "打开盖子时会锁定。" : "")
+            return time + "Mac 会保持唤醒" + (plan.withLidClosed ? "，合上盖子也一样。" : "。") + (plan.blackScreen ? "屏幕已变黑，有人碰它就会锁定。" : plan.withLidClosed ? "打开盖子时会锁定。" : "")
         }
         let time = minutes.map { "for \(spoken($0, inChinese: false))" } ?? "until you turn it off"
-        return "Your Mac stays awake \(time)" + (plan.withLidClosed ? ", also with the lid closed." : ".") + (plan.blackScreen ? " The screen goes black when you leave, and it locks if someone touches it." : plan.withLidClosed ? " It locks when the lid is opened." : "")
+        return "Your Mac stays awake \(time)" + (plan.withLidClosed ? ", also with the lid closed." : ".") + (plan.blackScreen ? " The screen is black, and it locks if someone touches it." : plan.withLidClosed ? " It locks when the lid is opened." : "")
     }
 }
