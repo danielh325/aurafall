@@ -162,6 +162,7 @@ private func fakeInfo(_ n: FakeNode, _ layer: String?) -> UIElementInfo {
     #expect(AppTarget.classify("com.apple.Notes") == .bundleID("com.apple.Notes"))
     #expect(AppTarget.classify("Visual Studio Code.app") == .name("Visual Studio Code.app"))
     #expect(AppTarget.classify("/tmp/a.pdf") == .path("/tmp/a.pdf"))
+    #expect(AppTarget.classify("https://www.example.com/a") == .page(URL(string: "https://www.example.com/a")!))
     #expect(AppTarget.classify("~/x.txt") == .path(NSHomeDirectory() + "/x.txt"))
 }
 
@@ -189,7 +190,7 @@ private func fakeInfo(_ n: FakeNode, _ layer: String?) -> UIElementInfo {
     func isAction(_ name: String) -> Bool { steps.contains("\n\(name)(") }
     let expected = ["list_apps", "quit_app", "hide_app", "activate_app", "open_app", "list_windows", "window_action",
                     "click_dock_item", "show_desktop", "mission_control", "switch_space", "spotlight", "menu_select",
-                    "ui_tree", "ui_press", "ui_set_value", "browser_tabs", "browser_navigate", "browser_switch_tab",
+                    "ui_tree", "ui_press", "press_when_shown", "ui_set_value", "browser_tabs", "browser_navigate", "browser_switch_tab",
                     "browser_close_tab", "browser_back", "browser_forward", "browser_reload", "browser_read", "browser_run_js"]
     #expect(expected.allSatisfy(isAction) && PowerTools.mutating.allSatisfy(isAction))
     // Each tool is listed once: as a line for do_steps, or by itself if it can't run in a batch.

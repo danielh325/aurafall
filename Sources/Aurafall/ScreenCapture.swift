@@ -134,6 +134,25 @@ final class ScreenCapture {
         return Screenshot(jpeg: bytes, hidPasswords: hidPasswords, mapping: map)
     }
 
+    /// A sharp picture of only this app's front window, for Aurafall to read on this Mac: it isn't kept, and neither Claude nor anyone else gets it.
+    func frontWindow(of app: NSRunningApplication) async throws -> (image: CGImage, area: CGRect)? {
+        guard CGPreflightScreenCaptureAccess(), !PasswordApps.matches(app.bundleIdentifier) else { return nil }
+        let content = try await shareableContent()
+        guard let front = AppControl.frontFrame(of: app.processIdentifier), let display = content.displays.first(where: { CGDisplayBounds($0.displayID).contains(front.center) }) else { return nil }
+        guard let shown = content.applications.first(where: { $0.processID == app.processIdentifier }) else {
+            cachedContent = nil   // it opened its first window since
+            return nil
+        }
+        let bounds = CGDisplayBounds(display.displayID), area = front.intersection(bounds)
+        let filter = SCContentFilter(display: display, including: [shown], exceptingWindows: []), sharpness = CGFloat(filter.pointPixelScale)
+        let config = SCStreamConfiguration()
+        config.sourceRect = area.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+        config.width = Int(area.width * sharpness)
+        config.height = Int(area.height * sharpness)
+        config.showsCursor = false
+        return (try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config), area)
+    }
+
     // Querying shareable content costs tens of ms per screenshot; displays and our own app rarely change.
     private var cachedContent: (content: SCShareableContent, at: Date, running: Set<pid_t>)?
     private static let contentTTL: TimeInterval = 5

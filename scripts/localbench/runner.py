@@ -11,6 +11,7 @@ import time
 from playwright.sync_api import sync_playwright
 from tasks import cases, HTML
 from hundred import hundred
+from later import later
 from report import render
 
 HERE = Path(__file__).resolve().parent
@@ -126,6 +127,7 @@ def check(browser, tasks):
                     if isinstance(step, tuple):
                         page.locator("#" + step[0]).fill(step[1] if good else "wrong")
                     else:
+                        page.locator("#" + step).wait_for()  # some come up later
                         box = page.locator("#" + step).bounding_box()
                         dispatch(
                             page,
@@ -233,12 +235,17 @@ def main():
     parser.add_argument("--agents", nargs="+")
     parser.add_argument("--tasks", nargs="+")
     parser.add_argument("--hundred", action="store_true")
+    parser.add_argument("--later", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--steps", type=int, default=10)
     parser.add_argument("--out", type=Path)
     options = parser.parse_args()
-    tasks = hundred(options.seed) if options.hundred else cases(options.seed)
+    tasks = (
+        later(options.seed)
+        if options.later
+        else hundred(options.seed) if options.hundred else cases(options.seed)
+    )
     if options.tasks:
         if not set(options.tasks) <= set(tasks):
             parser.error("Unknown task")

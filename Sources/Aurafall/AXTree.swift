@@ -91,7 +91,8 @@ enum AX {
         } else if readValue {
             value = string(el, kAXValueAttribute) ?? ""
         }
-        let item = UIElementInfo(role: role, name: UIElementInfo.clean([got[1] as? String, got[2] as? String, got[3] as? String]),
+        // A tab is listed as a radio button, but brings up another page.
+        let item = UIElementInfo(role: subrole == "AXTabButton" ? "AXTab" : role, name: UIElementInfo.clean([got[1] as? String, got[2] as? String, got[3] as? String]),
                                  value: UIElementInfo.trim(value), frame: rect(position: got[6], size: got[7]),
                                  enabled: got[5] as? Bool ?? true, layer: layer)
         return (item, subrole, kids)
@@ -139,7 +140,8 @@ enum AX {
 
     @discardableResult
     static func press(_ el: AXUIElement) -> Bool {
-        AXUIElementPerformAction(el, kAXPressAction as CFString) == .success
+        // A button that opens a dialog often doesn't answer until the dialog is closed again. It has been pressed all the same.
+        [.success, .cannotComplete].contains(AXUIElementPerformAction(el, kAXPressAction as CFString))
     }
 
     static func matches(_ el: AXUIElement, _ title: String) -> Bool {
@@ -164,10 +166,17 @@ enum AXTree {
         var app: String, title: String
         var items: [(info: UIElementInfo, element: AXUIElement)]
         var truncated: Bool
+        /// Also what was cut off. It isn't everything either if that took too long (`isLate`).
+        var all: [(info: UIElementInfo, element: AXUIElement)] = [], isLate = false
     }
 
     static func tree(app: NSRunningApplication, mapping: ScreenMapping, maxNodes: Int) throws -> String {
-        describe(try find(app: app, maxNodes: maxNodes), mapping: mapping)
+        let found = try find(app: app, maxNodes: maxNodes)
+        if app.isActive {
+            seen = found
+            PressWhenShown.looked()
+        }
+        return describe(found, mapping: mapping)
     }
 
     /// Reads the focused window. Past `deadline` it settles for what it has, so a huge page can't hold up an action.
@@ -182,10 +191,12 @@ enum AXTree {
         // Context menus hang off the application element, not the window.
         let menus = AX.children(appEl).filter { AX.string($0, kAXRoleAttribute) == "AXMenu" }
         let roots = menus + [window ?? appEl]
-        let all = UIElementCollector.collect(roots: roots, inspect: AX.inspect, until: deadline)
+        var visited = 0
+        let all = UIElementCollector.collect(roots: roots, inspect: { visited += 1; return AX.inspect($0, layer: $1, descend: $2) }, until: deadline)
         let (kept, truncated) = UIElementOrdering.ordered(all, limit: maxNodes)
         let title = window.flatMap { AX.string($0, kAXTitleAttribute) }.map { " — \"\($0)\"" } ?? ""
-        return Found(app: app.localizedName ?? "app", title: title, items: kept, truncated: truncated || Date() >= deadline)
+        let isLate = Date() >= deadline || visited >= UIElementCollector.mostVisited
+        return Found(app: app.localizedName ?? "app", title: title, items: kept, truncated: truncated || isLate, all: all, isLate: isLate)
     }
 
     /// The text of an app's window (nil = the front app), including all of a terminal's; empty when it can't be read.
@@ -199,6 +210,10 @@ enum AXTree {
     private static var listing: ElementListing?
 
     static func forgetListing() { listing = nil }
+
+    /// What was in the front window when Claude last looked.
+    static var seen: Found?
+    static func center(_ index: Int) -> CGPoint? { book[index]?.info.frame?.center }
 
     static func screenshotText(_ found: Found?, mapping: ScreenMapping, reuse: Bool, sameImage: Bool) -> String? {
         guard let found, !found.items.isEmpty else {
@@ -268,6 +283,11 @@ enum AXTree {
         }
         guard let f = entry.info.frame else { throw ToolError.failed("Element #\(index) cannot be pressed and has no frame") }
         return CGPoint(x: f.midX, y: f.midY)
+    }
+
+    /// The same for something just found that Claude hasn't been shown. A click is what puts the cursor in a field.
+    static func press(_ info: UIElementInfo, _ element: AXUIElement) throws -> CGPoint? {
+        ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(info.role) ? info.frame?.center : try press(book.add([(info, element)]))
     }
 
     /// Focuses the field, sets its value, and reads it back to verify.

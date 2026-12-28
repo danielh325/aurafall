@@ -69,8 +69,10 @@ enum UIElementRules {
 
 /// Pre-order walk collecting listable elements, tracking which open layer each one is in.
 enum UIElementCollector {
+    static let mostVisited = 4000
+
     static func collect<E>(roots: [E], children: (E) -> [E], info: (E, String?) -> UIElementInfo, subrole: (E) -> String?,
-                           maxDepth: Int = 40, maxVisited: Int = 4000, until deadline: Date = .distantFuture) -> [(info: UIElementInfo, element: E)] {
+                           maxDepth: Int = 40, maxVisited: Int = mostVisited, until deadline: Date = .distantFuture) -> [(info: UIElementInfo, element: E)] {
         collect(roots: roots, inspect: { element, layer, descend in
             let item = info(element, layer)
             guard !UIElementRules.prunedRoles.contains(item.role) else { return (item, nil, []) }
@@ -79,7 +81,7 @@ enum UIElementCollector {
     }
 
     static func collect<E>(roots: [E], inspect: (E, String?, Bool) -> (UIElementInfo, String?, [E]),
-                           maxDepth: Int = 40, maxVisited: Int = 4000, until deadline: Date = .distantFuture) -> [(info: UIElementInfo, element: E)] {
+                           maxDepth: Int = 40, maxVisited: Int = mostVisited, until deadline: Date = .distantFuture) -> [(info: UIElementInfo, element: E)] {
         var out: [(info: UIElementInfo, element: E)] = []
         var stack: [(E, Int, String?)] = roots.reversed().map { ($0, 0, nil) }
         var visited = 0
@@ -99,14 +101,15 @@ enum UIElementCollector {
 }
 
 enum UIElementOrdering {
+    static func group(_ i: UIElementInfo) -> Int {
+        (i.layer == nil ? 3 : 0) + (i.actionable ? (i.enabled ? 0 : 1) : 2)
+    }
+
     /// Open menus/sheets/popovers/dialogs first (a cap must never cut them), then enabled controls, then
     /// disabled controls, then text and images; each group in reading order. Returns the kept items and
     /// whether any were cut.
     static func ordered<E>(_ items: [(info: UIElementInfo, element: E)], limit: Int = UIElementRules.defaultLimit)
         -> (items: [(info: UIElementInfo, element: E)], truncated: Bool) {
-        func group(_ i: UIElementInfo) -> Int {
-            (i.layer == nil ? 3 : 0) + (i.actionable ? (i.enabled ? 0 : 1) : 2)
-        }
         // Compute expensive role lookups once. Sort lightweight indices so
         // elements and their strings never move through the comparison loop.
         let keys = items.indices.map { index in

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 import runner
 from bridge import translate
+from later import later
 from report import render
 from tasks import cases
 
@@ -19,6 +20,8 @@ def test_seeds(browser):
     assert cases(17) == cases(17) and cases(17) != cases(45)
     for seed in [17, 45]:
         runner.check(browser, cases(seed))
+    assert later(17) == later(17) and later(17) != later(45)
+    runner.check(browser, later(17))
 
 
 def test_exact_text_and_immutable_submit(browser):
