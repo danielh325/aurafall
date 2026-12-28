@@ -89,6 +89,8 @@ final class Agent {
     - When they ask where something is, how to do something here, what something on the screen is or what is wrong, show them: \
     annotate it with done true, so your answer sits right next to it. Don't click it for them. Several places at once: one annotate \
     for each in a do_steps with look false, and the short version as say.
+    - If the user tells you not to respond, or that they are talking to someone else, your whole reply must be … and nothing else: it is neither shown nor read aloud. \
+    Do the same for what they then say to others, until they ask you for something again.
     - If you need information only the user has (e.g. what an email should say), call ask_user.
     - ALWAYS call confirm_action right before: sending a message/email/post/comment, submitting a \
     purchase or payment, or permanently deleting files/data. Give it the steps that do it: they run the moment it is approved, and never otherwise. If it returns cancelled, don't do it.
@@ -229,7 +231,7 @@ final class Agent {
 
     /// Gives the user the reply Claude wrote along with steps that have now worked. Returns what to tell Claude about it.
     func tell(_ say: Any?, steps: [[String: Any]]? = nil) -> String {
-        guard turnActive, early == nil, let say = say as? String, !say.isEmpty else { return "" }
+        guard turnActive, early == nil, let say = say as? String, !say.isWordless else { return "" }
         if Self.isOK(say), told != nil || keepReply() { return "" }
         (told, given) = (say, say)
         routine = steps.flatMap { Routine(request: request, steps: $0, say: say) }
@@ -292,6 +294,7 @@ final class Agent {
         guard told == nil, given == nil, callsInTurn == 0, toolsInReply == 0, aloud?.isLater != true else { return }
         var further = reader
         guard let sentence = further.next(in: streamingText) else { return }
+        if sentence.isWordless { return reader = further }
         let script = SentenceReader.isAnnouncement(sentence) ? nil : aloud?.script ?? Speaker.shared.begin(sentence)
         if script != nil, aloud != nil { script?.add(sentence.plainText) }
         if script != nil { reader = further }   // or it still belongs to the rest
@@ -852,7 +855,7 @@ final class Agent {
             }
             if let delta = ev["delta"] as? [String: Any], delta["type"] as? String == "text_delta", let t = delta["text"] as? String {
                 streamingText += t
-                if told == nil { session.reply = streamingText }
+                if told == nil, !streamingText.isWordless { session.reply = streamingText }
                 readAlong()
             }
         case "assistant" where e["error"] == nil:   // an error isn't Claude's reply; it comes with the result too
@@ -863,8 +866,9 @@ final class Agent {
             let content = (e["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
             for block in content {
                 if block["type"] as? String == "text", let t = block["text"] as? String, !t.isEmpty {
-                    if told != nil && isFinished || Self.isOK(t) && (told != nil || keepReply()) { continue }
+                    if told != nil && isFinished || (Self.isOK(t) || t.isWordless) && (told != nil || keepReply()) { continue }
                     told = nil
+                    if t.isWordless { session.reply = nil; continue }   // "…" is how Claude stays silent
                     session.reply = t
                     session.log("\(AppName.current): \(t)")
                 } else if block["type"] as? String == "tool_use", let name = block["name"] as? String {

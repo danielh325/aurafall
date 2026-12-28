@@ -22,7 +22,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     /// `here` is for the Mac itself, even if a phone asked last.
     func say(_ text: String?, here: Bool = false, language: Language? = nil) {
         if !here, PhoneLink.shared.origin != nil { return PhoneLink.shared.say(text) }
-        guard maySpeak, let text = text?.plainText, !text.isEmpty else { return }
+        guard maySpeak, let text = text?.plainText, !text.isWordless else { return }
         read(Script(text), in: language ?? Language.of(text))
     }
 
