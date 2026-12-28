@@ -386,7 +386,6 @@ struct OnboardingView: View {
             Text("Press \(settings.shortcut.rawValue) anywhere to summon the bar. Press it again, hit Esc twice, or say “stop” to stop. Move your mouse to take over at any time.")
                 .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 440)
             Button("Continue") {
-                if !settings.onboarded { settings.mustChooseAI = true }   // not again for those who only had to grant something anew
                 settings.onboarded = true
                 onDone()
             }
