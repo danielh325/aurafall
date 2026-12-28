@@ -33,7 +33,7 @@ struct StayAwakeSettings: View {
     @State private var problem: String?
     @State private var isCustom = false
 
-    static let times = [30, 60, 120, 240, 480, 0]
+    static let times = [30, 60, 120, 240, 480, 0], batteries = [10, 20, 30, 50]
 
     var body: some View {
         Form {
@@ -82,7 +82,7 @@ struct StayAwakeSettings: View {
             }
             Section {
                 Picker("On battery, at", selection: $settings.awayBattery) {
-                    ForEach([10, 20, 30, 50], id: \.self) { Text("\($0)%").tag($0) }
+                    ForEach(Self.batteries, id: \.self) { Text("\($0)%").tag($0) }
                 }
             } header: { Text("Stops early") } footer: {
                 Hint("Also when it gets too hot, or when you quit \(AppName.current).", more: "With the lid closed the heat stays in, so it stops sooner then.")

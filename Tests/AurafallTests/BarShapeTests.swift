@@ -150,8 +150,9 @@ extension SharedAgentTests {
     /// Claude only learns from the description what there is, and nothing that keeps the user safe may be among it.
     @MainActor @Test func onlyHarmlessSettingsCanBeChangedByName() throws {
         let text = "\(SettingsByName.definition)"
-        for item in SettingsFile.items where !["replyBackground", "replyText"].contains(item.key) { #expect(text.contains(item.key), "\(item.key)") }
-        for safe in ["confirmSeconds", "onlyMyVoice", "alsoGuests", "phoneLink", "directLink", "provider", "customInstructions", "memory", "claudePath"] {
+        for item in SettingsFile.items where item.isByName && !["replyBackground", "replyText"].contains(item.key) { #expect(text.contains(item.key), "\(item.key)") }
+        for item in SettingsFile.items where !item.isByName { #expect(throws: ToolError.self) { try SettingsByName.changes(for: [item.key: item.get(AppSettings.shared)]) } }
+        for safe in ["confirmSeconds", "pauseBeforeSending", "listenForName", "ai", "awakeWithLidClosed", "awakeBlackScreen", "onlyMyVoice", "alsoGuests", "phoneLink", "directLink", "provider", "customInstructions", "memory", "claudePath"] {
             #expect(throws: ToolError.self) { try SettingsByName.changes(for: [safe: true]) }
         }
         #expect(Tools.listed().contains { $0["name"] as? String == SettingsByName.toolName })

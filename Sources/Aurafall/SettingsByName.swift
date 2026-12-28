@@ -1,13 +1,13 @@
 import Foundation
 
 /// The app's own settings, changed by name: "talk faster", "move the bar to the left". It can't see or click its own windows, which also keeps it away from
-/// its safety settings and its own questions. Only what a settings file may hold can be changed here, and only after the user's yes.
+/// its safety settings and its own questions. Only some of what a settings file may hold can be changed here, and only after the user's yes.
 @MainActor
 enum SettingsByName {
     static let toolName = "change_settings"
     /// The colors have a tool of their own.
     private static let left: Set<String> = ["replyBackground", "replyText"]
-    private static var items: [SettingsFile.Item] { SettingsFile.items.filter { !left.contains($0.key) } }
+    private static var items: [SettingsFile.Item] { SettingsFile.items.filter { $0.isByName && !left.contains($0.key) } }
     static var tell: (Set<SettingsFile.Effect>) -> Void = SettingsImport.apply   // tests must not take the user's shortcut
 
     static let definition: [String: Any] = tool(toolName,

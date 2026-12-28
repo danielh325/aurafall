@@ -43,7 +43,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 | Hear when any AI chat is done | Switch on **Settings › General › Chat alerts** and the apps you want. [More](#chat-alerts) |
 | Have something done later | Say "when my GPT usage has reset, send Continue in my ChatGPT chat" or "at eleven tonight, run the tests", or use **Settings › Tasks**. [More](#scheduled-tasks) |
 | Change its settings by asking | "Talk a bit faster", "move your bar to the left" or "stop reading replies aloud". It asks once and changes nothing without your yes. Safety settings, permissions and phones stay in **Settings**, for you alone |
-| Move to another Mac, or keep a backup | **Settings › Backup** saves your settings and Teach answers in a file, and reads one back. You see every change first and can undo it |
+| Move to another Mac, or keep a backup | **Settings › Backup** saves the settings you pick in a file, along with Teach answers and task shortcuts, and reads one back. You see every change first and can undo it |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |
 | Keep a note on the screen longer | Rest the mouse on it |
@@ -189,10 +189,10 @@ Aurafall tells you when an answer it asked for is there. With **Settings › Gen
   - If it isn't sure it was one of you, it does nothing and says so. "Hi Jarvis" and "bye Jarvis" still work then.
   - It isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through, and now and then so can a word or two from somebody else.
   - Your Mac keeps numbers that describe each voice and three seconds of its sound, and sends them nowhere. **Delete** removes them.
-- **A settings file isn't encrypted.** It never holds passwords, keys, paired phones or your voice, nor the settings that keep you safe, such as the review pause. Custom instructions, memory and your comments on replies are only in it if you tick **Include private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.
+- **A settings file isn't encrypted.** You choose what goes into it. It never holds passwords, keys, permissions, paired phones, your voice or whose voice counts. Custom instructions, memory and your comments on replies are only in it if you switch on **Private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
 - Memory and settings stay on your Mac. Usage counts toward your Claude plan, or is billed by the other AI you chose, and toward your ChatGPT plan if you use Codex. While you take a break, Aurafall sends Claude a few words about once an hour, for up to eight hours, which uses less than starting Claude again.
-- **A settings file isn't encrypted.** It never holds passwords, keys, paired phones or your voice, nor the settings that keep you safe, such as the review pause. Custom instructions, memory and your comments on replies are only in it if you tick **Include private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.
+- **A settings file isn't encrypted.** You choose what goes into it. It never holds passwords, keys, permissions, paired phones, your voice or whose voice counts. Custom instructions, memory and your comments on replies are only in it if you switch on **Private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.
 
 ## Optional extras
 
