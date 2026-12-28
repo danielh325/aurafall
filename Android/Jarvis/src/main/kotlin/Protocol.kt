@@ -24,6 +24,8 @@ data class MacState(
     val isClever: Boolean = false,
     val agentAlerts: List<AgentAlert> = emptyList(),
     val agentAlertsReady: Boolean = false,
+    /** When the Mac last heard what this phone had sent, so that it goes on listening instead. */
+    val macListens: Long? = null,
 ) {
     val isWorking get() = phase in setOf("thinking", "acting", "asking", "confirming", "paused")
 
@@ -57,12 +59,13 @@ data class MacState(
                     }
                 }.orEmpty(),
                 agentAlertsReady = optBoolean("agentAlertsReady"),
+                macListens = optLong("macListens").takeIf { it > 0 },
             )
         }
     }
 }
 
-/** The Mac's answer to a request: `accepted`, `stopped`, `nothing` or `notYou` and `bye`. */
+/** The Mac's answer to a request: `accepted`, `stopped`, `nothing` or `notYou`, `bye`, and `mac` if the Mac heard it too and was quicker. */
 data class Answer(val status: String, val heard: String?)
 
 fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).trim().ifEmpty { null }

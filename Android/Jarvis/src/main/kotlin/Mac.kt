@@ -27,7 +27,7 @@ class ByItself(val nameEnds: Int?, val isLocked: Boolean)
 enum class Call { PHONE, MAC, NOBODY }
 
 /** Something said to the Mac, perhaps in answer to [confirm]. Keeps its id for every try, so it never runs twice. */
-class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code, val byItself: ByItself? = null) {
+class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code, val byItself: ByItself? = null, private val saidAt: Long = System.currentTimeMillis()) {
     val id = UUID.randomUUID().toString()
     val isSpoken get() = type == WAV
     /** A recording in less space, made once however often it is tried. */
@@ -37,10 +37,13 @@ class Request(val type: String, val body: ByteArray, val confirm: Confirm? = nul
     /** How long to try, at most 2 minutes. The Mac only knows for 10 what it has already done, so half a minute before that it's over. */
     fun timeLeft(now: Long = System.currentTimeMillis()): Long = (born + 570_000 - now).coerceIn(0, 120_000)
 
+    /** How long ago they finished saying it. The Mac may have heard it itself, and tells by that. */
+    fun ago(now: Long = System.currentTimeMillis()): Long = (now - saidAt).coerceAtLeast(0)
+
     companion object {
         const val AUTO = "auto"
         var compress: (ByteArray) -> ByteArray? = { aac(it) }   // tests on a computer have no Android to do it
-        fun spoken(pcm: ByteArray, confirm: Confirm?, lang: String = Lang.EN.code, byItself: ByItself? = null) = Request(WAV, wav(pcm), confirm, lang, byItself)
+        fun spoken(pcm: ByteArray, confirm: Confirm?, lang: String = Lang.EN.code, byItself: ByItself? = null, saidAt: Long = System.currentTimeMillis()) = Request(WAV, wav(pcm), confirm, lang, byItself, saidAt)
         fun typed(text: String, lang: String = Lang.EN.code) = Request(JSON, JSONObject().put("text", text).toString().toByteArray(), lang = lang)
     }
 }
@@ -188,9 +191,11 @@ class Mac(private val route: Route, private val token: String? = null) {
             token?.let { "Authorization" to "Bearer $it" }, type?.let { "Content-Type" to it },
             request?.let { "X-Request-ID" to it.id }, request?.let { "X-Language" to it.lang },
             request?.byItself?.nameEnds?.let { "X-Name-Ends" to "$it" }, request?.byItself?.takeIf { it.isLocked }?.let { "X-Locked" to "1" },
+            request?.byItself?.let { "X-By-Itself" to "1" },
             request?.let { "X-Parts" to "1" },   // this app plays a reply as it is made
             if (method == "POST") "X-Aurafall" to "1" else null)
-        return route.send(Outgoing(method, path, all, body, left, isKept, smaller)) { reply ->
+        val late = { if (request?.isSpoken == true) mapOf("X-Spoken-Ago" to "${request.ago()}") else emptyMap() }
+        return route.send(Outgoing(method, path, all, body, left, isKept, smaller, late)) { reply ->
             if (reply.status in 200..299) return@send read(reply)
             val why = sentence(reply) ?: throw NotReady(null)   // only the Mac gives a reason; without one this is Tailscale's answer
             throw if (reply.status >= 500 || reply.status == 408) NotReady(why) else Refused(reply.status, why)

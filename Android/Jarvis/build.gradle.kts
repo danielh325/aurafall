@@ -30,8 +30,8 @@ android {
         manifestPlaceholders["scheme"] = linkScheme
         minSdk = 29
         targetSdk = 37
-        versionCode = 16
-        versionName = "2.4"
+        versionCode = 17
+        versionName = "2.5"
         ndk { abiFilters += "arm64-v8a" }   // iroh is large. Phones that are only 32-bit, a few cheap ones, are left out
     }
     buildFeatures {

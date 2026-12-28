@@ -27,6 +27,7 @@
     <string name="stopped">Stopped.</string>
     <string name="not_you">That didn\'t sound like you, so I left it.</string>
     <string name="not_caught">I didn\'t catch that.</string>
+    <string name="mac_listens">Your Mac heard this too, so it answers.</string>
     <string name="no_longer_waiting">That was no longer waiting for an answer.</string>
     <string name="stop_not_reached">Stop didn\'t reach your Mac.</string>
     <string name="sound_busy">Something else is using the sound right now.</string>

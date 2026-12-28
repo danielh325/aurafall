@@ -18,6 +18,8 @@ class Outgoing(
     val method: String, val path: String, val headers: Map<String, String>, val body: ByteArray, val left: Long, val isKept: Boolean = false,
     /** The same body in less space, with its type, for where that counts. Null if this phone can't do it. */
     val smaller: () -> Pair<String, ByteArray>? = { null },
+    /** More headers, worked out at the last moment, when there is a connection. */
+    val late: () -> Map<String, String> = { emptyMap() },
 )
 
 /** The Mac's answer. Reading [body] holds the thread until something comes. */
@@ -64,7 +66,7 @@ class HttpRoute(private val address: String) : Route {
                 c.connectTimeout = out.left.coerceIn(1, CONNECT_MS).toInt()
                 c.readTimeout = out.left.coerceIn(1, Mac.SILENCE_MS).toInt()
                 c.setRequestProperty("Accept-Encoding", "identity")
-                out.headers.forEach(c::setRequestProperty)
+                (out.headers + out.late()).forEach(c::setRequestProperty)
                 if (out.method == "POST") {
                     c.doOutput = true
                     c.setFixedLengthStreamingMode(out.body.size)
