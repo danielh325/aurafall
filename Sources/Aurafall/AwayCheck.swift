@@ -60,7 +60,8 @@ final class AwayCheck: ObservableObject {
         step = .closeLid
         var found = Findings()
         found.before = try? await look()
-        do { try away.start(.away(minutes: 60)) } catch {
+        // No black screen: the user still has to read what to do.
+        do { try away.start(.init(minutes: 60, withLidClosed: true)) } catch {
             step = .failed((error as? ToolError)?.message ?? error.localizedDescription)
             return
         }
