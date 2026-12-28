@@ -36,8 +36,8 @@ struct GeneralSettings: View {
                 LoginItem()
             }
             Section("AI") {
-                ServiceSettings()
-                if settings.provider == .claude {
+                if settings.mustChooseAI { Button("Choose your AI…") { AIChoice.shared.show() } } else { ServiceSettings() }
+                if settings.provider == .claude, !settings.mustChooseAI {
                     Picker("Model", selection: $settings.speedTierRaw) {
                         ForEach(SpeedTier.allCases) { Text("\($0.rawValue) (\($0.model))").tag($0.rawValue) }
                     }
@@ -91,7 +91,7 @@ struct GeneralSettings: View {
                 TextField("Path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
             } header: { Text("Claude Code") } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Hint("Runs on your own Claude account, unless you chose another AI.")
+                    Hint("The program that runs every AI you can choose. Only Claude itself needs a Claude account.")
                     if AppName.isRenamed { Hint("Based on Aurafall by Eunchan (Daniel) Hwang, MIT License") }
                 }
             }
@@ -103,17 +103,20 @@ struct GeneralSettings: View {
 /// Which AI answers, and the key for it if it isn't Claude.
 struct ServiceSettings: View {
     @EnvironmentObject var settings: AppSettings
+    var hasPicker = true   // the window after the setup has its own
     @State private var key = ""
     @State private var hasKey = false
     @State private var canMoveKey = false
     @State private var problem: String?
 
     var body: some View {
-        Picker("Service", selection: $settings.providerRaw) {
-            ForEach(Provider.allCases) { Text($0.rawValue).tag($0.rawValue) }
+        if hasPicker {
+            Picker("Service", selection: $settings.providerRaw) {
+                ForEach(Provider.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            .onChange(of: settings.providerRaw) { refresh(); Agent.shared.restartWhenIdle() }
+            .onAppear(perform: refresh)
         }
-        .onChange(of: settings.providerRaw) { refresh(); Agent.shared.restartWhenIdle() }
-        .onAppear(perform: refresh)
         if settings.provider == .other {
             TextField("Address", text: $settings.serviceAddress, prompt: Text(verbatim: "http://localhost:11434"))
                 .onChange(of: settings.serviceAddress) { refresh() }
@@ -125,6 +128,7 @@ struct ServiceSettings: View {
                 SecureField("API key", text: $key, prompt: Text(hasKey ? "Saved" : settings.service?.isLocal == true ? "Not needed" : "Paste it here")).onSubmit(save)
                 Button(key.isEmpty && hasKey ? "Remove" : "Save", action: save).disabled(!canSave)
             }
+            .onAppear(perform: checkKeys)
             if canMoveKey, key.isEmpty, let service = settings.service, let legacy = service.legacyKey {
                 Hint("An older key was saved for \(legacy.account). Move it only if it belongs to \(service.url.absoluteString).")
                 Button("Move saved key to this address") {
@@ -316,8 +320,6 @@ struct PermissionsView: View {
                 request: { PermissionGuide.shared.start(.accessibility) }, pane: nil)
             row("Microphone & Speech (optional)", "To talk to it.", Permissions.voice,
                 request: { Task { _ = await Voice.requestAuthorization() } }, pane: "Privacy_Microphone")
-            row("Claude Code", "Installed and signed in.", ClaudeLocator.find() != nil,
-                request: nil, pane: nil)
         }
         .id(tick)
         .onReceive(timer) { _ in tick += 1 }
@@ -383,7 +385,11 @@ struct OnboardingView: View {
             ChineseQuestion()
             Text("Press \(settings.shortcut.rawValue) anywhere to summon the bar. Press it again, hit Esc twice, or say “stop” to stop. Move your mouse to take over at any time.")
                 .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 440)
-            Button("Get started") { settings.onboarded = true; onDone() }
+            Button("Continue") {
+                if !settings.onboarded { settings.mustChooseAI = true }   // not again for those who only had to grant something anew
+                settings.onboarded = true
+                onDone()
+            }
                 .buttonStyle(.glassProminent).controlSize(.large)
         }
         .padding(32)

@@ -11,13 +11,6 @@ OS=$(sw_vers -productVersion)
 (( ${OS%%.*} >= 26 )) || stop "Aurafall needs macOS 26 or newer; this Mac has $OS."
 SDK=$(xcrun --sdk macosx --show-sdk-version 2>/dev/null) || stop "Xcode is missing. Install it from the App Store, open it once, then run this again."
 (( ${SDK%%.*} >= 26 )) || stop "Aurafall needs Xcode 26 or newer. Update it in the App Store, then run this again."
-CLAUDE=""
-for path in "$(command -v claude || true)" "$HOME/.local/bin/claude" /opt/homebrew/bin/claude /usr/local/bin/claude; do
-  [[ -x "$path" ]] && CLAUDE="$path" && break
-done
-[[ -n "$CLAUDE" ]] || stop "Claude Code is missing. Install it with
-    curl -fsSL https://claude.ai/install.sh | bash
-  then run this again."
 
 [[ ! -e "$TARGET" || -x "$TARGET/Contents/MacOS/Aurafall" ]] || stop "$TARGET is another app. Set AURAFALL_APP_NAME to install under another name."
 
@@ -35,7 +28,7 @@ cat <<DONE
 
 ✓ $NAME is in $(dirname "$TARGET") and open. Two things are left:
   1. Click Grant next to Accessibility and Screen Recording, and follow the bar under System Settings.
-  2. Sign in to Claude Code if you haven't: run "claude" once. To use DeepSeek, Kimi or another AI instead,
-     pick it in Settings › General and paste its key.
+  2. Choose your AI: Claude with your plan, or DeepSeek, Kimi or another one with its key. If Claude Code, which runs
+     all of them, is missing, $NAME offers to install it. Only Claude itself needs a Claude account.
 Then press Control-Space and ask for something.
 DONE

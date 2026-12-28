@@ -64,6 +64,7 @@ final class AppSettings: ObservableObject {
         set { watchedChatAppsRaw = ChatApp.allCases.filter(newValue.contains).map(\.rawValue).joined(separator: ",") }
     }
     @AppStorage("onboarded", store: .app) var onboarded = false
+    @AppStorage("mustChooseAI", store: .app) var mustChooseAI = false            // after the first setup, until an AI is chosen. Nobody is assumed to use Claude.
     @AppStorage("claudePath", store: .app) var claudePath = ""
     @AppStorage("reportGuide", store: .app) var reportGuide = ""                  // how the user wants to be told things, learned by `Teaching`
     @AppStorage("learnReplyLength", store: .app) var learnReplyLength = true     // only does anything along with logReactions

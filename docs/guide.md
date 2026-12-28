@@ -76,7 +76,7 @@ On one MacBook Air, that took it from about 3 meters to roughly 8–10, by one p
 
 ## Other AIs
 
-Aurafall always runs on Claude Code, but Claude Code can send its requests to another company or to a model on your Mac. Choose one in **Settings › General › AI** and paste its key, which is kept in your Keychain. Background Claude Code jobs then use it too.
+Aurafall always runs on Claude Code, but Claude Code can send its requests to another company or to a model on your Mac. After the setup you are asked which AI you want; nothing is assumed. For another one than Claude you need no Claude account, only Claude Code itself, which Aurafall can install. You can change the AI in **Settings › General › AI**. Paste its key, which is kept in your Keychain. Background Claude Code jobs then use it too.
 
 | AI | Address | Model | Can it see your screen? |
 |---|---|---|---|
