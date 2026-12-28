@@ -544,6 +544,9 @@ final class Session: ObservableObject {
 
 extension String {
     /// Strips markdown so replies render as plain text (headings, bullets, emphasis, code, links).
+    /// Nothing but dots, other punctuation and spaces, such as "…". A voice makes an odd noise of that, so it counts as silence.
+    var isWordless: Bool { unicodeScalars.allSatisfy { CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines).contains($0) } }
+
     var plainText: String {
         var s = self
         for (pattern, template) in [

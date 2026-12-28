@@ -412,6 +412,41 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         #expect(abs(AppSettings.shared.usageWeekCost - before - 0.02) < 0.0001)
     }
 
+    @Test func onlyDotsAreNoWords() {
+        for text in ["", "…", "...", ". . .", "。。。", "……", " …\n", "*…*", "?"] { #expect(text.isWordless, "\(text)") }
+        for text in ["ok", "好", "4", "…and done.", "👍", "$5", "50%"] { #expect(!text.isWordless, "\(text)") }
+    }
+
+    /// Told not to respond, Claude answers "…": nothing may appear, be read aloud or be kept.
+    @MainActor @Test func aReplyOfDotsIsSilence() {
+        let session = Session.shared, agent = Agent.shared, settings = AppSettings.shared
+        let (speaks, history) = (settings.speakReplies, Agent.history)
+        settings.speakReplies = true
+        defer { settings.speakReplies = speaks; Speaker.shared.stop(); session.reply = nil }
+        func stream(_ parts: [String]) {
+            agent.handle(["type": "stream_event", "event": ["type": "message_start"]])
+            for part in parts {
+                agent.handle(["type": "stream_event", "event": ["type": "content_block_delta", "delta": ["type": "text_delta", "text": part]]])
+                #expect(session.reply == nil)
+                #expect(!Speaker.shared.isSpeaking)
+            }
+        }
+        for parts in [["…"], [".", ".", "."], ["…", "\n\n", "…"]] {
+            Speaker.shared.stop()
+            (session.reply, session.phase) = (nil, .thinking)
+            stream(parts)
+            agent.handle(["type": "assistant", "message": ["content": [["type": "text", "text": parts.joined()]]]])
+            agent.handle(["type": "result"])
+            #expect(session.reply == nil && session.visibleReply == nil && session.phase == .idle)
+            #expect(!Speaker.shared.isSpeaking)
+        }
+        #expect(Agent.history == history)
+        // What it said while it was still at work isn't read out in its place.
+        agent.handle(["type": "assistant", "message": ["content": [["type": "text", "text": "Let me look."]]]])
+        agent.handle(["type": "assistant", "message": ["content": [["type": "text", "text": "…"]]]])
+        #expect(session.reply == nil)
+    }
+
     @MainActor @Test func rememberAppendsAndCapsMemory() async {
         let settings = AppSettings.shared
         let saved = settings.memory

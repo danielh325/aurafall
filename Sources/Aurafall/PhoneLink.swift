@@ -462,7 +462,7 @@ final class PhoneLink: ObservableObject {
 
     /// Tells the phone that asked, instead of saying it aloud at the Mac.
     func say(_ text: String?) {
-        guard let phone = origin, let text = (text?.plainText).map(language.own), !text.isEmpty else { return }
+        guard let phone = origin, let text = (text?.plainText).map(language.own), !text.isWordless else { return }
         let speech = read(text, to: phone)
         speech?.script.end()
         reply = (text, speech?.id)
