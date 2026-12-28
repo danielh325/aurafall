@@ -51,7 +51,7 @@ struct GeneralSettings: View {
                 LabeledContent("Mouse speed") {
                     HStack { Image(systemName: "tortoise"); Slider(value: $settings.mouseSpeed, in: 0...1); Image(systemName: "hare") }
                 }
-                LabeledContent("Pause before sending or deleting") { Stepper("\(Int(settings.confirmSeconds)) s", value: $settings.confirmSeconds, in: 2...15) }
+                LabeledContent("Pause before sending or deleting") { Stepper("\(Int(settings.confirmSeconds)) s", value: $settings.confirmSeconds, in: AppSettings.confirmRange) }
                 Toggle("Keep a recent screen frame during tasks", isOn: $settings.liveFrames)
                     .onChange(of: settings.liveFrames) { _, on in if !on { ScreenCapture.shared.stopStream() } }
             }

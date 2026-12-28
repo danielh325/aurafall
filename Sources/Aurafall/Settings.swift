@@ -40,7 +40,8 @@ final class AppSettings: ObservableObject {
     @AppStorage("serviceAddress", store: .app) var serviceAddress = ""            // for `Provider.other`; its key is in the Keychain
     @AppStorage("serviceModel", store: .app) var serviceModel = ""
     @AppStorage("customInstructions", store: .app) var customInstructions = ""
-    @AppStorage("confirmSeconds", store: .app) var confirmSeconds: Double = 4
+    @AppStorage("confirmSeconds", store: .app) var confirmSeconds: Double = 10
+    static let confirmRange = 2.0...15
     @AppStorage("replyBackground", store: .app) var replyBackgroundHex = ""      // empty = glass
     @AppStorage("replyText", store: .app) var replyTextHex = ""                  // empty = primary
     @AppStorage("voiceAutoSend", store: .app) var voiceAutoSend = true
