@@ -454,6 +454,7 @@ struct BarView: View {
 
     private var placeholder: String {
         if case .asking = session.phase { return "Your answer…" }
+        if let heard = session.heardText { return heard }
         return session.isWorking ? "Change it…" : "Ask \(AppName.current)…"
     }
 }
