@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -14,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -97,6 +99,23 @@ class MacTest {
     @Test fun `passes on why the Mac isn't ready yet`() {
         serve { it.answer(503, """{"error":"Your Mac is still getting ready."}""") }
         assertEquals("Your Mac is still getting ready.", assertThrows(NotReady::class.java) { runBlocking { mac.stop(1_000) } }.message)
+    }
+
+    @Test fun `hears a reply as it is made, and after a break goes on where it was`() = runBlocking {
+        fun part(kind: Int, sound: ByteArray) = ByteBuffer.allocate(5 + sound.size).put(kind.toByte()).putInt(sound.size).put(sound).array()
+        val sound = ByteArray(6) { it.toByte() }
+        serve {
+            val from = it.requestHeaders.getFirst("X-From").toInt()
+            it.sendResponseHeaders(200, 0)
+            if (requests.size == 1) it.responseBody.write(part(1, sound.copyOf(4)) + part(1, sound).copyOf(7))   // breaks off in the middle of a part
+            else it.responseBody.write(part(1, sound.copyOfRange(from, 6)) + part(0, "Bye.".toByteArray()))
+        }
+        var heard = ByteArray(0)
+        val rest = untilAnswered(5_000, System::currentTimeMillis, { delay(1) }) { mac.speechParts("x", heard.size) { heard += it } }
+        assertEquals("Bye.", rest)
+        assertArrayEquals(sound, heard)
+        assertEquals(listOf("0", "4"), requests.map { it.requestHeaders.getFirst("X-From") })
+        assertEquals("/v1/speech/x/parts", requests.last().requestURI.path)
     }
 
     @Test fun `follows the events and ignores comments`() = runBlocking {

@@ -47,9 +47,9 @@ extension SharedAgentTests {
     @MainActor @Test func exportThenImportGivesTheSameSettingsAndUndoTakesThemBack() throws {
         try withCleanSettings { settings, teaching, importing in
             fill(settings, teaching)
-            let saved = try SettingsFile.export(withNotes: true), lessons = teaching.lessons, corrections = teaching.corrections
+            let saved = try SettingsFile.export(SettingsFile.Part.all), lessons = teaching.lessons, corrections = teaching.corrections
             empty(settings, teaching)
-            let blank = try json(SettingsFile.export(withNotes: true))["settings"] as? NSDictionary
+            let blank = try json(SettingsFile.export(SettingsFile.Part.all))["settings"] as? NSDictionary
 
             let found = try SettingsFile.read(saved)
             #expect(found.skipped.isEmpty && found.changes.count == 18, "\(found.changes.map(\.title)) \(found.skipped)")
@@ -57,13 +57,13 @@ extension SharedAgentTests {
             var told: [Set<SettingsFile.Effect>] = []
             importing.tell = { told.append($0) }
             try importing.make(found)
-            let again = try json(SettingsFile.export(withNotes: true)).filter { $0.key != "saved" }, first = try json(saved).filter { $0.key != "saved" }
+            let again = try json(SettingsFile.export(SettingsFile.Part.all)).filter { $0.key != "saved" }, first = try json(saved).filter { $0.key != "saved" }
             #expect(again as NSDictionary == first as NSDictionary)
             #expect(teaching.lessons == lessons && teaching.corrections == corrections && settings.memory == "- Sam is a colleague\n" && settings.customInstructions == "Use Google Docs 👩‍💻")
             #expect(try SettingsFile.read(saved).changes.isEmpty)
 
             try importing.undo?()
-            let undone = try json(SettingsFile.export(withNotes: true))["settings"] as? NSDictionary
+            let undone = try json(SettingsFile.export(SettingsFile.Part.all))["settings"] as? NSDictionary
             #expect(blank != nil && undone == blank)
             #expect(teaching.lessons.isEmpty && teaching.corrections.isEmpty && settings.memory.isEmpty && settings.customInstructions.isEmpty)
             #expect(settings.reportGuide.isEmpty && settings.briefReplies == "full" && importing.undo == nil)
@@ -77,22 +77,23 @@ extension SharedAgentTests {
             let kept = (settings.serviceAddress, settings.serviceModel, settings.claudePath)
             defer { (settings.serviceAddress, settings.serviceModel, settings.claudePath) = kept }
             (settings.serviceAddress, settings.serviceModel, settings.claudePath) = ("https://secret.example", "secret-model", "/secret/claude")
-            let plain = try SettingsFile.export(withNotes: false), text = String(decoding: plain, as: UTF8.self)
-            let all = try json(plain), values = try #require(all["settings"] as? [String: Any]), withNotes = String(decoding: try SettingsFile.export(withNotes: true), as: UTF8.self)
-            #expect(Set(all.keys) == ["kind", "version", "saved", "settings", "teach"])
-            #expect(Set(values.keys) == ["shortcut", "model", "actionSpeed", "mouseSpeed", "sendVoiceWhenIPause", "listeningSounds", "name", "readRepliesAloud", "voice", "understandChinese", "replyBackground", "replyText", "barPosition"])
+            let plain = try SettingsFile.export(SettingsFile.Part.usual), text = String(decoding: plain, as: UTF8.self)
+            let all = try json(plain), values = try #require(all["settings"] as? [String: Any]), withNotes = String(decoding: try SettingsFile.export(SettingsFile.Part.all), as: UTF8.self)
+            #expect(Set(all.keys) == ["kind", "version", "saved", "settings", "teach", "ai"])
+            #expect(Set(values.keys) == ["shortcut", "model", "actionSpeed", "mouseSpeed", "sendVoiceWhenIPause", "listeningSounds", "name", "sayHiBack", "readRepliesAloud", "voice", "mandarinVoice", "speechSpeed", "understandChinese", "replyBackground", "replyText", "barPosition",
+                                         "pauseBeforeSending", "keepScreenFrame", "listenForName", "learnFromReactions", "tryOtherLengths", "awakeMinutes", "awakeWithLidClosed", "awakeBlackScreen", "awakeBattery", "chatAlerts", "chatAlertApps"])
             for word in ["secret", "Google Docs", "Sam", "budget", "Too long"] { #expect(!text.contains(word), "\(word)") }
             #expect(!withNotes.contains("secret") && withNotes.contains("Google Docs"))
         }
         // A Mac that was never taught must not wipe what another one learned.
         try withCleanSettings { _, _, _ in
-            let file = try json(SettingsFile.export(withNotes: false))
+            let file = try json(SettingsFile.export(SettingsFile.Part.usual))
             #expect(file["teach"] == nil)
         }
     }
 
     @MainActor @Test func aBadSettingsFileChangesNothing() throws {
-        let good = try SettingsFile.export(withNotes: true)
+        let good = try SettingsFile.export(SettingsFile.Part.all)
         for data in [Data(), Data("hello".utf8), Data("[1]".utf8), Data("{}".utf8), good.dropLast(20), Data(#"{"kind":"other","version":1}"#.utf8),
                      try file([:], version: 2), try file([:], version: 0), try file([:], version: true), try file([:], version: "1"), Data(count: SettingsFile.maxBytes + 1)] {
             #expect(throws: ToolError.self) { try SettingsFile.read(Data(data)) }
@@ -114,6 +115,62 @@ extension SharedAgentTests {
             #expect(settings.confirmSeconds == confirm && settings.phoneLink == link && settings.actionSpeedRaw == "Balanced" && settings.shortcutRaw == "⌃Space")
             // The question is the app's own, whatever the file says.
             #expect(teaching.lessons == [.init(id: 1, request: "Open Chrome", facts: "Chrome opened.", wanted: "Done.")])
+        }
+    }
+
+    /// What used to be left behind goes along now, and only the parts the user picked.
+    @MainActor @Test func everyPartCanBeTakenAlongOrLeftOut() throws {
+        try withCleanSettings { settings, _, importing in
+            @MainActor func now() -> [String] {
+                ["\(settings.confirmSeconds)", "\(settings.liveFrames)", "\(settings.wakeByName)", "\(settings.logReactions)", "\(settings.learnReplyLength)", "\(settings.awakeMinutes)", "\(settings.awakeWithLidClosed)",
+                 "\(settings.awakeBlackScreen)", "\(settings.awayBattery)", "\(settings.watchChats)", settings.watchedChatApps.map(\.rawValue).sorted().joined(), settings.providerRaw, settings.serviceAddress, settings.serviceModel]
+            }
+            @MainActor func set(_ on: Bool) {
+                (settings.confirmSeconds, settings.liveFrames, settings.wakeByName, settings.logReactions, settings.learnReplyLength) = on ? (12, false, true, true, false) : (10, true, false, false, true)
+                (settings.awakeMinutes, settings.awakeWithLidClosed, settings.awakeBlackScreen, settings.awayBattery) = on ? (0, true, true, 50) : (120, false, false, 20)
+                (settings.watchChats, settings.watchedChatApps) = on ? (true, [.claude, .orca]) : (false, [])
+                (settings.providerRaw, settings.serviceAddress, settings.serviceModel) = on ? ("Other", "https://ai.example/anthropic", "big-one") : ("Claude", "", "")
+            }
+            defer { set(false) }
+            set(true)
+            let mine = now(), saved = try SettingsFile.export(SettingsFile.Part.usual)
+            #expect(try json(saved)["ai"] as? [String: String] == ["provider": "Other", "address": "https://ai.example/anthropic", "model": "big-one"])
+            for part in SettingsFile.Part.allCases {   // one on its own holds nothing of the others
+                let file = try json(SettingsFile.export([part])), keys = Set((file["settings"] as? [String: Any] ?? [:]).keys)
+                #expect(keys == Set(SettingsFile.items.filter { $0.part == part }.map(\.key)) && (file["ai"] != nil) == (part == .ai), "\(part)")
+            }
+            #expect(try json(SettingsFile.export([]))["settings"] as? [String: String] == [:])
+            set(false)
+            let before = now(), found = try SettingsFile.read(saved)
+            #expect(found.skipped.isEmpty && found.changes.count == 12, "\(found.changes.map(\.title)) \(found.skipped)")
+            #expect(found.changes.first { $0.title == "AI" }?.note?.contains("ai.example") == true && found.changes.first { $0.title == "Listen for its name" }?.note != nil)
+            var told: [Set<SettingsFile.Effect>] = []
+            importing.tell = { told.append($0) }
+            try importing.make(found)
+            #expect(now() == mine && told == [[.wake, .alerts, .reactions, .frames, .claude]])
+            #expect(try SettingsFile.read(saved).changes.isEmpty)
+            try importing.undo?()
+            #expect(now() == before)
+        }
+    }
+
+    /// Pictures of the screen go to the AI, so a file can't point to just anything, and a new Mac's choice counts as made only by an import the user agreed to.
+    @MainActor @Test func anAIFromAFileIsChecked() throws {
+        try withCleanSettings { settings, _, importing in
+            defer { (settings.providerRaw, settings.serviceAddress, settings.serviceModel, settings.mustChooseAI) = ("Claude", "", "", false) }
+            for bad: [String: String] in [["provider": "Skynet"], ["provider": "Other"], ["provider": "Other", "address": "http://ai.example", "model": "m"], ["provider": "Other", "address": "https://a:b@ai.example", "model": "m"],
+                        ["provider": "Other", "address": "https://ai.example", "model": ""], ["provider": "Other", "address": "https://ai.exa\u{200B}mple", "model": "m"]] {
+                let found = try SettingsFile.read(file(["ai": bad]))
+                #expect(found.changes.isEmpty && found.skipped == ["AI: not a possible one"], "\(bad)")
+            }
+            settings.mustChooseAI = true
+            #expect(try json(SettingsFile.export(SettingsFile.Part.all))["ai"] == nil)
+            let found = try SettingsFile.read(file(["ai": ["provider": "DeepSeek"]]))
+            #expect(found.changes.map(\.old) == ["Not chosen yet"] && found.changes.map(\.new) == ["DeepSeek"] && settings.mustChooseAI)
+            try importing.make(found)
+            #expect(settings.provider == .deepseek && !settings.mustChooseAI)
+            try importing.undo?()
+            #expect(settings.provider == .claude && settings.mustChooseAI)
         }
     }
 
@@ -153,10 +210,10 @@ extension SharedAgentTests {
 /// Draws the pages into files, to look at. Opt-in: AURAFALL_DRAW=/tmp swift test --filter drawsBackup
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_DRAW"] != nil)) func drawsBackup() throws {
     let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AURAFALL_DRAW"]!)
-    let data = try JSONSerialization.data(withJSONObject: ["kind": "aurafall-settings", "version": 1, "settings": ["shortcut": "⌥Space", "mouseSpeed": 0.5, "voice": "nobody", "confirmSeconds": 1],
+    let data = try JSONSerialization.data(withJSONObject: ["kind": "aurafall-settings", "version": 1, "settings": ["shortcut": "⌥Space", "mouseSpeed": 0.5, "voice": "nobody", "pauseBeforeSending": 3, "listenForName": true, "confirmSeconds": 1], "ai": ["provider": "DeepSeek"],
                                                            "teach": ["guide": "Keep it to one short sentence and name the numbers.", "answers": [["situation": 4, "wanted": "Fixed, and here is why."]]]])
     let preview = ImportPreview(name: "test.json", contents: try SettingsFile.read(data)) { _ in }
-    for (name, page, height) in [("backup", AnyView(Form { BackupSettings() }.settingsPage("Backup")), 260.0), ("import", AnyView(preview), 900)] {
+    for (name, page, height) in [("backup", AnyView(Form { BackupSettings() }.settingsPage("Backup")), 760.0), ("import", AnyView(preview), 900)] {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: height), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: page.frame(height: height).environmentObject(AppSettings.shared).tint(Brand.coral))

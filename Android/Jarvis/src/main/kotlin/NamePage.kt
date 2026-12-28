@@ -1,0 +1,80 @@
+package local.aurafall.phone
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+/** Everything for "Hey Jarvis" in one place: the switch, what the phone still has to allow, and how well it has worked. [returns] changes whenever the user is back. */
+@Composable
+fun NamePage(ui: Ui, phone: Phone, returns: Int, onName: (Boolean) -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val listens by phone.listensForName.collectAsState()
+    val hasBar = remember(returns) { Settings.canDrawOverlays(context) }
+    val brand = Brand.of(Build.MANUFACTURER)
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) }
+            Text(stringResource(R.string.name_title), Modifier.padding(start = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp), Arrangement.spacedBy(12.dp)) {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, shape = RoundedCornerShape(28.dp)) {
+                Row(Modifier.fillMaxWidth().toggleable(listens, role = Role.Switch, onValueChange = onName).heightIn(min = 72.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.name_switch), Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium)
+                    Switch(listens, null)
+                }
+            }
+            ui.notice?.let { Body(it) }
+            Body(stringResource(R.string.name_text))
+            Topic(stringResource(R.string.bar_title))
+            Body(stringResource(if (hasBar) R.string.bar_on else R.string.bar_off))
+            if (!hasBar) OpenButton(stringResource(R.string.bar_allow)) {
+                context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", context.packageName, null)))
+            }
+            Topic(stringResource(R.string.name_background))
+            Body(stringResource(R.string.name_background_text))
+            Body(stringResource(brand?.steps ?: R.string.help_pocket_2))
+            OpenButton(stringResource(R.string.settings_for, stringResource(R.string.app_name))) { context.openSettings(context.packageName) }
+            if (brand != null) OpenButton(stringResource(R.string.autostart)) { context.openAutostart(brand) }
+            if (listens) {
+                Topic(stringResource(R.string.tally_title))
+                val tally = phone.tally
+                val minutes = remember(returns, ui.waitsForName) { tally.time / 60_000 }
+                Body(stringResource(R.string.tally_text, minutes / 60, minutes % 60, tally.calls, tally.mistakes, tally.unanswered))
+            }
+        }
+    }
+}

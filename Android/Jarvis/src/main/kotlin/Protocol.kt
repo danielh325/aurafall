@@ -67,23 +67,29 @@ data class Answer(val status: String, val heard: String?)
 
 fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).trim().ifEmpty { null }
 
-/** The link in the QR code on the Mac, as is, inside shared text, or as `aurafall://pair?host=…&code=…` (or with this app's own scheme). */
-data class PairingLink(val host: String, val code: String) {
+/**
+ * The link in the QR code on the Mac, as is, inside shared text, or as `aurafall://pair?host=…&code=…` (or with this app's own scheme).
+ * With `link=` instead of `host=` it leads to the Mac without Tailscale; then [ticket] says where, and [host] is empty.
+ */
+data class PairingLink(val host: String, val code: String, val ticket: String? = null) {
     companion object {
         private const val CODE = "([A-Za-z0-9]{10})(?![A-Za-z0-9])"
         private val WEB = Regex("https?://([^/#?\\s]+)/?#pair=$CODE")
         private val APP = Regex("(?:aurafall|${BuildConfig.SCHEME})://pair/?\\?host=([^&\\s]+)&code=$CODE")
+        private val DIRECT = Regex("(?:aurafall|${BuildConfig.SCHEME})://pair/?\\?link=(endpoint[a-z0-9]{40,1000})&code=$CODE")
         private val TAILNET = Regex("([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+ts\\.net")
         private val EMULATOR = Regex("10\\.0\\.2\\.2:\\d{1,5}")
 
         /** Only Macs on a Tailscale network, and only over HTTPS; debug builds may also use the emulator's own computer. */
         fun find(text: String, debug: Boolean = BuildConfig.DEBUG): PairingLink? {
+            DIRECT.find(text)?.let { return PairingLink("", it.groupValues[2], it.groupValues[1]) }
             val match = WEB.find(text) ?: APP.find(text) ?: return null
             val host = match.groupValues[1].lowercase()
             val isMac = TAILNET.matches(host) && !match.value.startsWith("http:")
             return if (isMac || (debug && EMULATOR.matches(host))) PairingLink(host, match.groupValues[2]) else null
         }
 
+        fun isMac(host: String) = TAILNET.matches(host)
         fun address(host: String) = if (EMULATOR.matches(host)) "http://$host" else "https://$host"
     }
 }

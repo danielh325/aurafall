@@ -6,11 +6,12 @@ let package = Package(
     platforms: [.macOS(.v26)],
     dependencies: [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8"),
+        .package(url: "https://github.com/n0-computer/iroh-ffi.git", exact: "2.0.0"),
     ],
     targets: [
         .executableTarget(
             name: "Aurafall",
-            dependencies: [.product(name: "FluidAudio", package: "FluidAudio")],
+            dependencies: [.product(name: "FluidAudio", package: "FluidAudio"), .product(name: "IrohLib", package: "iroh-ffi")],
             path: "Sources/Aurafall",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

@@ -61,10 +61,10 @@ enum class Brand(@StringRes val title: Int, private val makers: List<String>, @S
 private const val TAILSCALE = "com.tailscale.ipn"
 
 /** Opens an app's own settings page, which every Android has. */
-private fun Context.openSettings(app: String) =
+fun Context.openSettings(app: String) =
     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", app, null)))
 
-private fun Context.openAutostart(brand: Brand) = try {
+fun Context.openAutostart(brand: Brand) = try {
     startActivity(Intent().setComponent(brand.autostart))
 } catch (_: ActivityNotFoundException) { openSettings(packageName) } catch (_: SecurityException) { openSettings(packageName) }   // it moves between versions
 
@@ -85,6 +85,10 @@ fun Help(onBack: () -> Unit) {
             Body(stringResource(R.string.disclosure))
             Body(stringResource(R.string.retention))
             Body(stringResource(R.string.headset_notice))
+            Topic(stringResource(R.string.name_title))
+            Body(stringResource(R.string.name_text))
+            Body(stringResource(R.string.help_name_hold))
+            Body(stringResource(R.string.help_name_credit))
             Topic(stringResource(R.string.help_button))
             Body(stringResource(R.string.help_button_1))
             Body(stringResource(R.string.help_button_2, app))
@@ -117,12 +121,12 @@ fun Help(onBack: () -> Unit) {
 }
 
 @Composable
-private fun Topic(text: String) =
+fun Topic(text: String) =
     Text(text, Modifier.padding(top = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
 @Composable
-private fun Body(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+fun Body(text: String) = Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
 
 @Composable
-private fun OpenButton(text: String, onClick: () -> Unit) =
+fun OpenButton(text: String, onClick: () -> Unit) =
     FilledTonalButton(onClick, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(text, style = MaterialTheme.typography.titleMedium) }

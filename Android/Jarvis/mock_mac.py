@@ -15,6 +15,7 @@ What it "hears" in a recording is set by the test, and so is trouble:
     curl -d '10'          localhost:47616/mock/patience  seconds a confirmation waits before it counts as no (120)
     curl -d 'old'         localhost:47616/mock/lang      leave out "lang" and "auto", like an older Mac ('new': back to normal)
     curl -d 'still'       localhost:47616/mock/screen    the picture of the screen stops changing ('moving': the default; 'locked'; 'ended': Stop at the Mac)
+    curl -d 'mac'         localhost:47616/mock/wake      who answers to "Hey Jarvis" ('yes': the phone, the default; 'mac'; 'noName'; 'notYou')
 Words it knows: "send" asks for a yes, "ask" asks a question, "slow" takes 8 s, "silent" replies without a recording.
 In Chinese: 发, 问, 慢, 安静. It answers in the language of X-Language, English without one.
 "bye" and 拜拜 end a conversation. The last recording is kept in /tmp/jarvis-last-said.wav.
@@ -27,7 +28,7 @@ CODE, TOKEN = "Ab3dE6gH9k", "test-token"
 lock = threading.RLock()
 state = {"seq": 1, "phase": "idle", "label": "", "heard": "", "reply": None, "question": None, "confirm": None, "speech": None, "away": False, "lang": "en", "auto": True}
 listeners, answers, streams = set(), {}, set()
-mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new", "screen": "moving"}
+mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new", "screen": "moving", "wake": "yes"}
 ended = set()
 
 CHINESE = {"Which Sam do you mean?": "你说的是哪个小王？", "Send this to Sam: “{}”": "发给小王：“{}”", "Should I go ahead? ": "可以继续吗？",
@@ -197,6 +198,9 @@ class Mac(BaseHTTPRequestHandler):
             return self.answer(200, {"token": TOKEN, "mac": "Test Mac"})
         if not self.is_allowed(): return
         if self.path == "/v1/say": return self.say(body)
+        if self.path == "/v1/wake":
+            self.note(mock["wake"] + (", certain" if self.headers.get("X-Certain") else ""))
+            return self.answer(200, {"status": mock["wake"]})
         self.note(body.decode())
         if self.path == "/v1/confirm":
             asked = json.loads(body)

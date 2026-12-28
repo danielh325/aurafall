@@ -37,11 +37,12 @@ class AudioTest {
     @Test fun `ends after a pause`() {
         val (verdict, time) = listen(20.0 to 600, *sentence, 20.0 to 5000)
         assertEquals(Verdict.FINISHED, verdict)
-        assertTrue("$time", time in 4700..5000)
+        assertTrue("$time", time in 4300..4600)
     }
 
     @Test fun `a short pause to think isn't the end`() {
-        assertEquals(Verdict.LISTENING, listen(20.0 to 600, 900.0 to 900, 20.0 to 1000, 900.0 to 900).first)
+        assertEquals(Verdict.LISTENING, listen(20.0 to 600, 900.0 to 900, 20.0 to 800, 900.0 to 900).first)
+        assertEquals(Verdict.FINISHED, listen(20.0 to 600, 900.0 to 900, 20.0 to 1000, 900.0 to 900).first)
     }
 
     @Test fun `works on a noisy street and when talking at once`() {

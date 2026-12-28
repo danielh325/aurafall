@@ -79,6 +79,15 @@ final class TalkOver: @unchecked Sendable {
 
     /// Everything since somebody began to talk, without the reply.
     func words() -> [Float] { lock.withLock { clean[began...].flatMap(\.sound) } }
+    /// The reply was over before the last moment. If that is quiet, nothing earlier counts as somebody's words. Returns whether it isn't.
+    func endsInWords(_ seconds: TimeInterval) -> Bool {
+        lock.withLock {
+            let start = max(0, clean.count - Int(max(0, seconds - Double(heard.samples.count) / Dictation.sampleRate) / Self.blockTime))   // some of it still waits in `heard`
+            if AudioTap.level(clean[start...].flatMap(\.sound) + heard.samples) > Self.audible { return true }
+            began = start
+            return false
+        }
+    }
     /// The end of the recording, which was still waiting for what the speakers play.
     func rest() -> [Float] { lock.withLock { defer { heard = Track() }; return heard.samples } }
 

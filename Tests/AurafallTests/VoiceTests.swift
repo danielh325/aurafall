@@ -131,7 +131,7 @@ func e2eKokoroSpeaksClearly() async throws {
                           ("I opened Safari and searched for flights. The cheapest one is $240 on Friday.", "am_michael")] {
         let start = clock.now
         var samples: [Float] = [], first: Duration?
-        for try await part in NaturalVoice.shared.synthesize(text, voice: voice) { first = first ?? clock.now - start; samples += part.samples }
+        for try await part in NaturalVoice.shared.synthesize(text, voice: voice) { first = first ?? clock.now - start; samples += part }
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frameCapacity: AVAudioFrameCount(samples.count)))
         buffer.frameLength = buffer.frameCapacity
         buffer.floatChannelData![0].update(from: samples, count: samples.count)
@@ -139,8 +139,8 @@ func e2eKokoroSpeaksClearly() async throws {
         print("Kokoro \(voice): first sound \(first!), all \(clock.now - start), \(Double(samples.count) / 24_000) s, peak \(samples.map(abs).max()!), heard: \(heard ?? "nil")")
         #expect(samples.count > 6_000)
     }
-    print("Kokoro silent play of a short line: \(try await clock.measure { try await NaturalVoice.shared.play("All done.", voice: "af_heart", volume: 0) })")
-    let playing = Task { try await NaturalVoice.shared.play("This sentence is long enough that it should be cut off well before it ends.", voice: "af_heart", volume: 0) }
+    print("Kokoro silent play of a short line: \(try await clock.measure { try await NaturalVoice.shared.play(Script("All done."), voice: "af_heart", volume: 0) })")
+    let playing = Task { try await NaturalVoice.shared.play(Script("This sentence is long enough that it should be cut off well before it ends."), voice: "af_heart", volume: 0) }
     try await Task.sleep(for: .milliseconds(700))
     playing.cancel()
     print("Kokoro stop: \(await clock.measure { _ = await playing.result })")
@@ -164,15 +164,15 @@ private func disturbOutput() async throws {
 func e2eSoundDeviceChangesAreSurvived() async throws {
     let clock = ContinuousClock(), text = "This is the first sentence of the reply. This is the second sentence of the reply. And this is the last one."
     await NaturalVoice.shared.load()
-    let whole = try await clock.measure { try await NaturalVoice.shared.play(text, voice: "af_heart", volume: 0) }
-    let playing = Task { try await clock.measure { try await NaturalVoice.shared.play(text, voice: "af_heart", volume: 0) } }
+    let whole = try await clock.measure { try await NaturalVoice.shared.play(Script(text), voice: "af_heart", volume: 0) }
+    let playing = Task { try await clock.measure { try await NaturalVoice.shared.play(Script(text), voice: "af_heart", volume: 0) } }
     try await Task.sleep(for: .seconds(3))
     try await disturbOutput()
     let disturbed = try await playing.value
     print("DEVICE reply: \(whole) undisturbed, \(disturbed) disturbed")
     #expect(disturbed > whole && disturbed < whole * 2)
     for _ in 0..<3 {   // stopping a reply once froze the whole app
-        let stopped = Task { try await NaturalVoice.shared.play(text, voice: "af_heart", volume: 0) }
+        let stopped = Task { try await NaturalVoice.shared.play(Script(text), voice: "af_heart", volume: 0) }
         try await Task.sleep(for: .seconds(1.5))
         stopped.cancel()
         _ = await stopped.result
@@ -199,7 +199,7 @@ func e2eRepliesAreAudible() async throws {
     try Voice.shared.openMicrophone()
     defer { Voice.shared.stop() }
     Voice.shared.tap.keepEverything()
-    try await NaturalVoice.shared.play("I replied to Sam and moved the meeting to three thirty.", voice: "af_bella")
+    try await NaturalVoice.shared.play(Script("I replied to Sam and moved the meeting to three thirty."), voice: "af_bella")
     let heard = await Dictation.shared.transcribe(Voice.shared.tap.takeSamples()) ?? ""
     print("AUDIBLE heard: \(heard)")
     // A noisy room garbles a word or two. If nothing is heard, check whether the Mac is muted or silent in every app.
@@ -548,4 +548,27 @@ func e2eShortCommandsActAtOnce() async throws {
     #expect(calls.all.isEmpty)
     tap.ingest(try sound(0.025))
     #expect(calls.all.count == 1)
+}
+
+extension SharedAgentTests {
+    /// "Hi!" and "Bye!" take the place of the sound, for that one change of the microphone.
+    @MainActor @Test func noSoundWhereItSaysSomething() {
+        let session = Session.shared, settings = AppSettings.shared, before = (session.playChime, settings.listeningSounds)
+        var heard: [Bool] = []
+        session.playChime = { heard.append($0) }
+        defer { (session.playChime, settings.listeningSounds) = before }
+        settings.listeningSounds = true
+        session.micOn = true
+        session.micOn = false
+        #expect(heard == [true, false])
+        session.isWordEnough = true
+        session.micOn = true
+        #expect(heard == [true, false])
+        session.micOn = false
+        #expect(heard == [true, false, false])
+        settings.listeningSounds = false
+        session.micOn = true
+        session.micOn = false
+        #expect(heard.count == 3)
+    }
 }

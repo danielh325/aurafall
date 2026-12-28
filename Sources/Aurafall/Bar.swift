@@ -5,15 +5,46 @@ final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+/// Holds the bar's views on a canvas that is always the same size, by the edge the bar sits at, and the window shows the part with something on it.
+/// SwiftUI lays out for the old size when a window is resized because its content was, which cut the bar off.
+private final class BarCanvas: NSView {
+    private static let size = CGSize(width: BarController.widths.upperBound + 2 * BarView.margin, height: 2000)
+    private let host: NSView
+
+    init(_ host: NSView) {
+        self.host = host
+        super.init(frame: CGRect(origin: .zero, size: BarController.size))
+        addSubview(host)
+        align()
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func setFrameSize(_ new: NSSize) {
+        super.setFrameSize(new)
+        align()
+    }
+
+    func align() {
+        let x: CGFloat = switch AppSettings.shared.barAnchor { case "left": 0; case "right": bounds.width - Self.size.width; default: (bounds.width - Self.size.width) / 2 }
+        host.frame = CGRect(origin: CGPoint(x: x, y: bounds.height - Self.size.height), size: Self.size)
+    }
+}
+
 /// Owns the top-center floating bar window.
 @MainActor
 final class BarController {
     static let shared = BarController()
-    /// The bar and what is under it. The window is wider, so that the glow has room.
+    /// The cards under the bar that have buttons. The window is wider, so that the glow has room.
     static let width: CGFloat = 220
     static let size = CGSize(width: width + 40, height: 300)
+    /// The bar is this wide with nothing in it, and grows with what is said or typed.
+    static let widths: ClosedRange<CGFloat> = 130...340
     private var panel: KeyablePanel?
     private var previousApp: NSRunningApplication?
+    private var measured = BarMeasure(size: BarController.size, isResting: false)
+    private var shrinking: Task<Void, Never>?, watching: Task<Void, Never>?, comingBack: Task<Void, Never>?
+    private var isDragged = false
+    private var observers: [NSObjectProtocol] = [], clicksElsewhere: Any?, appChanges: Any?
 
     var isVisible: Bool { panel?.isVisible == true }
     /// Where the bar and its reply are, from the top left like everything on the overlay.
@@ -23,7 +54,7 @@ final class BarController {
     }
 
     func toggle() {
-        isVisible ? hide() : show()
+        isVisible && !BarRest.shared.isResting ? hide() : show()
     }
 
     /// False in tests. NSApp can't tell: it is there as soon as a test makes any window.
@@ -36,7 +67,13 @@ final class BarController {
         let front = NSWorkspace.shared.frontmostApplication
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApp = front }
         let panel = self.panel ?? makePanel()
+        if self.panel == nil {
+            let host = NSHostingView(rootView: BarView(onResize: { BarController.shared.fit($0) }).environmentObject(Session.shared).environmentObject(AppSettings.shared))
+            host.sizingOptions = []
+            panel.contentView = BarCanvas(host)
+        }
         self.panel = panel
+        BarRest.shared.wake()
         position(panel)
         Session.shared.isOpen = true
         Session.shared.startReading()   // opening the bar shows the last reply again
@@ -48,18 +85,95 @@ final class BarController {
 
     func hide() {
         Session.shared.isPointerOnBar = false
+        BarRest.shared.isPointerNear = false
+        BarRest.shared.hasKeyboard = false
         panel?.orderOut(nil)
         OverlayController.shared.refresh()
     }
 
-    /// Shrinks the window to its content so empty space never blocks clicks underneath.
-    func fit(height: CGFloat) {
-        guard let panel, height > 0 else { return }
-        var frame = panel.frame
-        frame.origin.y = frame.maxY - height
-        frame.size = CGSize(width: Self.size.width, height: height)
-        panel.setFrame(frame, display: true)
+    /// Fits the window to its content, so that it never catches more clicks than what can be seen. It gets bigger at once, but smaller only when the content has.
+    func fit(_ new: BarMeasure) {
+        guard let panel, new.size.width > 0, new.size.height > 0 else { return }
+        let changesPlace = new.isResting != measured.isResting, now = panel.frame.size
+        measured = new
+        shrinking?.cancel()
+        if changesPlace {
+            if new.isResting {
+                Session.shared.isPointerOnBar = false
+                if panel.isKeyWindow { panel.orderOut(nil); panel.orderFrontRegardless() }   // there is no field any more that could take what is typed
+            }
+            place(new.size)
+            panel.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.2; panel.animator().alphaValue = 1 }
+            return
+        }
+        place(CGSize(width: max(now.width, new.size.width), height: max(now.height, new.size.height)))
+        guard now.width > new.size.width || now.height > new.size.height else { return }
+        shrinking = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { place(new.size) }
+        }
     }
+
+    private func place(_ size: CGSize) {
+        guard let panel, let screen = panel.screen ?? NSScreen.main else { return }
+        var frame = target(size, on: screen)
+        if isDragged { frame.origin = CGPoint(x: panel.frame.midX - size.width / 2, y: panel.frame.maxY - size.height) }   // it is in the user's hand
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
+        (panel.contentView as? BarCanvas)?.align()   // the place may be another one, at the same size
+    }
+
+    private func target(_ size: CGSize, on screen: NSScreen) -> CGRect {
+        let place = BarPlace(anchor: AppSettings.shared.barAnchor, on: screen)
+        return measured.isResting ? place.rest(size) : place.open(size)
+    }
+
+    /// A window that has ignored the mouse once never lets clicks through its clear parts again, so the bar moves to a new one.
+    private func renewPanel() {
+        guard let old = panel, let host = old.contentView else { return }
+        let new = makePanel(), hadKeyboard = old.isKeyWindow
+        old.contentView = nil
+        new.contentView = host
+        new.setFrame(old.frame, display: true)
+        panel = new
+        if old.isVisible { new.orderFrontRegardless() }
+        old.orderOut(nil)
+        if hadKeyboard { new.makeKey() }
+    }
+
+    // MARK: The mouse
+
+    /// The mouse is on the bar, or has stayed on the pill. It stays open until the mouse has left both, as the pill may not be where the bar opens.
+    func pointerArrived() {
+        guard let panel, let screen = panel.screen else { return }
+        let pill = measured.isResting ? panel.frame : nil
+        BarRest.shared.isPointerNear = true
+        watching?.cancel()
+        watching = Task {
+            var missed = 0
+            while missed < 3 {
+                try? await Task.sleep(for: .milliseconds(200))
+                if Task.isCancelled { return }
+                let area = pill.map { $0.union(target(measured.size, on: screen)) } ?? panel.frame
+                missed = area.contains(NSEvent.mouseLocation) ? 0 : missed + 1
+            }
+            BarRest.shared.isPointerNear = false
+        }
+    }
+
+    /// Lets the app's own clicks through to what is under the bar. They are aimed by a picture without the bar, so they never mean the bar, least of all its Continue button.
+    func stepAside(from area: CGRect, for seconds: Double = 0.4) async {
+        guard let panel, panel.isVisible, frame.intersects(area) else { return }
+        panel.ignoresMouseEvents = true
+        comingBack?.cancel()
+        comingBack = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { renewPanel() }
+        }
+        try? await Task.sleep(for: .milliseconds(50))   // until the window server knows
+    }
+
+    var hasKeyboard: Bool { panel?.isKeyWindow == true }
 
     func focusInput() {
         panel?.makeKey()
@@ -86,46 +200,56 @@ final class BarController {
         p.hasShadow = false
         p.hidesOnDeactivate = false
         p.isMovableByWindowBackground = true
-        NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: p, queue: .main) { _ in
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = [NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: p, queue: .main) { _ in
             // Only react to user drags (mouse held), not our own fit/position calls.
             if NSEvent.pressedMouseButtons != 0 { MainActor.assumeIsolated { BarController.shared.snapAfterDrag() } }
+        }]
+        for (name, has) in [(NSWindow.didBecomeKeyNotification, true), (NSWindow.didResignKeyNotification, false)] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: p, queue: .main) { _ in MainActor.assumeIsolated { BarRest.shared.hasKeyboard = has } })
         }
-        let host = NSHostingView(rootView: BarView().environmentObject(Session.shared).environmentObject(AppSettings.shared))
-        host.sizingOptions = []
-        p.contentView = host
+        // A click in another app takes the keyboard there, whatever macOS says about this window.
+        clicksElsewhere = clicksElsewhere ?? NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in MainActor.assumeIsolated { BarRest.shared.hasKeyboard = false } }
+        appChanges = appChanges ?? NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+            guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier != getpid() else { return }
+            MainActor.assumeIsolated { BarRest.shared.hasKeyboard = BarController.shared.panel?.isKeyWindow == true }
+        }
         return p
     }
 
     private func position(_ panel: NSPanel) {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
-        guard let vf = screen?.visibleFrame else { return }
-        panel.setFrameOrigin(CGPoint(x: Self.anchorX(AppSettings.shared.barAnchor, in: vf), y: vf.maxY - panel.frame.height))
+        guard let screen else { return }
+        panel.setFrame(target(measured.size, on: screen), display: true)
+        (panel.contentView as? BarCanvas)?.align()
     }
 
     /// After the place was changed somewhere else than by dragging.
     func moveToAnchor() { if let panel, panel.isVisible { position(panel) } }
 
-    static func anchorX(_ anchor: String, in vf: CGRect) -> CGFloat {
+    static func anchorX(_ anchor: String, in vf: CGRect, width: CGFloat = size.width) -> CGFloat {
         switch anchor {
         case "left": vf.minX + 8
-        case "right": vf.maxX - size.width - 8
-        default: vf.midX - size.width / 2
+        case "right": vf.maxX - width - 8
+        default: vf.midX - width / 2
         }
     }
 
     /// After the user drags the bar, snap it to the nearest top spot (left, center, right) and remember it.
     func snapAfterDrag() {
-        guard let panel, let vf = panel.screen?.visibleFrame else { return }
+        guard let panel, let screen = panel.screen else { return }
+        isDragged = true
         guard NSEvent.pressedMouseButtons == 0 else {
             Task { try? await Task.sleep(for: .milliseconds(100)); snapAfterDrag() }
             return
         }
-        let anchor = ["left", "center", "right"].min { abs(Self.anchorX($0, in: vf) - panel.frame.minX) < abs(Self.anchorX($1, in: vf) - panel.frame.minX) }!
-        AppSettings.shared.barAnchor = anchor
-        let target = CGPoint(x: Self.anchorX(anchor, in: vf), y: vf.maxY - panel.frame.height)
-        guard target != panel.frame.origin else { return }
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.25; panel.animator().setFrameOrigin(target) }
+        isDragged = false
+        AppSettings.shared.barAnchor = BarPlace.nearest(to: panel.frame.midX, width: panel.frame.width, in: screen.visibleFrame)
+        (panel.contentView as? BarCanvas)?.align()
+        let target = target(measured.size, on: screen)
+        guard target != panel.frame else { return }
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.25; panel.animator().setFrame(target, display: true) }
     }
 }
 
@@ -133,15 +257,75 @@ extension Notification.Name {
     static let focusBarInput = Notification.Name("focusBarInput")
 }
 
+/// How big the bar is with all that hangs under it, and which of its two forms that is.
+struct BarMeasure: Equatable { var size: CGSize, isResting: Bool }
+
 struct BarView: View {
+    var onResize: (BarMeasure) -> Void = { _ in }
     @EnvironmentObject var session: Session
     @EnvironmentObject var settings: AppSettings
     @ObservedObject private var agents = AgentJobs.shared
+    @ObservedObject private var away = Away.shared
+    @ObservedObject var rest = BarRest.shared
     @FocusState private var inputFocused: Bool
     @State private var hovering = false
+    @State private var seenEnd: Away.Ended?   // kept here, as the sign itself goes away with the open bar
+    @State private var onPill: Task<Void, Never>?
+
+    /// Around the bar and around the pill, for the glow.
+    static let margin: CGFloat = 20, pillMargin: CGFloat = 4
 
     var body: some View {
-        VStack(spacing: 7) {
+        let isResting = rest.isResting
+        Group { if isResting { pill } else { open } }
+            .onGeometryChange(for: BarMeasure.self) { BarMeasure(size: $0.size, isResting: isResting) } action: { onResize($0) }
+            .frame(width: isResting ? nil : BarController.widths.upperBound + 2 * Self.margin, alignment: side)
+            .fixedSize()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: side)
+            .onChange(of: isNeeded, initial: true) { _, needed in rest.isNeeded = needed }
+            .onReceive(NotificationCenter.default.publisher(for: .focusBarInput)) { _ in
+                inputFocused = true
+                Task { inputFocused = true }   // the field may only be about to come back
+            }
+    }
+
+    private var isNeeded: Bool {
+        session.hasSomethingToShow || (away.ended.map { $0 != seenEnd && $0.why.isNews && !away.isOn } ?? false)
+    }
+
+    private var side: Alignment {
+        switch settings.barAnchor { case "left": .topLeading; case "right": .topTrailing; default: .top }
+    }
+
+    /// All there is of it while nobody needs it: the logo, and whether it keeps the Mac awake or has agents at work.
+    private var pill: some View {
+        Button { BarController.shared.show() } label: {
+            HStack(spacing: 4) {
+                LogoMark(size: 14, animating: !agents.running.isEmpty)
+                if away.isOn { Image(systemName: "cup.and.saucer.fill").font(.system(size: 8)).foregroundStyle(Brand.coral) }
+                if !agents.jobs.isEmpty { Text("\(agents.jobs.count)").font(.system(size: 9, weight: .semibold).monospacedDigit()).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityLabel("Open \(AppName.current)")
+        .help("Open \(AppName.current) (\(settings.shortcut.rawValue))")
+        .padding(Self.pillMargin)
+        // Only if the mouse stays, not when it passes on its way to a menu.
+        .onHover { isInside in
+            onPill?.cancel()
+            onPill = !isInside ? nil : Task {
+                try? await Task.sleep(for: .milliseconds(250))
+                if !Task.isCancelled { BarController.shared.pointerArrived() }
+            }
+        }
+    }
+
+    private var open: some View {
+        VStack(alignment: side.horizontal, spacing: 7) {
             GlassEffectContainer(spacing: 6) {
                 bar
             }
@@ -152,38 +336,52 @@ struct BarView: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
-                    .help("Minimize (\(settings.shortcut.rawValue))")
+                    .help("Hide (\(settings.shortcut.rawValue))")
                     .offset(x: -3, y: -3)
                     .transition(.opacity)
                 }
             }
             .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
             statusLabel
-            AwaySign()
+            AwaySign(seen: $seenEnd)
             if !agents.jobs.isEmpty { AgentChips(agents: agents) }
             if case .confirming(let what) = session.phase {
                 ConfirmCard(description: what)
                     .transition(.move(edge: .top).combined(with: .opacity))
             } else if let reply = session.visibleReply {
-                ReplyCard(text: reply, size: session.replySize, isQuestion: { if case .asking = session.phase { true } else { false } }())
+                ReplyCard(text: reply, size: session.replySize, isQuestion: isAsking, width: replyWidth(reply))
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
         }
-        .padding(.vertical, 14)
-        .frame(width: BarController.size.width)
-        .fixedSize(horizontal: false, vertical: true)
-        .onHover { session.isPointerOnBar = $0 }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { BarController.shared.fit(height: $0.height) }
+        .onHover { isInside in
+            session.isPointerOnBar = isInside
+            if isInside { BarController.shared.pointerArrived() }
+        }
+        .padding(.vertical, 14).padding(.horizontal, Self.margin)
+        .onDisappear { hovering = false }
         .animation(.spring(duration: 0.35), value: session.phase)
         .animation(.spring(duration: 0.35), value: agents.jobs)
         .animation(.spring(duration: 0.35), value: session.visibleReply)
-        .onReceive(NotificationCenter.default.publisher(for: .focusBarInput)) { _ in inputFocused = true }
+        .animation(.spring(duration: 0.25), value: barWidth)
+    }
+
+    private var isAsking: Bool { if case .asking = session.phase { true } else { false } }
+
+    private func replyWidth(_ reply: String) -> CGFloat {
+        let around: CGFloat = isAsking ? 42 : 20   // the padding, and the question mark
+        return TextBox.width(for: reply.plainText, size: session.replySize, weight: isAsking ? .semibold : .regular, in: 20...(BarController.widths.upperBound - around)) + around
+    }
+
+    private static let padding: CGFloat = 11
+    private var barWidth: CGFloat {
+        let around = 2 * Self.padding, range = BarController.widths
+        return TextBox.width(for: session.input.isEmpty ? placeholder : session.input, size: 12, in: (range.lowerBound - around)...(range.upperBound - around)) + around
     }
 
     private var bar: some View {
         VStack(spacing: 4) {
             TextField(placeholder, text: $session.input, axis: .vertical)
-                .lineLimit(3...6)
+                .lineLimit(1...8)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .focused($inputFocused)
@@ -197,7 +395,7 @@ struct BarView: View {
                 }
             HStack(spacing: 6) {
                 LogoMark(size: 15, animating: session.isWorking || session.startedEarly)
-                Spacer()
+                Spacer(minLength: 0)
                 Button { Voice.shared.toggle() } label: {
                     Image(systemName: session.micOn ? "waveform" : "mic.fill")
                         .symbolEffect(.variableColor.iterative, isActive: session.micOn)
@@ -218,8 +416,8 @@ struct BarView: View {
             }
             .frame(height: 22)
         }
-        .padding(.horizontal, 11).padding(.top, 10).padding(.bottom, 6)
-        .frame(width: BarController.width)
+        .padding(.horizontal, Self.padding).padding(.top, 10).padding(.bottom, 6)
+        .frame(width: barWidth)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.corner))
         .overlay { if session.micOn { ListeningGlow(corner: Self.corner).transition(.opacity) } }
         .animation(.easeOut(duration: 0.25), value: session.micOn)
@@ -255,8 +453,8 @@ struct BarView: View {
     }
 
     private var placeholder: String {
-        if case .asking = session.phase { return "Type your answer…" }
-        return session.isWorking ? "Tell \(AppName.current) what to change…" : "Ask \(AppName.current) to do anything"
+        if case .asking = session.phase { return "Your answer…" }
+        return session.isWorking ? "Change it…" : "Ask \(AppName.current)…"
     }
 }
 
@@ -357,8 +555,8 @@ struct ConfirmCard: View {
                 }
                 .frame(width: 22, height: 22)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("About to: \(description)").font(.system(size: 12, weight: .semibold))
-                    Text(session.confirmNeedsYes ? (PhoneLink.shared.origin == nil ? "Waiting for your yes" : "Waiting for a yes, here or on the phone") : "Continuing automatically · Tab to do it now").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(session.confirmsTask ? description : "About to: \(description)").font(.system(size: 12, weight: .semibold))
+                    Text(session.confirmsTask ? "Say “yes”, or click Continue" : session.confirmNeedsYes ? (PhoneLink.shared.origin == nil ? "Waiting for your yes" : "Waiting for a yes, here or on the phone") : "Continuing automatically · Tab to do it now").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
             HStack {
@@ -370,7 +568,7 @@ struct ConfirmCard: View {
             .controlSize(.small)
         }
         .padding(8)
-        .frame(maxWidth: BarController.width)
+        .frame(width: TextBox.width(for: description, size: 12, weight: .semibold, in: (BarController.width - 46)...(BarController.widths.upperBound - 46)) + 46)   // the clock and the padding
         .glassEffect(.regular.tint(Brand.coral.opacity(0.15)), in: .rect(cornerRadius: 14))
     }
 }

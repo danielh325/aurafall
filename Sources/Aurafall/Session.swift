@@ -37,9 +37,16 @@ final class Session: ObservableObject {
     @Published var hoveredOverlayItem: UUID?        // the text box showing its × button
     var isPointerOnBar = false
 
+    /// It says something itself about the next change of the microphone, so there is no sound for that one.
+    var isWordEnough = false
+    var playChime: (_ isListening: Bool) -> Void = { isListening in   // tests listen in
+        guard BarController.isInApp else { return }   // nobody wants to hear the tests
+        Task { await Chime.shared.play(isListening: isListening) }
+    }
     private func chime() {
-        guard AppSettings.shared.listeningSounds, BarController.isInApp else { return }   // nobody wants to hear the tests
-        Task { [micOn] in await Chime.shared.play(isListening: micOn) }
+        defer { isWordEnough = false }
+        guard !isWordEnough, AppSettings.shared.listeningSounds else { return }
+        playChime(micOn)
     }
 
     private var askContinuation: CheckedContinuation<String, Never>?
@@ -76,6 +83,12 @@ final class Session: ObservableObject {
         switch phase { case .thinking, .acting, .confirming, .paused: true; default: false }
     }
 
+    /// The bar has to be there in full. Otherwise it is only a pill.
+    var hasSomethingToShow: Bool {
+        if case .error = phase { return visibleReply != nil }   // said once it has been read
+        return phase != .idle || micOn || startedEarly || notice != nil || !input.isEmpty || visibleReply != nil
+    }
+
     // MARK: User actions
 
     func submit() {
@@ -91,15 +104,15 @@ final class Session: ObservableObject {
 
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
     /// `note`: what Claude should know besides. `byOwner`: it was their voice for sure, which is what unlocking takes.
-    func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false) {
+    func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false, isSpokenHere: Bool = false) {
         LiveGuide.shared.cancel()
         if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
         (phoneAsked, headStartJoined) = (phone != nil || isPhoneWork, .distantPast)
         PhoneLink.shared.origin = phone
         ReactionLog.shared.heard(text, from: phone)
         if obeyStop(text) { return }
-        if Voice.isGoodbye(text) { return leave() }
-        defer { if Voice.endsInGoodbye(text) { leave() } }   // "open Notes, bye Jarvis"
+        if Voice.isGoodbye(text) { return leave(aloud: isSpokenHere) }
+        defer { if Voice.endsInGoodbye(text) { leave(aloud: isSpokenHere) } }   // "open Notes, bye Jarvis"
         if learnTaste(text) { return }
         if let told = ReactionLog.shared.takeAnswer() { return settle(text, told) }
         Speaker.shared.stop()
@@ -118,6 +131,11 @@ final class Session: ObservableObject {
         if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
         Performance.trace.emitEvent("Route")
+        if isFree, let number = TaskShortcut.number(in: text) {   // a shortcut's number, said or typed alone
+            ReactionLog.shared.chose("task shortcut")
+            Agent.shared.cancelEarly()
+            return TaskShortcuts.shared.start(number, said: text, from: phone)
+        }
         if let quick = quickRoutes(text) {
             ReactionLog.shared.chose("shortcut", apps: quick.compactMap { if case .openApp(let app) = $0 { app } else { nil } })
             Agent.shared.cancelEarly()
@@ -132,6 +150,19 @@ final class Session: ObservableObject {
         }
         phase = .thinking
         Agent.shared.send(text, note: note)
+    }
+
+    /// Something the user scheduled earlier. Nobody may be looking, so `TaskScheduler` makes everything risky wait for a yes.
+    func begin(_ task: String, note: String, for phone: UUID?) {
+        LiveGuide.shared.cancel()
+        (phoneAsked, headStartJoined) = (phone != nil, .distantPast)
+        PhoneLink.shared.origin = phone
+        lastRequest = Date()
+        ComputerControl.shared.requestWasSent()
+        dismiss { _ in true }
+        (reply, lastRoutine) = (nil, nil)
+        phase = .acting("Starting your task")
+        Agent.shared.send(task, note: note)
     }
 
     /// Unlocks the Mac, then does what else was asked for. Never through Claude, so nothing it reads can make it do that.
@@ -185,7 +216,7 @@ final class Session: ObservableObject {
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || quickRoutes(text) != nil || (isFree && Routine.replay(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || (isFree && TaskShortcut.number(in: text) != nil) || quickRoutes(text) != nil || (isFree && Routine.replay(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -220,7 +251,7 @@ final class Session: ObservableObject {
     }
 
     /// Shows, speaks and remembers the outcome of something done without Claude.
-    private func finish(_ text: String, _ outcome: String, spoken: Bool = true) {
+    func finish(_ text: String, _ outcome: String, spoken: Bool = true) {
         reply = outcome
         log("You: \(text)")
         Agent.record("User: \(text)")
@@ -335,7 +366,11 @@ final class Session: ObservableObject {
     private func isTasteComment(_ text: String) -> Bool { isFree && reply?.isEmpty == false && transcript.contains { $0.hasPrefix("You: ") } && Teaching.isCorrection(text) }
 
     /// "Bye" puts the bar away and ends the listening. Work under way carries on, but nothing that still needed the user's word.
-    func leave() {
+    /// `aloud`: it was said at the Mac, so it says bye back.
+    func leave(aloud: Bool = false) {
+        let saysBye = aloud && Speaker.shared.answersToItsName && !Voice.isScreenLocked()
+        isWordEnough = saysBye && micOn
+        defer { if saysBye { Speaker.shared.sayGoodbye() } }   // last, as leaving silences it
         switch phase {
         case .asking, .confirming: return stop()
         default: break
@@ -376,15 +411,26 @@ final class Session: ObservableObject {
         return await withCheckedContinuation { askContinuation = $0 }
     }
 
+    /// Whether somebody is in the middle of a conversation with it, at the Mac or on a phone.
+    lazy var isTalkedTo: () -> Bool = { [unowned self] in micOn || PhoneLink.shared.isTalkedTo }
+
     /// Shows a countdown; resolves true when it elapses or the user taps Continue, false on Cancel.
     /// Whoever asked by phone may not be looking, and nobody is once the user has left, so then it takes a yes, and no answer is a no.
-    func confirm(_ description: String, seconds: Double) async -> Bool {
+    /// Whether what waits for a yes is a task to schedule, read back as a whole. See `TaskAnswer`.
+    private(set) var confirmsTask = false
+
+    /// `takesYes`: true if only a yes will do, false if it may go ahead by itself, whoever asked. `spoken`: the question as it is said, if not "Should I go ahead?" and the description.
+    func confirm(_ description: String, seconds: Double, takesYes: Bool? = nil, asTask: Bool = false, spoken: String? = nil) async -> Bool {
+        if takesYes == nil, TaskScheduler.shared.isActing, await TaskScheduler.shared.isCovered(description) { return true }   // agreed to when it was scheduled
+        if takesYes == nil, TaskScheduler.shared.isActing, !isTalkedTo() { return false }   // nobody has woken it, so it doesn't start asking
         resolveConfirm(false)   // only one at a time
-        let needsYes = phoneAsked || PhoneLink.shared.origin != nil || Away.isUserGone(), seconds = needsYes ? PhoneLink.confirmSeconds : seconds
+        confirmsTask = asTask
+        let isTask = TaskScheduler.shared.isActing
+        let needsYes = takesYes ?? (isTask || phoneAsked || PhoneLink.shared.origin != nil) || Away.isUserGone(), seconds = !needsYes ? seconds : isTask ? TaskScheduler.confirmSeconds : PhoneLink.confirmSeconds
         (confirmLimit, confirmNeedsYes, confirmID) = (seconds, needsYes, UUID())
         phase = .confirming(description)
         confirmRemaining = seconds
-        if needsYes { Speaker.shared.say("\(Language.of(description, expecting: PhoneLink.shared.language).own("Should I go ahead?")) \(description)") }
+        if needsYes { Speaker.shared.say(spoken ?? "\(Language.of(description, expecting: PhoneLink.shared.language).own("Should I go ahead?")) \(description)") }
         BarController.shared.reveal()   // it goes ahead by itself, so the user has to see it
         if !needsYes { Hotkey.shared.setTabCaptured(true) }   // two minutes is long enough to press Tab for something else
         confirmTask?.cancel()
@@ -498,6 +544,9 @@ final class Session: ObservableObject {
 
 extension String {
     /// Strips markdown so replies render as plain text (headings, bullets, emphasis, code, links).
+    /// Nothing but dots, other punctuation and spaces, such as "…". A voice makes an odd noise of that, so it counts as silence.
+    var isWordless: Bool { unicodeScalars.allSatisfy { CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines).contains($0) } }
+
     var plainText: String {
         var s = self
         for (pattern, template) in [

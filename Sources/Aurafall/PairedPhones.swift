@@ -10,6 +10,8 @@ struct PairedPhone: Codable, Identifiable, Equatable {
     var lastUsed: Date
     /// What it spoke last; nil until it has said something, and for phones paired before there was a choice.
     var language: Language?
+    /// The key it proves to be itself with when it comes by `DirectLink`; nil if it was paired through Tailscale.
+    var device: String?
 }
 
 /// The phones that may control this Mac, and the code that lets one more in.
@@ -45,7 +47,7 @@ final class PairedPhones: ObservableObject {
     }
     func endCode() { code = nil }
 
-    func pair(code tried: String, name: String, platform: String, now: Date = Date()) -> Outcome {
+    func pair(code tried: String, name: String, platform: String, device: String? = nil, now: Date = Date()) -> Outcome {
         guard !isBlocked else { return .tooManyTries }
         guard let code, code.expires > now else { self.code = nil; return .wrongCode }
         guard Self.hash(tried) == Self.hash(code.text) else {   // as hashes, so the time it takes says nothing about the code
@@ -56,8 +58,8 @@ final class PairedPhones: ObservableObject {
         }
         self.code = nil
         let token = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }.map { String(format: "%02x", $0) }.joined()
-        let phone = PairedPhone(id: UUID(), name: Self.label(name, else: "Phone"), platform: Self.label(platform, else: ""), tokenHash: Self.hash(token), lastUsed: now)
-        save(all + [phone])
+        let phone = PairedPhone(id: UUID(), name: Self.label(name, else: "Phone"), platform: Self.label(platform, else: ""), tokenHash: Self.hash(token), lastUsed: now, device: device)
+        save(all.filter { device == nil || $0.device != device } + [phone])   // the same phone once more
         return .paired(token: token, phone)
     }
 
@@ -70,7 +72,7 @@ final class PairedPhones: ObservableObject {
 
     func noteUse(of id: UUID, now: Date = Date()) {
         guard let phone = all.first(where: { $0.id == id }), now.timeIntervalSince(phone.lastUsed) > Self.useNotedEvery else { return }
-        save(all.map { $0.id == id ? PairedPhone(id: id, name: $0.name, platform: $0.platform, tokenHash: $0.tokenHash, lastUsed: now, language: $0.language) : $0 })
+        save(all.map { var phone = $0; if phone.id == id { phone.lastUsed = now }; return phone })
     }
 
     func language(of id: UUID?) -> Language { all.first { $0.id == id }?.language ?? .en }

@@ -17,13 +17,21 @@ struct PhoneSettings: View {
                     .onChange(of: settings.phoneLink) { link.applySetting() }
             } footer: {
                 Hint("A paired phone controls this Mac. Only pair your own.",
-                     more: "It can do everything \(AppName.current) can: see your screen, click and type. Requests travel over your private Tailscale network, never the open internet.")
+                     more: "It can do everything \(AppName.current) can: see your screen, click and type. Everything between the two is encrypted.")
             }
             if settings.phoneLink {
-                Section("Connection") {
-                    if let problem = link.problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember) } else { ConnectionRow(state: link.connection) }
+                Section {
+                    if let problem = link.problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember) } else {
+                        Toggle("Connect without Tailscale", isOn: $settings.directLink).onChange(of: settings.directLink) { Task { await link.applyDirect() } }
+                        if settings.directLink { DirectRow(state: link.direct.state) }
+                        // Once phones get here by themselves, Tailscale is only worth a word if it is there as well.
+                        if !settings.directLink || link.connection == .ready { ConnectionRow(state: link.connection, isSecond: settings.directLink) }
+                    }
+                } header: { Text("Connection") } footer: {
+                    Hint("Your phone needs \(AppName.current) for Android 2.2 or newer, and no other app or account.",
+                         more: "The two find each other with iroh. Where there is no direct way between them, one of its free relays passes the encrypted data on. It can't read any of it, but sees addresses, times and amounts.")
                 }
-                if link.connection == .ready { Section("Pair a phone") { PairingCard(link: link, phones: link.phones) } }
+                if link.isReachable { Section("Pair a phone") { PairingCard(link: link, phones: link.phones) } }
                 ChineseSettings()
             }
             if !link.phones.all.isEmpty {
@@ -37,7 +45,7 @@ struct PhoneSettings: View {
         .task(id: settings.phoneLink) {
             // While the user is putting the connection right, notice it soon.
             while settings.phoneLink, !Task.isCancelled {
-                if link.connection != .ready { await link.look().value }
+                if !link.isReachable { await link.look().value }
                 try? await Task.sleep(for: Self.recheck)
             }
         }
@@ -52,10 +60,16 @@ struct PhoneSettings: View {
             Image(systemName: "iphone").font(.title3).foregroundStyle(Brand.coral).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(phone.name)
-                Text("Last used \(phone.lastUsed.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
+                Group {
+                    switch phone.device.flatMap({ link.direct.ways[$0] }) {
+                    case .direct: Text("Connected directly")
+                    case .relay: Text("Connected through a relay")
+                    case nil: Text("Last used \(phone.lastUsed.formatted(.relative(presentation: .named)))")
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if link.connection == .ready, session.phase == .idle, session.reply?.isEmpty == false {
+            if link.isReachable, session.phase == .idle, session.reply?.isEmpty == false {
                 Button("Send last reply") {
                     handoff = link.shareLastReply(with: phone.id) ? "Reply available to " + phone.name : "Couldn’t share. Wait for the current request to finish."
                 }
@@ -66,9 +80,36 @@ struct PhoneSettings: View {
     }
 }
 
-/// How the connection is, and the one thing to do next.
+private struct DirectRow: View {
+    let state: DirectLink.State
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            switch state {
+            case .off, .connecting: ProgressView().controlSize(.small)
+            case .ready: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+            case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+    }
+    private var title: String { switch state { case .off, .connecting: "Connecting…"; case .ready: "Ready"; case .failed: "That didn't work" } }
+    private var detail: String {
+        switch state {
+        case .off, .connecting: "This Mac has to be online."
+        case .ready: "Works from anywhere while this Mac is awake."
+        case .failed(let why): "\(why) Turn it off and on again."
+        }
+    }
+}
+
+/// How the connection through Tailscale is, and the one thing to do next.
 private struct ConnectionRow: View {
     let state: Tailscale.State
+    var isSecond = false   // beside the direct one
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -97,7 +138,7 @@ private struct ConnectionRow: View {
                                      ("Turn on HTTPS", page))
         case .taken: ("Tailscale already shares something else", "Another app uses this Mac's address. To see it, run “tailscale serve status” in Terminal.", nil)
         case .failed(let why): ("Tailscale couldn't connect", why, ("Open Tailscale", Self.app))
-        case .ready: ("Ready", "Works from anywhere while this Mac is awake.", nil)
+        case .ready: isSecond ? ("Tailscale works too", "Phones use it if they can't get here directly.", nil) : ("Ready", "Works from anywhere while this Mac is awake.", nil)
         }
     }
 }
@@ -113,8 +154,10 @@ private struct PairingCard: View {
                 if left > 0 {
                     VStack(spacing: 10) {
                         QRCode(text: address).frame(width: 220, height: 220)
-                        Text("Scan it with your phone. Tailscale has to be on there too.").multilineTextAlignment(.center)
-                        Text("Or type this code: \(Text(Self.spaced(code.text)).monospaced().bold())").textSelection(.enabled)
+                        Text(link.direct.ticket == nil ? "Scan it with your phone. Tailscale has to be on there too." : "Open \(AppName.current) on your phone and tap Scan the code.").multilineTextAlignment(.center)
+                        if link.direct.ticket == nil { Text("Or type this code: \(Text(Self.spaced(code.text)).monospaced().bold())").textSelection(.enabled) } else {
+                            Button("Or copy the link") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(address, forType: .string) }.buttonStyle(.link)
+                        }
                         Text("Works once, for another \(left / 60):\(String(format: "%02d", left % 60))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 6)

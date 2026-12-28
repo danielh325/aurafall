@@ -24,7 +24,7 @@
 
 ## Install
 
-You need a Mac with Apple silicon, macOS 26, [Xcode 26](https://apps.apple.com/app/xcode/id497799835) and [Claude Code](https://claude.com/claude-code).
+You need a Mac with Apple silicon, macOS 26 and [Xcode 26](https://apps.apple.com/app/xcode/id497799835).
 
 ```bash
 git clone https://github.com/danielh325/aurafall.git && cd aurafall && ./scripts/install.sh
@@ -33,7 +33,8 @@ git clone https://github.com/danielh325/aurafall.git && cd aurafall && ./scripts
 It checks what is missing, builds the app and opens it. Then:
 
 1. Click **Grant** next to Accessibility and Screen Recording. A small bar under System Settings [shows the steps](docs/guide.md#permissions).
-2. Press <kbd>⌃</kbd> <kbd>Space</kbd> and ask, or press <kbd>⌘</kbd> <kbd>D</kbd> to talk.
+2. [Choose your AI](#choose-your-ai). If Claude Code is missing, click **Install** there.
+3. Press <kbd>⌃</kbd> <kbd>Space</kbd> and ask, or press <kbd>⌘</kbd> <kbd>D</kbd> to talk.
 
 **Can't hear you from across the room?** Turn **System Settings › Sound › Input › Input volume** all the way up. On a MacBook Air, that took "Hi Jarvis" from about 3 meters to roughly 8–10. [More about this](docs/guide.md#hearing-you-from-further-away)
 
@@ -59,21 +60,23 @@ Move the mouse or type to take over. Say "stop" or press <kbd>Esc</kbd> <kbd>Esc
 
 ## Choose your AI
 
-Pick one in **Settings › General › AI**. Anything but Claude needs its own API key, or a model running on your Mac.
+You are asked after the setup, and can change it in **Settings › General › AI**. Anything but Claude needs its own API key, or a model running on your Mac.
 
 | AI | What you need |
 |---|---|
-| Claude (default) | Claude Code, signed in |
+| Claude | A Claude plan |
 | DeepSeek | A [DeepSeek key](https://platform.deepseek.com/api_keys) |
 | Kimi | A [Kimi key](https://platform.kimi.ai) |
 | Other, such as a local model in Ollama | An address that works like Anthropic's, and a model that can see pictures |
+
+All of them run on [Claude Code](https://claude.com/claude-code), a free program Aurafall can install for you. Only Claude itself needs a Claude account.
 
 DeepSeek, Kimi and the rest are new and less tested than Claude. [More about other AIs](docs/guide.md#other-ais)
 
 ## Before you rely on it
 
 - **Screenshots go to the AI you pick.** Close anything private first.
-- **It can make mistakes.** It is told to check before it sends, buys or permanently deletes anything, but the countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
+- **It can make mistakes.** It is told to check before it sends, buys or permanently deletes anything, but the countdown **continues on its own** after 10 seconds unless you cancel. You can make it longer in Settings.
 - **It gets full control of your Mac,** and so does a phone you pair with it. Only pair your own.
 - **A copy of your voice might unlock your Mac,** such as a good recording. If that worries you, leave voice unlocking off.
 

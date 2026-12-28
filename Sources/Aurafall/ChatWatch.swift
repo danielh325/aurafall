@@ -59,6 +59,8 @@ struct ChatProgress {
     private var quietSamples = 0
     private var quietSince: Duration?
     private var elsewhereSince: Duration?
+    /// Another chat is open in the window.
+    var isElsewhere: Bool { elsewhereSince != nil }
     private let baseline: Sample
     /// The message being followed. Chats get new titles at any time, but what was said stays.
     private var followed: Int?
@@ -175,7 +177,7 @@ enum ChatButtons {
 }
 
 /// Reads the original accessibility window without changing the active app, tab, or Space.
-private struct DesktopChatWindow: @unchecked Sendable {
+struct DesktopChatWindow: @unchecked Sendable {
     let element: AXUIElement
 
     private static let names = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXChildrenAttribute, kAXValueAttribute]
@@ -254,10 +256,24 @@ final class ChatWatch {
     static let shared = ChatWatch()
     private static let log = Logger(subsystem: "local.jarvis.app", category: "chat-watch")
     private static let limit: Duration = .seconds(45 * 60)
-    private struct Tracking { let id: UUID; let task: Task<Void, Never>; let what: AgentAlert.Ongoing; var answering = false }
+    private struct Tracking { let id: UUID; let task: Task<Void, Never>; let what: AgentAlert.Ongoing; var answering = false, chat = "" }
     private var tracking: [ChatSurface: Tracking] = [:]
 
+    /// A message is about to be sent, or its answer isn't finished.
+    var isTracking: Bool { !tracking.isEmpty }
     var ongoing: [AgentAlert.Ongoing] { tracking.values.filter(\.answering).map(\.what) }
+    /// The window title of the chat whose answer is being followed in this app.
+    func followed(in surface: ChatSurface) -> String? { tracking[surface].flatMap { $0.answering ? $0.chat : nil } }
+
+    /// Whether the open chat of this app is a new one: nobody has said anything in it. False also if that can't be told.
+    func isNewChat(in app: NSRunningApplication) async -> Bool {
+        guard ChatSurface.allCases.contains(where: { $0.bundleIDs.contains(app.bundleIdentifier ?? "") }),
+              let window = AX.element(AX.app(app.processIdentifier, timeout: AX.messagingTimeout), kAXFocusedWindowAttribute) else { return false }
+        AXUIElementSetMessagingTimeout(window, 0.5)
+        let target = DesktopChatWindow(element: window)
+        guard let seen = await Task.detached(priority: .utility, operation: { target.sample() }).value else { return false }
+        return seen.turns.isEmpty && seen.responseControls == 0 && !seen.generating
+    }
 
     enum Start: Equatable { case fresh, keepCurrent, refuse(String) }
 
@@ -337,7 +353,10 @@ final class ChatWatch {
                 }
                 lastRead = .now
                 let next = progress.check(sample, at: started.duration(to: .now))
-                if progress.sawGeneration, tracking[surface]?.id == id { tracking[surface]?.answering = true }
+                if progress.sawGeneration, tracking[surface]?.id == id {
+                    if tracking[surface]?.answering == false || sample.generating && !progress.isElsewhere { tracking[surface]?.chat = sample.conversation }
+                    tracking[surface]?.answering = true
+                }
                 if next != .pending {
                     // Never the chat's title or text.
                     Self.log.notice("\(surface.rawValue, privacy: .public): \(String(describing: next), privacy: .public), saw it answering: \(progress.sawGeneration), reply controls \(baseline.responseControls) then \(sample.responseControls)")

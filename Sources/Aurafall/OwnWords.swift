@@ -241,23 +241,38 @@ final class OwnWords {
 
     // One utterance only. Reuse transcription when all the added samples are
     // below the noise floor. Even a single possible consonant triggers a new read.
-    private var prior: (audio: [Float], text: String)?
+    private var prior: (audio: [Float], text: String, isWhole: Bool)?
     static func unchanged(_ before: [Float], _ after: [Float]) -> Bool {
         !before.isEmpty && after.count >= before.count && after.count - before.count <= 8000 &&
             after.dropFirst(before.count).allSatisfy { abs($0) < 0.0001 } &&
             after.prefix(before.count).elementsEqual(before)
     }
-    private func transcript(_ samples: [Float]) async -> String? {
-        if let prior, Self.unchanged(prior.audio, samples) {
+    private func transcript(_ samples: [Float], isHasty: Bool) async -> String? {
+        if let prior, prior.isWhole || isHasty, Self.unchanged(prior.audio, samples) {
             Performance.trace.emitEvent("ReusedTranscript")
             return prior.text
         }
         let end = Performance.span("Transcription")
         defer { end() }
-        let result = await Dictation.shared.transcribe(samples)
-        if let result, !Task.isCancelled { prior = (samples, result) }
+        let listens = ChineseSpeech.shared.isListening
+        // Both at once. In a hurry, Mandarin is only looked at if it was spoken last or the first one wrote Chinese, so English is as quick as ever.
+        let early = listens && (!isHasty || Self.wasMandarin) ? Task { try? await ChineseSpeech.hear(samples) } : nil
+        let english = await Self.english(samples)
+        // Nor does "scroll down" wait for it.
+        guard listens, early != nil || LanguageGuess.isChinese(english ?? ""), !Session.shared.isInstant(english ?? "") || LanguageGuess.isChinese(english ?? "") else {
+            early?.cancel()
+            if let english, !Task.isCancelled { prior = (samples, english, !listens || !isHasty) }
+            return english
+        }
+        let heard = if let early { await early.value } else { try? await ChineseSpeech.hear(samples) }
+        let mandarin = heard.flatMap { LanguageGuess.mandarin($0, unlike: english) }, result = mandarin ?? english
+        if result != nil, !Task.isCancelled { Self.wasMandarin = mandarin != nil }
+        if let result, !Task.isCancelled { prior = (samples, result, true) }
         return result
     }
+    /// Whoever speaks it probably goes on in it.
+    static var wasMandarin = false
+    static var english: ([Float]) async -> String? = { await Dictation.shared.transcribe($0) }   // tests put their own in its place
 
     /// What was said and by whom, without what everybody else says. "Stop" counts from anyone, so if nobody counts it is their words.
     func words(in said: [Float], by hear: @escaping ([Float]) async throws -> String?) async throws -> (text: String?, who: VoiceCheck.Verdict) {
@@ -268,8 +283,9 @@ final class OwnWords {
         if isCut || own.shares.count > 1, !own.shares.isEmpty { return (try await own.words(by: hear), own.who) }
         return (isFirst ? try await all : try await hear(said), own.who)
     }
-    func words(in said: [Float]) async -> (text: String?, who: VoiceCheck.Verdict) {
-        do { return try await words(in: said) { await self.transcript($0) } } catch { return (nil, .off) }   // it never throws
+    /// `isHasty`: only the first look, and another one follows.
+    func words(in said: [Float], isHasty: Bool = false) async -> (text: String?, who: VoiceCheck.Verdict) {
+        do { return try await words(in: said) { await self.transcript($0, isHasty: isHasty) } } catch { return (nil, .off) }   // it never throws
     }
 }
 

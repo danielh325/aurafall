@@ -24,48 +24,97 @@ struct PhoneAnswer {
     }
 }
 
-/// One connection carries one request, or one stream of events.
+/// What brings a request here and takes its answer back.
 @MainActor
-final class PhoneConnection {
-    var phone: UUID?
-    var isSending: Bool { sending > 0 }
-    private var sending = 0
+protocol PhoneWire: AnyObject {
+    /// nil once the other side has finished or gone.
+    func receive() async -> Data?
+    /// The last thing can only follow what is part of the same answer.
+    func send(_ data: Data, isLast: Bool, isAnswer: Bool) async
+    func close()
+    /// Anything else to the same phone goes first.
+    func stepBack() async
+}
+extension PhoneWire { func stepBack() async {} }
+
+/// From Tailscale, or a test.
+@MainActor
+private final class LocalWire: PhoneWire {
     private let conn: NWConnection
-    private var closing: Task<Void, Never>?
 
     init(_ conn: NWConnection) {
         self.conn = conn
         conn.start(queue: .main)
     }
 
-    /// Ends the connection if it is still there after this long; each new deadline replaces the last one.
-    func close(after seconds: TimeInterval?) {
-        closing?.cancel()
-        closing = seconds.map { seconds in Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { close() } } }
-    }
-    func close() { closing?.cancel(); conn.cancel() }
-
-    /// nil once the other side has finished or gone.
     func receive() async -> Data? {
         await withCheckedContinuation { c in
             conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { data, _, _, _ in c.resume(returning: data?.isEmpty == false ? data : nil) }
         }
     }
 
-    func send(_ data: Data, isLast: Bool = false) async {
-        sending += 1
+    func send(_ data: Data, isLast: Bool, isAnswer: Bool) async {
         await withCheckedContinuation { c in
-            conn.send(content: data, contentContext: isLast ? .finalMessage : .defaultMessage, isComplete: isLast, completion: .contentProcessed { _ in c.resume() })
+            conn.send(content: data, contentContext: isLast || isAnswer ? .finalMessage : .defaultMessage, isComplete: isLast, completion: .contentProcessed { _ in c.resume() })
         }
+    }
+
+    func close() { conn.cancel() }
+}
+
+/// One connection carries one request, or one stream of events.
+@MainActor
+final class PhoneConnection {
+    var phone: UUID?
+    /// The key of the phone at the other end, proven by the encryption, if it came by `DirectLink`.
+    let device: String?
+    var isSending: Bool { sending > 0 }
+    private var sending = 0
+    private let wire: PhoneWire
+    private var closing: Task<Void, Never>?
+
+    init(_ wire: PhoneWire, device: String? = nil) { (self.wire, self.device) = (wire, device) }
+
+    /// Ends the connection if it is still there after this long; each new deadline replaces the last one.
+    func close(after seconds: TimeInterval?) {
+        closing?.cancel()
+        closing = seconds.map { seconds in Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { close() } } }
+    }
+    func close() { closing?.cancel(); wire.close() }
+
+    /// nil once the other side has finished or gone.
+    func receive() async -> Data? { await wire.receive() }
+
+    func send(_ data: Data, isLast: Bool = false, isAnswer: Bool = false) async {
+        sending += 1
+        await wire.send(data, isLast: isLast, isAnswer: isAnswer)
         sending -= 1
     }
 
     /// Answers, then lets the other side finish: closing while it still sends would throw the answer away.
-    func finish(_ answer: PhoneAnswer, linger: TimeInterval) async {
-        await send(answer.head() + answer.body, isLast: true)
+    func finish(_ answer: PhoneAnswer, linger: TimeInterval) async { await finish(sending: answer.head() + answer.body, linger: linger) }
+    private func finish(sending last: Data, linger: TimeInterval) async {
+        await send(last, isLast: true)
         close(after: linger)
         while await receive() != nil {}
         close()
+    }
+
+    /// Sends an answer piece by piece, as it is being made.
+    func pour(_ type: String, linger: TimeInterval, _ next: () async -> Data?) async {
+        await send(PhoneAnswer(type: type).head(isStream: true), isAnswer: true)
+        while let piece = await next() { await send(piece, isAnswer: true) }
+        await finish(sending: Data(), linger: linger)
+    }
+
+    /// For an answer that goes on while the phone reports back. `begin` sends the rest of it and returns when it is over.
+    func converse(_ type: String, linger: TimeInterval, _ begin: () async -> Void) async {
+        close(after: nil)
+        await wire.stepBack()
+        await send(PhoneAnswer(type: type).head(isStream: true), isAnswer: true)
+        await begin()
+        await send(Data(), isLast: true)
+        close(after: linger)
     }
 
     /// Stays until the phone leaves or is thrown out.
@@ -78,7 +127,7 @@ final class PhoneConnection {
     }
 }
 
-/// HTTP on 127.0.0.1 only, where `tailscale serve` hands over what arrives for this Mac. Knows about sizes, deadlines and connections; what is allowed and what
+/// HTTP on 127.0.0.1 only, where `tailscale serve` hands over what arrives for this Mac, and by `DirectLink`. Knows about sizes, deadlines and connections; what is allowed and what
 /// it means is up to `PhoneLink`.
 @MainActor
 final class PhoneServer {
@@ -114,7 +163,8 @@ final class PhoneServer {
         listener.newConnectionHandler = { [weak self, weak listener] conn in
             MainActor.assumeIsolated {
                 guard let self, let listener, self.listener === listener else { return conn.cancel() }
-                self.accept(conn)
+                guard self.listener != nil, self.connections.count < Self.maxConnections else { return conn.cancel() }
+                Task { await self.serve(LocalWire(conn)) }
             }
         }
         try await withCheckedThrowingContinuation { continuation in
@@ -154,15 +204,14 @@ final class PhoneServer {
     /// Ends everything a phone still has open.
     func drop(_ phone: UUID) { connections.filter { $0.phone == phone }.forEach { $0.close() } }
 
-    private func accept(_ conn: NWConnection) {
-        guard listener != nil, connections.count < Self.maxConnections else { return conn.cancel() }
-        let connection = PhoneConnection(conn)
+    /// Answers the one request on this wire.
+    func serve(_ wire: PhoneWire, from device: String? = nil) async {
+        guard listener != nil, connections.count < Self.maxConnections else { return wire.close() }
+        let connection = PhoneConnection(wire, device: device)
         connections.append(connection)
-        Task {
-            await serve(connection)
-            connection.close()
-            connections.removeAll { $0 === connection }
-        }
+        await serve(connection)
+        connection.close()
+        connections.removeAll { $0 === connection }
     }
 
     private func serve(_ connection: PhoneConnection) async {

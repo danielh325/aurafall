@@ -65,6 +65,19 @@ final class ScreenWatch: ObservableObject {
         return picture
     }
 
+    /// Whether a view may go on that gets a video, asked again and again while it does.
+    func mayStay(_ view: String, _ phone: UUID, _ name: String) -> Bool {
+        guard !ended.contains(view) else { return false }
+        stay(view, phone, name)
+        return true
+    }
+    func left(_ view: String) {
+        watching[view] = nil
+        if watching.isEmpty { leaving?.cancel(); leave() }
+    }
+    /// Where a video comes from. Tests replace it.
+    var source: () -> any VideoSource = { ScreenSource() }
+
     private func stay(_ view: String, _ phone: UUID, _ name: String) {
         watching[view] = (phone, Date() + leavesAfter)
         if watcher != name { watcher = name }

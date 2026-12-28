@@ -198,7 +198,7 @@ struct Answer {
         link.canHear = { true }
         link.hear = { _ in nil }
         link.words = { (try await $1($0), .off) }
-        link.voice = { voice ? { text in [Float](repeating: 0.1, count: text.count) } : nil }
+        link.voice = { voice ? { $1([Float](repeating: 0.1, count: $0.count)) } : nil }
         _ = await link.tailscale.connect()   // so it knows the Mac's name
         try await link.open(port: 0)
     }
@@ -401,6 +401,65 @@ extension SharedAgentTests {
         #expect(scene.requests.count == 3)
         #expect(try await scene.say("Stop.", phone.token).json["status"] as? String == "stopped")
         #expect(scene.session.phase == .idle)
+    }
+
+    @MainActor @Test func aReplyCanBeHeardWhileItIsMade() async throws {
+        let scene = try await PhoneScene(voice: true)
+        defer { scene.end() }
+        let phone = try scene.pair(), other = try scene.pair("Other")
+        struct Broken: Error {}
+        /// The next reply is made as `work` says; returns its number.
+        func reply(_ text: String, _ work: @escaping PhoneSpeech.Reader) async throws -> String {
+            scene.link.voice = { work }
+            _ = try await scene.say("make a haiku", phone.token)
+            scene.claudeReplies(text)
+            return try #require(scene.link.state(for: phone.id)["speech"] as? String)
+        }
+        /// Takes the pieces apart: the sound, and what the phone has to read itself once it is complete.
+        @Sendable nonisolated func read(_ data: Data) -> (sound: Data, rest: String?) {
+            var sound = Data(), at = data.range(of: Data("\r\n\r\n".utf8))?.upperBound ?? data.endIndex
+            while at + 5 <= data.endIndex {
+                let size = data[at + 1..<at + 5].reduce(0) { $0 << 8 | Int($1) }, piece = data[(at + 5)...].prefix(size)
+                guard piece.count == size else { break }
+                if data[at] == 0 { return (sound, String(decoding: piece, as: UTF8.self)) }
+                sound += piece
+                at += 5 + size
+            }
+            return (sound, nil)
+        }
+        let (gate, open) = AsyncStream<Void>.makeStream(), first = [Float](repeating: 0.1, count: 20_000), second = [Float](repeating: -0.2, count: 3)
+        let id = try await reply("One. Two.") { _, part in
+            part(first)
+            for await _ in gate { break }
+            part(second)
+        }
+        let client = try scene.client()
+        client.send(scene.bytes("GET", "/v1/speech/\(id)/parts", phone.token))
+        let begun = read(await client.read(for: 3) { read($0).sound.count >= 40_000 }.data)
+        #expect(begun.sound == Wave.bytes(first) && begun.rest == nil)   // before the second sentence exists
+        open.yield()
+        let all = Wave.bytes(first + second), whole = try await scene.ask("GET", "/v1/speech/\(id)", phone.token)
+        #expect(whole.body == Wave.file(all, rate: PhoneSpeech.rate))   // as before, for other apps
+        func parts(_ id: String, _ token: String, from: String? = nil) async throws -> Answer { try await scene.ask("GET", "/v1/speech/\(id)/parts", token, from.map { ["X-From": $0] } ?? [:]) }
+        func heard(_ answer: Answer) -> (sound: Data, rest: String?) { read(Data("\r\n\r\n".utf8) + answer.body) }
+        let asked = Date()
+        #expect(heard(try await parts(id, phone.token)) == (all, ""))
+        #expect(Date().timeIntervalSince(asked) < 2)   // it hangs up after the last piece
+        #expect(heard(try await parts(id, phone.token, from: "39990")) == (Data(all[39990...]), ""))   // after a break in the network
+        #expect(heard(try await parts(id, phone.token, from: "999998")) == (Data(), ""))
+        for wrong in ["-2", "1", "x"] { #expect(try await parts(id, phone.token, from: wrong).status == 400) }
+        let small = try await scene.ask("GET", "/v1/speech/\(id)/parts", phone.token, ["X-Sound": "adpcm", "X-From": "36000"]).body   // in a quarter of the space
+        let size = small[1..<5].reduce(0) { $0 << 8 | Int($1) }
+        #expect(small[0] == 2 && size < 1100 && Wave.unpack(small[5..<5 + size]).count == all.count - 36_000)
+        #expect(try await parts(id, other.token).status == 404)
+        #expect(try await parts("x", phone.token).status == 404)
+
+        // What the Mac can't say, the phone reads; what was already heard isn't said twice.
+        let silent = try await reply("Not said.") { _, _ in throw Broken() }
+        #expect(heard(try await parts(silent, phone.token)) == (Data(), "Not said."))
+        #expect(try await scene.ask("GET", "/v1/speech/\(silent)", phone.token).status == 404)
+        let cut = try await reply("Half said.") { _, part in part(second); throw Broken() }
+        #expect(heard(try await parts(cut, phone.token)) == (Wave.bytes(second), ""))
     }
 
     @MainActor @Test func theReplyGoesToThePhoneThatAsked() async throws {

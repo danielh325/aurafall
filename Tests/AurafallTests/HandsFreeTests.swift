@@ -16,15 +16,65 @@ import Testing
 }
 
 extension SharedAgentTests {
-    @MainActor @Test func oldHandsFreeRequestsAreRejected() async throws {
+    /// "Hey Jarvis" said to a phone: the Mac listens again, and answers itself if it heard it too.
+    @MainActor @Test func onlyOneAnswersToTheName() async throws {
+        let scene = try await PhoneScene(), isCalledToo = scene.link.isCalledToo
+        defer { scene.link.isCalledToo = isCalledToo; scene.end() }
+        let phone = try scene.pair(), wav = Wave.encode([Float](repeating: 0.1, count: 16_000), rate: 16_000)
+        func wake(_ words: String?, certain: Bool = false, who: VoiceCheck.Verdict = .off, macHeard: Bool = false) async throws -> String? {
+            scene.link.words = { _, _ in (words, who) }
+            scene.link.isCalledToo = { macHeard }
+            return try await scene.ask("POST", "/v1/wake", phone.token, ["Content-Type": "audio/wav"].merging(certain ? ["X-Certain": "1"] : [:]) { $1 }, wav).json["status"] as? String
+        }
+        #expect(try await wake("Hey Jarvis") == "yes")
+        #expect(try await wake("Say Jarvis.") == "yes", "a greeting is often misheard")
+        #expect(try await wake("Hey Jarvis", macHeard: true) == "mac")
+        #expect(try await wake("The jar is high") == "noName")
+        #expect(try await wake(nil) == "noName")
+        #expect(try await wake("Hey, Charles", certain: true) == "yes", "a phone that is certain is believed")
+        #expect(try await wake("Bye Jarvis", certain: true) == "noName")
+        #expect(try await wake("Hey Jarvis", who: .someoneElse, macHeard: true) == "notYou")
+        #expect(try await wake("Hey Jarvis", who: .unsure) == "yes")
+        #expect(try await scene.ask("POST", "/v1/wake", nil, ["Content-Type": "audio/wav"], wav).status == 401)
+        #expect(try await scene.ask("POST", "/v1/wake", phone.token, ["Content-Type": "audio/wav"], Data("no".utf8)).status == 415)
+        #expect(scene.requests.isEmpty)
+    }
+
+    @MainActor @Test func theMacKnowsWhetherItHeardTheNameToo() async throws {
+        let voice = Voice.shared, settings = AppSettings.shared, before = (settings.wakeByName, Voice.isScreenLocked, Away.isUserGone)
+        defer { (settings.wakeByName, Voice.isScreenLocked, Away.isUserGone) = before; voice.heardItsName(at: .distantPast) }
+        (settings.wakeByName, Voice.isScreenLocked, Away.isUserGone) = (true, { false }, { false })
+        voice.heardItsName(at: .distantPast)
+        let began = Date()
+        #expect(await !voice.isCalledToo() && Date().timeIntervalSince(began) < 0.5, "a quiet room answers at once")
+        voice.heardItsName(at: Date() - 1)
+        #expect(await voice.isCalledToo())
+        voice.heardItsName(at: Date() - 10)
+        #expect(await !voice.isCalledToo())
+        // Whoever has left the Mac, or locked it, only has the phone.
+        voice.heardItsName()
+        Voice.isScreenLocked = { true }
+        #expect(await !voice.isCalledToo())
+        (Voice.isScreenLocked, Away.isUserGone) = ({ false }, { true })
+        #expect(await !voice.isCalledToo())
+        (Away.isUserGone, settings.wakeByName) = ({ false }, false)
+        #expect(await !voice.isCalledToo())
+    }
+
+    /// A request in the same breath as the name comes with it.
+    @MainActor @Test func theNameIsNoPartOfTheRequest() async throws {
         let scene = try await PhoneScene()
         defer { scene.end() }
-        let phone = try scene.pair()
-        let wav = Wave.encode([0.1, 0.1], rate: 16_000)
-        let headers = ["X-Request-ID": UUID().uuidString, "Content-Type": "audio/wav", "X-Name-Ends": "850"]
-        let answer = try await scene.ask("POST", "/v1/say", phone.token, headers, wav)
-        #expect(answer.status == 410)
-        #expect(scene.requests.isEmpty)
+        let phone = try scene.pair(), wav = Wave.encode([Float](repeating: 0.1, count: 48_000), rate: 16_000)
+        func say(_ all: String, afterName: String = "") async throws -> String? {
+            scene.link.words = { samples, _ in (samples.count == 48_000 ? all : afterName, .off) }
+            return try await scene.ask("POST", "/v1/say", phone.token, ["X-Request-ID": UUID().uuidString, "Content-Type": "audio/wav", "X-Language": "auto", "X-Name-Ends": "1000"], wav).json["heard"] as? String
+        }
+        #expect(try await say("Hey Jarvis, write a poem about rain") == "write a poem about rain")
+        #expect(try await say("嘿假维斯写一首关于雨的诗", afterName: "写一首关于雨的诗") == "写一首关于雨的诗")
+        scene.settings.wakeName = "Nova"
+        defer { scene.settings.wakeName = WakeName.standard }
+        #expect(try await say("Hey Jarvis, write a haiku") == "write a haiku", "phones only know one name")
     }
 
     /// Anybody near a locked phone can say "Hi Jarvis", but not yes. A no is harmless.

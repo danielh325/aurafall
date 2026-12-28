@@ -316,14 +316,19 @@ final class AwayCovers {
         old.forEach { $0.close() }
     }
 
+    /// macOS tells apps under a fully black window that they are hidden, even one that isn't opaque, and many then stop drawing,
+    /// so the live view would show their old contents. Under this one they count as visible, yet on screen it is as black: 0 of 255 even over white.
+    /// 1 − 10⁻⁹ already counts as solid. The cover while the Mac locks, and the one with help, stay solid.
+    static let blackButSeeThrough = NSColor(white: 0, alpha: 0.9999)
+
     static func window(on screen: NSScreen, _ cover: Away.Cover) -> NSWindow {
         let w = KeyablePanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
         w.hidesOnDeactivate = false
         w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)))
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        w.backgroundColor = .black
-        w.isOpaque = false   // apps under an opaque window stop drawing, and screenshots would show old contents
+        w.backgroundColor = cover == .black ? blackButSeeThrough : .black
+        w.isOpaque = false   // needed for the cover above to let anything through; on its own it doesn't
         w.hasShadow = false
         w.ignoresMouseEvents = cover == .black   // Aurafall goes on clicking underneath
         w.contentView = cover == .help ? NSHostingView(rootView: AwayStuckView()) : NSView()

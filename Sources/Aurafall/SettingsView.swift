@@ -12,6 +12,7 @@ struct SettingsView: View {
             Tab("Appearance", systemImage: "paintpalette") { AppearanceSettings() }
             Tab("Phone", systemImage: "iphone") { PhoneSettings() }
             Tab("Stay awake", systemImage: "cup.and.saucer") { StayAwakeSettings() }
+            Tab("Tasks", systemImage: "clock.badge.checkmark") { TaskSettings() }
             Tab("Permissions", systemImage: "lock.shield") { ScrollView { PermissionsView().padding(20) }.settingsPage("Permissions") }
             Tab("Usage", systemImage: "chart.bar") { UsageView() }
             Tab("Backup", systemImage: "externaldrive") { Form { BackupSettings() }.settingsPage("Backup") }
@@ -35,8 +36,8 @@ struct GeneralSettings: View {
                 LoginItem()
             }
             Section("AI") {
-                ServiceSettings()
-                if settings.provider == .claude {
+                if settings.mustChooseAI { Button("Choose your AI…") { AIChoice.shared.show() } } else { ServiceSettings() }
+                if settings.provider == .claude, !settings.mustChooseAI {
                     Picker("Model", selection: $settings.speedTierRaw) {
                         ForEach(SpeedTier.allCases) { Text("\($0.rawValue) (\($0.model))").tag($0.rawValue) }
                     }
@@ -50,7 +51,7 @@ struct GeneralSettings: View {
                 LabeledContent("Mouse speed") {
                     HStack { Image(systemName: "tortoise"); Slider(value: $settings.mouseSpeed, in: 0...1); Image(systemName: "hare") }
                 }
-                LabeledContent("Pause before sending or deleting") { Stepper("\(Int(settings.confirmSeconds)) s", value: $settings.confirmSeconds, in: 2...15) }
+                LabeledContent("Pause before sending or deleting") { Stepper("\(Int(settings.confirmSeconds)) s", value: $settings.confirmSeconds, in: AppSettings.confirmRange) }
                 Toggle("Keep a recent screen frame during tasks", isOn: $settings.liveFrames)
                     .onChange(of: settings.liveFrames) { _, on in if !on { ScreenCapture.shared.stopStream() } }
             }
@@ -59,13 +60,18 @@ struct GeneralSettings: View {
                 Toggle("Listening sounds", isOn: $settings.listeningSounds)
                 Toggle("Listen for its name", isOn: $settings.wakeByName)
                     .onChange(of: settings.wakeByName) { Voice.shared.updateStandby() }
-                if settings.wakeByName { TextField("Name", text: $settings.wakeName, prompt: Text(WakeName.standard)) }
+                if settings.wakeByName {
+                    TextField("Name", text: $settings.wakeName, prompt: Text(WakeName.standard))
+                    Toggle("Say hi and bye back", isOn: $settings.greetsBack).disabled(!settings.speakReplies)
+                }
             } header: { Text("Voice") } footer: {
                 Hint("“Hi \(settings.wakeName.isEmpty ? WakeName.standard : settings.wakeName)” opens the bar, “bye” closes it.",
                      more: "The microphone stays on, so macOS shows its orange dot. Until it hears the name, nothing leaves this Mac or is kept. To be heard from further away, turn up Input volume in System Settings › Sound › Input.")
             }
+            ChineseSettings()
             SpeechSettings()
             LiveGuideSettings()
+            ChatScanSettings()
             Section {
                 TextEditor(text: $settings.customInstructions).font(.system(size: 12)).scrollContentBackground(.hidden).frame(height: 64).accessibilityLabel("Custom instructions")
             } header: { Text("Custom instructions") } footer: { Hint("Like “Use Google Docs instead of Word.” Counts from the next session on.") }
@@ -85,7 +91,7 @@ struct GeneralSettings: View {
                 TextField("Path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
             } header: { Text("Claude Code") } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Hint("Runs on your own Claude account, unless you chose another AI.")
+                    Hint("The program that runs every AI you can choose. Only Claude itself needs a Claude account.")
                     if AppName.isRenamed { Hint("Based on Aurafall by Eunchan (Daniel) Hwang, MIT License") }
                 }
             }
@@ -97,17 +103,20 @@ struct GeneralSettings: View {
 /// Which AI answers, and the key for it if it isn't Claude.
 struct ServiceSettings: View {
     @EnvironmentObject var settings: AppSettings
+    var hasPicker = true   // the window after the setup has its own
     @State private var key = ""
     @State private var hasKey = false
     @State private var canMoveKey = false
     @State private var problem: String?
 
     var body: some View {
-        Picker("Service", selection: $settings.providerRaw) {
-            ForEach(Provider.allCases) { Text($0.rawValue).tag($0.rawValue) }
+        if hasPicker {
+            Picker("Service", selection: $settings.providerRaw) {
+                ForEach(Provider.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            .onChange(of: settings.providerRaw) { refresh(); Agent.shared.restartWhenIdle() }
+            .onAppear(perform: refresh)
         }
-        .onChange(of: settings.providerRaw) { refresh(); Agent.shared.restartWhenIdle() }
-        .onAppear(perform: refresh)
         if settings.provider == .other {
             TextField("Address", text: $settings.serviceAddress, prompt: Text(verbatim: "http://localhost:11434"))
                 .onChange(of: settings.serviceAddress) { refresh() }
@@ -119,6 +128,7 @@ struct ServiceSettings: View {
                 SecureField("API key", text: $key, prompt: Text(hasKey ? "Saved" : settings.service?.isLocal == true ? "Not needed" : "Paste it here")).onSubmit(save)
                 Button(key.isEmpty && hasKey ? "Remove" : "Save", action: save).disabled(!canSave)
             }
+            .onAppear(perform: checkKeys)
             if canMoveKey, key.isEmpty, let service = settings.service, let legacy = service.legacyKey {
                 Hint("An older key was saved for \(legacy.account). Move it only if it belongs to \(service.url.absoluteString).")
                 Button("Move saved key to this address") {
@@ -170,10 +180,33 @@ struct ServiceSettings: View {
     }
 }
 
+struct ChatScanSettings: View {
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        Section {
+            Toggle("Tell me when any AI chat finishes", isOn: $settings.watchChats)
+                .onChange(of: settings.watchChats) { ChatScan.shared.applySetting() }
+            if settings.watchChats {
+                ForEach(ChatApp.allCases) { app in
+                    Toggle(app.name, isOn: Binding { settings.watchedChatApps.contains(app) } set: { on in
+                        if on { settings.watchedChatApps.insert(app) } else { settings.watchedChatApps.remove(app) }
+                        ChatScan.shared.applySetting()
+                    })
+                }
+            }
+        } header: { Text("Chat alerts") } footer: {
+            Hint("Also for chats you started yourself, not only those \(AppName.current) sent.",
+                 more: "Every 5 seconds it looks which chats are at work and which are done. You hear nothing about a chat you are looking at. If you are away, your phone tells you.\n\nOnly titles and states are read. They stay on this Mac, unless your phone is told. In ChatGPT it can only follow the chat that is open.")
+        }
+    }
+}
+
 struct SpeechSettings: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject private var natural = NaturalVoice.shared
     @State private var voices = Speaker.voices()
+    @State private var mandarin = ChineseVoice.voices()
 
     var body: some View {
         Section("Spoken replies") {
@@ -184,8 +217,25 @@ struct SpeechSettings: View {
                 ForEach(voices, id: \.identifier) { Text(Speaker.label($0)).tag($0.identifier) }
             }
             .disabled(!settings.speakReplies)
-            Button("Play a sample") { Speaker.shared.say("I replied to Sam and moved the meeting to three thirty.", here: true) }
-                .disabled(!settings.speakReplies)
+            Picker("Mandarin voice", selection: $settings.mandarinVoiceID) {
+                ForEach(NaturalVoice.mandarinVoices, id: \.id) { Text("\($0.name) (natural)").tag($0.id == NaturalVoice.mandarinVoices[0].id ? "" : $0.id) }
+                Divider()
+                ForEach(mandarin, id: \.identifier) { Text(ChineseVoice.label($0)).tag($0.identifier) }
+            }
+            .disabled(!settings.speakReplies)
+            LabeledContent("Speed") {
+                HStack {
+                    Slider(value: $settings.speechSpeed, in: Tempo.range, step: 0.1) { Text("Speed") }.labelsHidden()
+                    Text(Tempo.label(settings.speechSpeed)).monospacedDigit().foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+                }
+            }
+            .disabled(!settings.speakReplies)
+            HStack {
+                Button("Play a sample") { Speaker.shared.say("I replied to Sam and moved the meeting to three thirty.", here: true) }
+                if !mandarin.isEmpty { Button("In Mandarin") { Speaker.shared.say(ChineseVoice.sample, here: true) }.accessibilityLabel("Play a sample in Mandarin") }
+            }
+            .disabled(!settings.speakReplies)
+            if !settings.understandChinese, NaturalVoice.mandarinID(chosen: settings.mandarinVoiceID) != nil { Hint("The natural Mandarin voice comes with “Understand Chinese”. Until then it's the Mac's voice.") }
             if natural.state == .loading {
                 Hint("Getting the natural voice (150 MB, once). Until then it's the Mac's voice.")
             } else if natural.state == .failed {
@@ -197,7 +247,8 @@ struct SpeechSettings: View {
         }
         .onChange(of: settings.speakReplies) { Speaker.shared.warmUp() }
         .onChange(of: settings.voiceID) { Speaker.shared.warmUp() }
-        .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in voices = Speaker.voices() }
+        .onChange(of: settings.mandarinVoiceID) { Speaker.shared.warmUp() }
+        .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in (voices, mandarin) = (Speaker.voices(), ChineseVoice.voices()) }
     }
 }
 
@@ -269,8 +320,6 @@ struct PermissionsView: View {
                 request: { PermissionGuide.shared.start(.accessibility) }, pane: nil)
             row("Microphone & Speech (optional)", "To talk to it.", Permissions.voice,
                 request: { Task { _ = await Voice.requestAuthorization() } }, pane: "Privacy_Microphone")
-            row("Claude Code", "Installed and signed in.", ClaudeLocator.find() != nil,
-                request: nil, pane: nil)
         }
         .id(tick)
         .onReceive(timer) { _ in tick += 1 }
@@ -333,9 +382,13 @@ struct OnboardingView: View {
             Text("Ask in words or voice and \(AppName.current) uses your Mac for you: it sees the screen, clicks, types, and shows you where things are.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 420)
             PermissionsView()
+            ChineseQuestion()
             Text("Press \(settings.shortcut.rawValue) anywhere to summon the bar. Press it again, hit Esc twice, or say “stop” to stop. Move your mouse to take over at any time.")
                 .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 440)
-            Button("Get started") { settings.onboarded = true; onDone() }
+            Button("Continue") {
+                settings.onboarded = true
+                onDone()
+            }
                 .buttonStyle(.glassProminent).controlSize(.large)
         }
         .padding(32)

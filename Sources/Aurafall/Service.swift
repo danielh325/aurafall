@@ -13,6 +13,15 @@ enum Provider: String, CaseIterable, Identifiable {
         case .claude, .other: nil
         }
     }
+
+    /// What the user has to have for it.
+    var needs: String {
+        switch self {
+        case .claude: "With your Claude plan. No API key."
+        case .deepseek, .kimi: "With an API key. You pay \(rawValue) for what you use."
+        case .other: "Another service that works like Anthropic's, or a model on this Mac."
+        }
+    }
 }
 
 /// An AI service used instead of Claude.
@@ -82,6 +91,7 @@ extension AppSettings {
 
     /// The environment for every `claude` Aurafall starts. Never falls back to Claude when another service was chosen.
     func claudeEnvironment() throws -> [String: String] {
+        guard !mustChooseAI else { throw ToolError.failed(Self.noServiceChosen) }
         guard provider != .claude else { return Agent.cliEnvironment }
         guard let service else { throw ToolError.failed(Self.serviceIncomplete) }
         let key = service.key
@@ -89,6 +99,8 @@ extension AppSettings {
         return service.environment(from: Agent.cliEnvironment, key: key)
     }
 
+    nonisolated static let noServiceChosen = "Choose an AI first. The window for it is on your Mac."
+    nonisolated static let engineMissing = "Claude Code isn't installed on your Mac. It runs every AI you can choose. You can install it from the window on your Mac."
     nonisolated static let serviceIncomplete = "The AI service you chose isn't set up yet. Add its key in Settings › General on your Mac."
     nonisolated static let serviceUnreachable = "I can't reach the AI service you chose. Check your internet connection, then ask again."
 }

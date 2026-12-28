@@ -1,44 +1,108 @@
 import AVFoundation
 import FluidAudio
 
-/// Kokoro, a natural-sounding voice that runs on this Mac. The model (about 150 MB) downloads once; no text is sent anywhere.
+/// Kokoro, a natural-sounding voice that runs on this Mac. The model (about 150 MB, and 240 MB for Mandarin) downloads once; no text is sent anywhere.
 @MainActor
 final class NaturalVoice: ObservableObject {
-    static let shared = NaturalVoice()
+    static let shared = NaturalVoice(isMandarin: false), mandarin = NaturalVoice(isMandarin: true)
     enum State: Equatable { case idle, loading, ready, failed }
 
     nonisolated static let voices = [(id: "af_heart", name: "Heart"), (id: "af_bella", name: "Bella"), (id: "am_michael", name: "Michael")]
+    nonisolated static let mandarinVoices = [(id: "zf_001", name: "Female"), (id: "zm_010", name: "Male")]
 
     @Published private(set) var state = State.idle
     // The folded generator is beta and adds about 550 MB for a few hundredths of a second.
-    private let model = KokoroAneManager(directory: Agent.workDir.appendingPathComponent("Voice"), version: .v3, foldedGenerator: false)
+    private let model: KokoroAneManager, isMandarin: Bool
+
+    private init(isMandarin: Bool) {
+        self.isMandarin = isMandarin
+        model = KokoroAneManager(variant: isMandarin ? .mandarin : .english, directory: Agent.workDir.appendingPathComponent("Voice"), version: .v3, foldedGenerator: false)
+    }
 
     /// The Kokoro voice for a saved choice; nil means the user picked one of the Mac's own voices.
     nonisolated static func id(chosen: String) -> String? {
         chosen.isEmpty ? voices[0].id : voices.first { $0.id == chosen }?.id
     }
 
+    /// The same for Mandarin.
+    nonisolated static func mandarinID(chosen: String) -> String? {
+        chosen.isEmpty ? mandarinVoices[0].id : mandarinVoices.first { $0.id == chosen }?.id
+    }
+
+    /// Gets the Mandarin voice for those who speak it, and frees its memory for those who don't any more.
+    static func updateMandarin() {
+        let settings = AppSettings.shared
+        if settings.understandChinese, mandarinID(chosen: settings.mandarinVoiceID) != nil {
+            if settings.speakReplies || settings.phoneLink { Task { await mandarin.load() } }
+        } else if mandarin.state == .ready {
+            mandarin.state = .idle
+            Task { await mandarin.model.cleanup() }
+        }
+    }
+
     func load() async {
         guard state == .idle || state == .failed else { return }
         state = .loading
         do {
-            try await model.initialize(preloadVoices: Set(Self.voices.map(\.id)), prewarm: .stages)
+            try await model.initialize(preloadVoices: Set((isMandarin ? Self.mandarinVoices : Self.voices).map(\.id)), prewarm: .stages)
+            if isMandarin { _ = try await model.englishPhonemes(for: "Ready") }   // for the names in it
             state = .ready
         } catch {
-            NSLog("Aurafall voice: Kokoro unavailable, using the Mac's voice: \(error)")
+            NSLog("Aurafall voice: Kokoro\(isMandarin ? " for Mandarin" : "") unavailable, using the Mac's voice: \(error)")
             state = .failed
         }
     }
 
-    func synthesize(_ text: String, voice: String) -> AsyncThrowingStream<KokoroAneSynthesisResult, Error> {
-        model.synthesizeStreaming(text: text, voice: voice)
+    /// The sound of each sentence as soon as it is ready. Kokoro could talk faster itself, but from 1.5 on it swallows words.
+    func synthesize(_ text: String, voice: String, speed: Double? = nil) -> AsyncThrowingStream<[Float], Error> {
+        let parts = sentences(of: text, voice: voice), speed = speed ?? AppSettings.shared.speechSpeed
+        return AsyncThrowingStream { sink in
+            let work = Task {
+                do {
+                    for try await part in parts {
+                        let sound = Self.withoutLead(part)
+                        sink.yield(try await Task.detached { try Tempo.change(sound, by: speed, rate: KokoroAneConstants.sampleRate) }.value)
+                    }
+                    sink.finish()
+                } catch { sink.finish(throwing: error) }
+            }
+            sink.onTermination = { _ in work.cancel() }
+        }
     }
 
+    /// As Kokoro makes them.
+    private func sentences(of text: String, voice: String) -> AsyncThrowingStream<[Float], Error> {
+        let model = model, isMandarin = isMandarin
+        return AsyncThrowingStream { sink in
+            let work = Task {
+                do {
+                    if isMandarin {
+                        for piece in MixedText.pieces(of: text) {
+                            let sounds = try await MixedText.sounds(of: piece, mandarin: { try await model.phonemes(for: $0) }, english: { try await model.englishPhonemes(for: $0) })
+                            try Task.checkCancellation()
+                            sink.yield(try await model.synthesizeFromPhonemesDetailed(sounds, voice: voice).samples)
+                        }
+                    } else {
+                        for try await part in model.synthesizeStreaming(text: text, voice: voice) { sink.yield(part.samples) }
+                    }
+                    sink.finish()
+                } catch { sink.finish(throwing: error) }
+            }
+            sink.onTermination = { _ in work.cancel() }
+        }
+    }
+
+    /// Kokoro begins every text with up to 0.4 s of silence, for which the user would only wait.
+    nonisolated static func withoutLead(_ samples: [Float]) -> [Float] {
+        Array(samples.dropFirst(max(0, (samples.firstIndex { abs($0) > audible } ?? 0) - KokoroAneConstants.sampleRate / 30)))
+    }
+    private nonisolated static let audible: Float = 0.01
+
     /// Plays each sentence as soon as it is ready and returns once the last has been heard, or at once if cancelled.
-    func play(_ text: String, voice: String, volume: Float = 1) async throws {
+    func play(_ script: Script, voice: String, volume: Float = 1) async throws {
         var heard = 0
         for _ in 0..<Self.maxOutputs {
-            guard let more = try await playOnCurrentOutput(text, voice: voice, volume: volume, skipping: heard) else { return }
+            guard let more = try await playOnCurrentOutput(script, voice: voice, volume: volume, skipping: heard) else { return }
             heard += more
             try await Task.sleep(for: Speaker.deviceSettles)
         }
@@ -47,7 +111,7 @@ final class NaturalVoice: ObservableObject {
     private static let maxOutputs = 4
 
     /// Returns nil when all has been heard. If the output changes meanwhile, such as AirPods connecting, returns how many sentences were heard.
-    private func playOnCurrentOutput(_ text: String, voice: String, volume: Float, skipping: Int) async throws -> Int? {
+    private func playOnCurrentOutput(_ script: Script, voice: String, volume: Float, skipping: Int) async throws -> Int? {
         // A new engine each time always follows the current output.
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()
         let format = AVAudioFormat(standardFormatWithSampleRate: Double(KokoroAneConstants.sampleRate), channels: 1)!
@@ -67,16 +131,21 @@ final class NaturalVoice: ObservableObject {
         }
         player.play()
 
-        var parts = 0, scheduled = 0, heard = 0
-        for try await part in synthesize(text, voice: voice) {
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part.samples.count)), !part.samples.isEmpty else { continue }
-            parts += 1
-            guard parts > skipping else { continue }
-            buffer.frameLength = buffer.frameCapacity
-            buffer.floatChannelData![0].update(from: part.samples, count: part.samples.count)
-            // Asking the engine anything in here would freeze the app when the reply is stopped: `player.stop()` waits for this, and this for the engine.
-            player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in signal.yield() }
-            scheduled += 1
+        var texts = 0, parts = 0, scheduled = 0, heard = 0
+        while let text = await script.part(texts) {
+            try Task.checkCancellation()
+            texts += 1
+            for try await sound in script.isBrief ? synthesize(text, voice: voice, speed: 1) : synthesize(text, voice: voice) {
+                let part = script.isBrief ? Array(Self.withoutLead(sound.reversed()).reversed()) : sound
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part.count)), !part.isEmpty else { continue }
+                parts += 1
+                guard parts > skipping else { continue }
+                buffer.frameLength = buffer.frameCapacity
+                buffer.floatChannelData![0].update(from: part, count: part.count)
+                // Asking the engine anything in here would freeze the app when the reply is stopped: `player.stop()` waits for this, and this for the engine.
+                player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in signal.yield() }
+                scheduled += 1
+            }
         }
         guard scheduled > 0 else { return nil }
         return try await withTaskCancellationHandler {

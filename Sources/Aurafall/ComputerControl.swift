@@ -91,6 +91,7 @@ final class ComputerControl {
         let startGeneration = generation
         try check(startGeneration)
         try await move(to: p)
+        await BarController.shared.stepAside(from: CGRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2))
         try check(startGeneration)
         let (down, up): (CGEventType, CGEventType) = button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
         for n in 1...count {
@@ -106,6 +107,8 @@ final class ComputerControl {
         let startGeneration = generation
         try check(startGeneration)
         try await move(to: a)
+        await BarController.shared.stepAside(from: CGRect(x: min(a.x, b.x) - 1, y: min(a.y, b.y) - 1, width: abs(a.x - b.x) + 2, height: abs(a.y - b.y) + 2), for: 1.5)
+        try check(startGeneration)
         post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: a, mouseButton: .left))
         var last = a
         defer { post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: last, mouseButton: .left)) }
@@ -125,6 +128,7 @@ final class ComputerControl {
         let startGeneration = generation
         try check(startGeneration)
         try await move(to: p)
+        await BarController.shared.stepAside(from: CGRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2))
         // Positive dy scrolls content down (wheel moves toward the user).
         try check(startGeneration)
         post(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0))
@@ -172,6 +176,7 @@ final class ComputerControl {
             for keyDown in [true, false] {
                 let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown)
                 e?.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+                e?.flags = []   // or a ⌘ from the last shortcut, or one held at the Mac, would turn the text into a command
                 post(e)
             }
             if !remaining.isEmpty { try await Task.sleep(for: spacing) }

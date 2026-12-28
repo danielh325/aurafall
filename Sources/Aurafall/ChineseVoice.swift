@@ -1,11 +1,11 @@
 import AVFoundation
 
-/// Chinese replies as sound, all in one of the Mac's own voices: Kokoro's Mandarin voices garble English names ("GitHub" comes out as "yi tu").
+/// Chinese replies in one of the Mac's own voices: if the user chose one, and until `NaturalVoice.mandarin` is there.
 enum ChineseVoice {
     static let rate = 24_000
 
     /// What reads Chinese replies for a phone, or nil if no Chinese voice is installed: then the phone does.
-    static func reader() -> ((String) async throws -> [Float])? { reader(macVoice) }
+    @MainActor static func reader() -> ((String) async throws -> [Float])? { reader(macVoice) }
     private static func reader(_ voice: AVSpeechSynthesisVoice?) -> ((String) async throws -> [Float])? { voice.map { voice in { try await render($0, voice) } } }
 
     /// The phone has its own speech engine. If the Mac voice stalls, stop
@@ -43,14 +43,32 @@ enum ChineseVoice {
         }
     }
 
-    /// Tingting, which comes with macOS, else the best Mandarin voice installed.
-    static let macVoice = best(["zh-CN"], "Tingting")
-    private static func best(_ languages: [String], _ name: String) -> AVSpeechSynthesisVoice? {
-        AVSpeechSynthesisVoice.speechVoices()
-            .filter { languages.contains($0.language) && !$0.voiceTraits.contains(.isNoveltyVoice) && AVSpeechSynthesisVoice(identifier: $0.identifier) != nil }
-            .max { rank($0, name) < rank($1, name) }
+    /// The one chosen in Settings. Otherwise, or once that is gone from this Mac, or while the natural one isn't ready: Tingting, which comes with macOS, else the best Mandarin voice installed.
+    @MainActor static var macVoice: AVSpeechSynthesisVoice? {
+        let id = AppSettings.shared.mandarinVoiceID
+        return (id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id)) ?? standard
     }
-    private static func rank(_ voice: AVSpeechSynthesisVoice, _ name: String) -> Int { voice.quality.rawValue + (voice.identifier.contains(name) ? 10 : 0) }
+    private static let standard = voices().first
+
+    /// Mandarin voices apps may use, the standard one first. Those from Taiwan only if they don't just repeat one from the mainland.
+    static func voices() -> [AVSpeechSynthesisVoice] {
+        let all = AVSpeechSynthesisVoice.speechVoices().filter { ["zh-CN", "zh-TW"].contains($0.language) && !$0.voiceTraits.contains(.isNoveltyVoice) && AVSpeechSynthesisVoice(identifier: $0.identifier) != nil }
+        let mainland = Set(all.filter { $0.language == "zh-CN" }.map(\.name))
+        return all.filter { $0.language == "zh-CN" || !mainland.contains($0.name) }.sorted { (rank($0), $1.name) > (rank($1), $0.name) }
+    }
+    private static func rank(_ voice: AVSpeechSynthesisVoice) -> Int {
+        voice.quality.rawValue * 2 + (voice.identifier.contains("Tingting") ? 40 : 0) + (voice.language == "zh-CN" ? 20 : 0) + (voice.identifier.contains(".eloquence.") ? 0 : 1)
+    }
+    static func label(_ voice: AVSpeechSynthesisVoice) -> String {
+        let more = [voice.language == "zh-TW" ? "Taiwan" : nil, voice.quality == .premium ? "premium" : voice.quality == .enhanced ? "enhanced" : nil].compactMap { $0 }
+        return voice.name + (more.isEmpty ? "" : " (\(more.joined(separator: ", ")))")
+    }
+    static let sample = "我给小王回了消息，把会议改到了三点半。GitHub 上有一个新的 pull request。"
+    /// Of any choice in Settings.
+    static func name(of id: String) -> String {
+        if let natural = NaturalVoice.mandarinID(chosen: id) { return NaturalVoice.mandarinVoices.first { $0.id == natural }!.name + " (natural)" }
+        return voices().first { $0.identifier == id }.map(label) ?? id
+    }
 
     private static let patience: Duration = .seconds(6), lastPartsTake: Duration = .milliseconds(200)
 
@@ -83,7 +101,7 @@ enum ChineseVoice {
         try Task.checkCancellation()
         if !isWhole || samples.isEmpty {
             synthesizer.stopSpeaking(at: .immediate)
-            return try await systemReader(text)
+            return try await systemReader(text, voice.name)
         }
         // All at once: changing the rate piece by piece would click at every seam.
         guard isWhole, let all = ChineseSpeech.buffer(samples, rate: voiceRate), let out = Dictation.convert(all, to: AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1)!),
@@ -93,7 +111,7 @@ enum ChineseVoice {
 
     /// Some Mac voices are listed but never deliver AVSpeech buffers. Feed text
     /// through stdin, keep the temporary audio private and bound the fallback.
-    static func systemReader(_ text: String) async throws -> [Float] {
+    static func systemReader(_ text: String, _ name: String = "Tingting") async throws -> [Float] {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -101,7 +119,7 @@ enum ChineseVoice {
         let url = folder.appendingPathComponent("voice.aiff")
         let process = Process(), input = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        process.arguments = ["-v", "Tingting", "-o", url.path]
+        process.arguments = ["-v", name, "-o", url.path]
         process.standardInput = input
         process.standardError = FileHandle.nullDevice
         try process.run()

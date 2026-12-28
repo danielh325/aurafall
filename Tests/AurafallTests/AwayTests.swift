@@ -77,7 +77,7 @@ private final class PretendMacBook {
 
 @MainActor @Test func openingTheLidLocksBeforeAnythingIsVisible() async throws {
     let mac = PretendMacBook()
-    try mac.away.start(.away(minutes: 12 * 60))
+    try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true))
     #expect(mac.away.phase == .here && mac.held && mac.cover == nil && mac.word == .here)
     #expect(!mac.log.contains("hand over"))
     mac.close()
@@ -93,7 +93,7 @@ private final class PretendMacBook {
 
 @MainActor @Test func openingAtOnceLocksTooButClosingTheLidIsNoTouch() async throws {
     let mac = PretendMacBook()
-    try mac.away.start(.away(minutes: 12 * 60))
+    try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true))
     mac.close()
     mac.tell?(.touch)
     #expect(mac.away.phase == .gone)
@@ -104,7 +104,7 @@ private final class PretendMacBook {
 
 @MainActor @Test func touchesLockOnlyAfterTheUserHasLeft() async throws {
     let mac = PretendMacBook()
-    try mac.away.start(.away(minutes: 12 * 60))
+    try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true))
     for _ in 0..<60 { mac.clock += 60; mac.tell?(.touch); mac.tell?(.tick) }   // an hour of normal use
     #expect(mac.away.phase == .here && mac.cover == nil)
     mac.away.leave()
@@ -118,19 +118,41 @@ private final class PretendMacBook {
     #expect(mac.isLocked && mac.away.ended?.why == .touched && !mac.exposed)
 }
 
-@MainActor @Test func walkingOffWithTheLidOpenCountsAsLeaving() async throws {
-    let mac = PretendMacBook()
-    try mac.away.start(.away(minutes: 12 * 60))
-    mac.pass(Away.walkedOff - 1)
-    #expect(mac.away.phase == .here)
-    mac.pass(1)
-    #expect(mac.away.phase == .gone && mac.cover == .black)
+/// "Black screen when I start" means just that. The user still gets a moment to let go of the Mac or to close it.
+@MainActor @Test func aBlackScreenComesAtOnceAndThenATouchLocks() async throws {
+    for plan in [Away.Plan(minutes: 120, blackScreen: true), .away(minutes: 120)] {
+        let mac = PretendMacBook()
+        try mac.away.start(plan)
+        #expect(mac.away.phase == .gone && mac.cover == .black && mac.level == 0 && mac.word == .gone(0.7) && mac.log.contains("hand over") && mac.hearsTouches)
+        mac.clock += Away.startGrace - 0.1
+        mac.tell?(.touch)
+        #expect(mac.away.phase == .gone)
+        mac.clock += 0.2
+        mac.tell?(.touch)
+        #expect(mac.away.phase == .locking)
+        await mac.settle()
+        #expect(mac.isLocked && mac.away.ended?.why == .touched && !mac.exposed && mac.level == 0.7)
+    }
+    // Closing the lid late moves the pointer too, and a change of displays doesn't cut the first moment short.
+    let late = PretendMacBook()
+    try late.away.start(.away(minutes: 120))
+    late.tell?(.displays)
+    late.clock += Away.startGrace - 1
+    late.tell?(.touch)
+    late.clock += 60
+    late.close()
+    late.tell?(.touch)
+    #expect(late.away.phase == .gone && late.held)
+    late.pass(3600)
+    late.open()
+    await late.settle()
+    #expect(late.isLocked && late.away.ended?.why == .opened && !late.exposed)
 }
 
 @MainActor @Test(arguments: [Away.Reason.lowBattery, .tooHot, .timeUp, .slept, .locked, .lostHold, .turnedOff])
 func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throws {
     let mac = PretendMacBook()
-    try mac.away.start(.away(minutes: 12 * 60))
+    try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true))
     mac.close()
     switch why {
     case .lowBattery: (mac.charger, mac.percent) = (false, 21); mac.tell?(.power); #expect(mac.away.isOn); mac.percent = 20; mac.tell?(.power)
@@ -151,7 +173,7 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
 @MainActor @Test func someoneWhoNeverLeftIsNotLockedOut() async throws {
     for spoil in [{ $0.heat.level = 4 }, { $0.charger = false; $0.percent = nil }, { $0.watchdogDead = true }] as [(PretendMacBook) -> Void] {
         let mac = PretendMacBook()
-        try mac.away.start(.away(minutes: 12 * 60))
+        try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true))
         spoil(mac)
         mac.tell?(.tick)
         await mac.settle()
@@ -161,7 +183,7 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
 
 @MainActor @Test func aChargerChangeTakesTheHoldBackAtOnce() throws {
     let mac = PretendMacBook()
-    try mac.away.start(.away(minutes: 12 * 60))
+    try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true))
     mac.close()
     let holds = mac.log.filter { $0 == "hold" }.count
     mac.charger = false
@@ -176,7 +198,7 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
     for (closed, docked) in [(false, false), (true, false), (true, true)] {
         let mac = PretendMacBook()
         mac.locksAfter = nil
-        try mac.away.start(.away(minutes: 12 * 60))
+        try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true))
         mac.close()
         mac.docked = docked
         if closed { mac.away.end() } else { mac.open() }
@@ -190,7 +212,7 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
         for _ in 0..<500 { mac.pass(5) }   // it keeps trying, and never uncovers an unlocked Mac
         mac.tell?(.displays)
         #expect(mac.away.phase == .stuck && mac.cover == .help && !mac.exposed && mac.log.filter { $0 == "lock" }.count > 500)
-        #expect(throws: ToolError.self) { try mac.away.start(.away(minutes: 12 * 60)) }
+        #expect(throws: ToolError.self) { try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true)) }
         mac.lockByHand()   // Control-Command-Q
         mac.tell?(.locked)
         #expect(mac.away.phase == .off && mac.cover == nil && !mac.exposed && mac.away.ended?.locked == true && mac.word == nil)
@@ -206,14 +228,14 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
     for spoil in refusals {
         let mac = PretendMacBook()
         spoil(mac)
-        #expect(throws: ToolError.self) { try mac.away.start(.away(minutes: 12 * 60)) }
+        #expect(throws: ToolError.self) { try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true)) }
         #expect(mac.away.phase == .off && !mac.held && mac.word == nil && mac.tell == nil && mac.cover == nil)
     }
 }
 
 @MainActor @Test func aStandInScreenReplacesOneTheLidTookAway() async throws {
     let mac = PretendMacBook()
-    try mac.away.start(.away(minutes: 12 * 60))
+    try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true))
     mac.close()
     #expect(!mac.standIn && mac.hearsTouches)
     mac.screen = false
@@ -234,7 +256,7 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
 @MainActor @Test func aBrightnessThatCantBeSetIsNotWaitedFor() async throws {
     let mac = PretendMacBook()
     mac.brightnessWorks = false
-    try mac.away.start(.away(minutes: 12 * 60))
+    try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true))
     mac.close()
     #expect(mac.cover == .black)
     mac.open()
@@ -245,7 +267,7 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
 @MainActor @Test func atADeskAClosedLidIsNormalUse() async throws {
     let mac = PretendMacBook()
     (mac.lidClosed, mac.docked) = (true, true)
-    try mac.away.start(.away(minutes: 12 * 60))
+    try mac.away.start(.init(minutes: 12 * 60, withLidClosed: true))
     mac.tell?(.tick)
     #expect(mac.away.phase == .here && mac.cover == nil)
     mac.docked = false   // the display was unplugged, so nobody is at the desk
@@ -255,7 +277,7 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
 
     let opened = PretendMacBook()
     (opened.lidClosed, opened.docked) = (true, true)
-    try opened.away.start(.away(minutes: 12 * 60))
+    try opened.away.start(.init(minutes: 12 * 60, withLidClosed: true))
     opened.open()   // an opened lid locks, wherever the Mac is
     #expect(opened.away.phase == .locking && opened.cover == .blocking)
     await opened.settle()
@@ -263,7 +285,7 @@ func everyOtherEndingLocksAndLetsAClosedMacSleep(_ why: Away.Reason) async throw
 
     let desk = PretendMacBook()
     (desk.lidClosed, desk.docked) = (true, true)
-    try desk.away.start(.away(minutes: 12 * 60))
+    try desk.away.start(.init(minutes: 12 * 60, withLidClosed: true))
     desk.away.end()
     await desk.settle()
     #expect(desk.away.phase == .off && !desk.isLocked && desk.cover == nil && !desk.log.contains("sleep") && desk.word == nil)
@@ -620,20 +642,10 @@ private struct SeededNumbers: RandomNumberGenerator {
 @MainActor @Test func withABlackScreenAClosedLidLocksAndSleeps() async throws {
     let mac = PretendMacBook()
     try mac.away.start(.init(minutes: 120, blackScreen: true))
-    #expect(!mac.held && mac.word == .here)
-    mac.pass(Away.walkedOff)
-    #expect(mac.away.phase == .gone && mac.cover == .black)
+    #expect(!mac.held && mac.away.phase == .gone && mac.cover == .black)
     mac.close()
     await mac.settle()
     #expect(mac.isLocked && mac.away.ended?.why == .closed && !mac.exposed && mac.log.contains("sleep"))
-
-    let touched = PretendMacBook()
-    try touched.away.start(.init(minutes: 120, blackScreen: true))
-    touched.away.leave()
-    touched.clock += Away.grace
-    touched.tell?(.touch)
-    await touched.settle()
-    #expect(touched.isLocked && touched.away.ended?.why == .touched && !touched.exposed)
 }
 
 @MainActor @Test func aClosedLidGetsLessTimeInTheHeat() async throws {
@@ -668,8 +680,8 @@ private struct SeededNumbers: RandomNumberGenerator {
 @MainActor @Test func choicesCanChangeWhileItIsOn() throws {
     let mac = PretendMacBook()
     try mac.away.start(.init(minutes: 60))
-    try mac.away.start(.away(minutes: 180))
-    #expect(mac.away.plan == .away(minutes: 180) && mac.held && mac.word == .here && mac.hearsTouches && mac.away.timeLeft == 10_800)
+    try mac.away.start(.init(minutes: 180, withLidClosed: true))
+    #expect(mac.away.plan == .init(minutes: 180, withLidClosed: true) && mac.held && mac.word == .here && mac.hearsTouches && mac.away.timeLeft == 10_800)
     try mac.away.start(.init(minutes: 30))
     #expect(mac.hold == .lidOpen && mac.word == nil && !mac.hearsTouches && mac.away.timeLeft == 1800)
     (mac.charger, mac.percent) = (false, 5)
@@ -680,7 +692,8 @@ private struct SeededNumbers: RandomNumberGenerator {
     (mac.charger, mac.percent) = (true, 80)
     #expect(try StayAwakeRequest(kind: .on, minutes: 120, withLidClosed: false, blackScreen: false).carryOut(mac.away) == "Your Mac stays awake for 2 hours.")
     #expect(try StayAwakeRequest(kind: .more, minutes: 30).carryOut(mac.away) == "Your Mac stays awake for 2 hours and 30 minutes.")
-    #expect(try StayAwakeRequest(kind: .away, minutes: 60, inChinese: true).carryOut(mac.away) == "接下来 1 小时，Mac 会保持唤醒，合上盖子也一样。你离开后屏幕会变黑，有人碰它就会锁定。")
+    #expect(try StayAwakeRequest(kind: .away, minutes: 60, inChinese: true).carryOut(mac.away) == "接下来 1 小时，Mac 会保持唤醒，合上盖子也一样。屏幕已变黑，有人碰它就会锁定。")
+    #expect(mac.away.phase == .gone && StayAwakeRequest.describe(mac.away, inChinese: false).hasSuffix("The screen is black, and it locks if someone touches it."))
     mac.away.end()
 }
 
@@ -688,4 +701,53 @@ private struct SeededNumbers: RandomNumberGenerator {
     let heat = AwayCalls.heat()
     #expect((0...4).contains(heat.level) && (heat.battery ?? 25) > 0 && (heat.battery ?? 25) < 80)
     print("HEAT\t\(heat)")
+}
+
+/// Apps under the black cover must go on drawing, or the live view shows their old contents. The ones while it locks and with help stay solid.
+@MainActor @Test func theBlackCoverLetsTheAppsBelowGoOnDrawing() async throws {
+    let screen = try #require(NSScreen.screens.first)
+    for cover in [Away.Cover.black, .blocking, .help] {
+        let w = AwayCovers.window(on: screen, cover)
+        #expect(!w.isOpaque && w.frame == screen.frame && w.ignoresMouseEvents == (cover == .black))
+        #expect(w.backgroundColor.alphaComponent == (cover == .black ? 0.9999 : 1))
+        w.close()
+    }
+    // macOS itself decides, so ask it. Inside the camera notch, where no pixel exists, nothing of this is ever seen.
+    guard let notch = NSScreen.screens.lazy.compactMap(\.cameraNotch).first else {
+        print("COVER\tno camera notch here, so how macOS sees it wasn't checked")
+        return
+    }
+    let spot = NSRect(x: notch.midX - 10, y: notch.minY + 10, width: 20, height: 10)
+    let below = NSPanel(contentRect: spot, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    below.isReleasedWhenClosed = false
+    below.level = .screenSaver
+    below.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    (below.isOpaque, below.backgroundColor, below.hasShadow) = (false, .clear, false)
+    below.orderFrontRegardless()
+    defer { below.close() }
+    /// macOS tells a window how visible it is with an event, so events have to be handled meanwhile.
+    func isSeen(after seconds: Double) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+        }
+        return below.occlusionState.contains(.visible)
+    }
+    #expect(isSeen(after: 0.6))
+    for cover in [Away.Cover.black, .blocking] {
+        let w = AwayCovers.window(on: screen, cover)
+        w.setFrame(spot, display: false)   // before it is ever shown
+        w.orderFrontRegardless()
+        #expect(isSeen(after: 0.6) == (cover == .black), "\(cover)")
+        w.close()
+        #expect(isSeen(after: 0.4))
+    }
+}
+
+private extension NSScreen {
+    /// The part of the menu bar the camera takes, in screen coordinates.
+    var cameraNotch: NSRect? {
+        guard safeAreaInsets.top > 0, let left = auxiliaryTopLeftArea?.width, let right = auxiliaryTopRightArea?.width, frame.width - left - right > 40 else { return nil }
+        return NSRect(x: frame.minX + left, y: frame.maxY - safeAreaInsets.top, width: frame.width - left - right, height: safeAreaInsets.top)
+    }
 }

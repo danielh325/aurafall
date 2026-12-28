@@ -364,7 +364,7 @@ extension SharedAgentTests {
         for (speaker, isLocked, stays) in [(owner, true, true), (others[0], false, true), (owner, false, false)] {
             (session.phase, session.isOpen) = (.idle, true)
             _ = try await say([("Bye Jarvis", silence: 1.2)], by: speaker, isLocked: isLocked)
-            #expect(session.isOpen == stays && !session.micOn, "\(speaker), locked: \(isLocked)")
+            #expect(await AppControl.waitUntil(stays ? 0 : 5) { session.isOpen == stays && !session.micOn }, "\(speaker), locked: \(isLocked)")
         }
         _ = try await say([("Hi Jarvis", silence: 1.5)], by: owner, isLocked: false)
         #expect(await AppControl.waitUntil(20) { session.micOn }, "\(session.reply ?? "")")   // the first one takes a while

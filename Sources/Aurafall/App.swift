@@ -17,7 +17,7 @@ struct AurafallApp: App {
             }
         }
         AwayWatchdog.runIfAsked()
-        MainActor.assumeIsolated { ChatWatch.checkIfAsked() }
+        MainActor.assumeIsolated { ChatWatch.checkIfAsked(); ChatScanCheck.checkIfAsked(); ConditionCheck.checkIfAsked() }
         // Build-time hook: scripts/bundle.sh renders the Dock/Finder icon from the logo view.
         if let i = CommandLine.arguments.firstIndex(of: "--export-icon"), i + 1 < CommandLine.arguments.count {
             let url = URL(fileURLWithPath: CommandLine.arguments[i + 1])
@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         OverlayController.shared.start()
         Away.shared.recover()
+        TaskScheduler.shared.start()
 
         let control = ComputerControl.shared
         control.startMonitoring()
@@ -92,13 +93,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkey.shared.tabAction = { Session.shared.resolveConfirm(true) }
         Hotkey.shared.register(AppSettings.shared.shortcut)
 
+        AppSettings.shared.expectChoiceOfAI()
         Agent.shared.prewarm()
-        if Self.needsSetup { showOnboarding() } else { BarController.shared.show() }
+        if Self.needsSetup { showOnboarding() } else { showBarOrChoice() }
         Speaker.shared.warmUp()
         Task { await Dictation.shared.loadIfDownloaded() }
         if VoiceCheck.shared.isOn { Task { await VoiceCheck.shared.load() } }
         Voice.shared.updateStandby()
         ReactionLog.shared.applySetting()
+        ChatScan.shared.applySetting()
+        ChineseSpeech.shared.applySetting()
         if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }
 
@@ -138,13 +142,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentJobs.shared.cancelAll()
     }
 
+    private func showBarOrChoice() {
+        if AppSettings.shared.mustChooseAI { AIChoice.shared.show() } else { BarController.shared.show() }
+    }
+
     private func showOnboarding() {
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: OnboardingView {
             self.onboardingWindow?.close()
-            BarController.shared.show()
+            self.showBarOrChoice()
         }.environmentObject(AppSettings.shared))
         window.center()
         window.makeKeyAndOrderFront(nil)

@@ -98,6 +98,19 @@ class NarratorTest {
         }
     }
 
+    @Test fun `a reply that is still being written is begun once`() {
+        val narrator = narrator().apply { sent() }
+        assertNull(narrator.next(MacState(6, "thinking", heard = "explain it")))
+        val begun = MacState(7, "thinking", heard = "explain it", reply = "It is hot.", speech = "s1")
+        assertEquals(Line("It is hot.", "s1"), narrator.next(begun))
+        assertTrue(narrator.waiting)
+        val whole = begun.copy(seq = 8, phase = "idle", reply = "It is hot. Very hot.")
+        assertNull(narrator.next(whole))
+        assertFalse(narrator.waiting)
+        narrator.sent()
+        assertEquals(Line("It is hot. Very hot.", "s2"), narrator.next(whole.copy(seq = 10, speech = "s2")))
+    }
+
     @Test fun `says what went wrong`() {
         val narrator = narrator().apply { sent() }
         assertEquals(Line("Claude isn't signed in."), narrator.next(MacState(6, "error", label = "Claude isn't signed in.")))

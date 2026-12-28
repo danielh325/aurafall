@@ -33,7 +33,7 @@ struct StayAwakeSettings: View {
     @State private var problem: String?
     @State private var isCustom = false
 
-    static let times = [30, 60, 120, 240, 480, 0]
+    static let times = [30, 60, 120, 240, 480, 0], batteries = [10, 20, 30, 50]
 
     var body: some View {
         Form {
@@ -56,8 +56,8 @@ struct StayAwakeSettings: View {
                     }
                     Toggle("Keep running when I close the lid", isOn: $settings.awakeWithLidClosed)
                     if settings.awakeWithLidClosed { Hint("Locks when the lid is opened. Don't put it in a bag, it can overheat.", icon: "exclamationmark.triangle") }
-                    Toggle("Black screen when I leave", isOn: $settings.awakeBlackScreen)
-                    if settings.awakeBlackScreen { Hint("Locks when touched.", more: "The screen goes black after \(Int(Away.walkedOff / 60)) minutes without a touch, or when you click Leave now.") }
+                    Toggle("Black screen when I start", isOn: $settings.awakeBlackScreen)
+                    if settings.awakeBlackScreen { Hint("Goes black at once. After \(Int(Away.startGrace)) seconds, any touch locks your Mac.", more: "You then sign in as usual, and Stay awake is over.") }
                 }
                 .disabled(away.isOn)
                 HStack {
@@ -65,7 +65,6 @@ struct StayAwakeSettings: View {
                         Countdown(away: away).font(.title3.weight(.semibold))
                         Spacer()
                         if away.timeLeft != nil { Button("+30 min") { away.extend(minutes: 30) } }
-                        if away.plan.blackScreen { Button("Leave now") { away.leave() }.help("The screen goes black now. After that, any touch locks your Mac.") }
                         Button("Stop") { away.end() }.buttonStyle(.glassProminent)
                     } else {
                         Spacer()
@@ -83,7 +82,7 @@ struct StayAwakeSettings: View {
             }
             Section {
                 Picker("On battery, at", selection: $settings.awayBattery) {
-                    ForEach([10, 20, 30, 50], id: \.self) { Text("\($0)%").tag($0) }
+                    ForEach(Self.batteries, id: \.self) { Text("\($0)%").tag($0) }
                 }
             } header: { Text("Stops early") } footer: {
                 Hint("Also when it gets too hot, or when you quit \(AppName.current).", more: "With the lid closed the heat stays in, so it stops sooner then.")
@@ -175,7 +174,7 @@ struct LoginItem: View {
 /// The small sign in the bar: it stays awake for so long, or that ended while nobody was looking.
 struct AwaySign: View {
     @ObservedObject var away = Away.shared
-    @State private var seen: Away.Ended?
+    @Binding var seen: Away.Ended?
 
     var body: some View {
         if away.isOn {
@@ -184,7 +183,6 @@ struct AwaySign: View {
                 Text("Awake").lineLimit(1)
                 Countdown(away: away).lineLimit(1)
                 if away.timeLeft != nil { Button("+30") { away.extend(minutes: 30) }.help("30 minutes more").accessibilityLabel("30 minutes more") }
-                if away.plan.blackScreen { Button("Leave now") { away.leave() }.help("The screen goes black now. After that, any touch locks your Mac.") }
                 Button { away.end() } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
                     .help("Let your Mac sleep as usual").accessibilityLabel("Stop staying awake")
             }

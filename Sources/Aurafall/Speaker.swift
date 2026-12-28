@@ -8,9 +8,11 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     nonisolated static let deviceSettles: Duration = .milliseconds(300)   // a new sound device isn't usable at once
 
     private let synthesizer = AVSpeechSynthesizer()
-    private var current: AVSpeechUtterance?
     private var playback: Task<Void, Never>?
-    var isSpeaking: Bool { current != nil || playback != nil }
+    private var script: Script?
+    static var volume: Float = 1   // tests are silent
+    private var onSaid: ((ObjectIdentifier) -> Void)?
+    var isSpeaking: Bool { playback != nil }
 
     override private init() {
         super.init()
@@ -20,22 +22,83 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     /// `here` is for the Mac itself, even if a phone asked last.
     func say(_ text: String?, here: Bool = false, language: Language? = nil) {
         if !here, PhoneLink.shared.origin != nil { return PhoneLink.shared.say(text) }
-        guard AppSettings.shared.speakReplies, !Away.isUserGone(), let text = text?.plainText, !text.isEmpty else { return }
-        if Session.shared.micOn, !Session.shared.input.isEmpty { return }   // never talk over the user
+        guard maySpeak, let text = text?.plainText, !text.isWordless else { return }
+        read(Script(text), in: language ?? Language.of(text))
+    }
+
+    private var maySpeak: Bool {
+        AppSettings.shared.speakReplies && !Away.isUserGone() && !(Session.shared.micOn && !Session.shared.input.isEmpty)   // never talk over the user
+    }
+
+    var answersToItsName: Bool { AppSettings.shared.greetsBack && AppSettings.shared.speakReplies && !Away.isUserGone() }
+
+    /// Answers to its name, so that whoever said it knows it is listening.
+    func greet() {
+        guard maySpeak, !isSpeaking else { return }
+        let hi = Script(Voice.greeting)
+        hi.isBrief = true   // the microphone has to be free again at once
+        read(hi, in: .en)
+    }
+
+    /// Answers "bye". The microphone hears nothing meanwhile, so it doesn't answer itself.
+    func sayGoodbye() {
+        guard answersToItsName, !isSpeaking else { return }
+        let bye = Script(Voice.farewell)
+        bye.isBrief = true
+        read(bye, in: .en)
+        farewell = bye
+    }
+    private var farewell: Script?
+    var isSayingGoodbye: Bool { isSpeaking && farewell != nil && script === farewell }
+
+    /// Starts on a reply that is still being written. Add the rest to what this returns, then `finish` it. Nil if nobody is to hear it now.
+    func begin(_ text: String) -> Script? {
+        if PhoneLink.shared.origin != nil { return PhoneLink.shared.begin(text.plainText) }
+        let text = text.plainText
+        guard maySpeak, !text.isEmpty else { return nil }
+        let script = Script()
+        script.add(text)
+        read(script, in: Language.of(text))
+        script.onMore = { [weak script] in if let script { Voice.shared.replyGoesOn(script.text) } }
+        return script
+    }
+
+    func isReading(_ script: Script) -> Bool { self.script === script || next?.script === script }
+    private var next: (script: Script, language: Language)?, waiting: Task<Void, Never>?   // until "bye" has been said
+
+    func finish(_ script: Script, with rest: String, whole: String) {
+        script.add(rest.plainText)
+        script.end()
+        PhoneLink.shared.replyIsWhole(whole.plainText, script)
+    }
+
+    private func read(_ script: Script, in language: Language) {
+        if isSayingGoodbye {   // "open Notes, bye Jarvis": what came of it is told after the "bye", not over it
+            next?.script.end()
+            next = (script, language)
+            guard waiting == nil else { return }
+            waiting = Task {
+                while isSayingGoodbye { try? await Task.sleep(for: .milliseconds(20)); if Task.isCancelled { return } }
+                let after = next
+                (next, waiting) = (nil, nil)
+                if let after { read(after.script, in: after.language) }
+            }
+            return
+        }
         stop()
-        let spoken = language ?? Language.of(text)
-        guard spoken == .en, let voice = NaturalVoice.id(chosen: AppSettings.shared.voiceID), NaturalVoice.shared.state == .ready else { return speakWithMacVoice(text, language: spoken) }
-        Voice.shared.setMuted(true, saying: text)
+        self.script = script
+        let settings = AppSettings.shared, natural = language.isChinese ? NaturalVoice.mandarin : .shared
+        guard let voice = language.isChinese ? NaturalVoice.mandarinID(chosen: settings.mandarinVoiceID) : NaturalVoice.id(chosen: settings.voiceID), natural.state == .ready else { return readWithMacVoice(script, in: language) }
+        Voice.shared.setMuted(true, saying: script.text)
         playback = Task {
             do {
-                try await NaturalVoice.shared.play(text, voice: voice)
+                try await natural.play(script, voice: voice, volume: Self.volume)
                 try await Task.sleep(for: Self.echoTail)
                 await Voice.shared.heardOut()
             } catch {
                 guard !Task.isCancelled else { return }
                 NSLog("Aurafall voice: Kokoro failed, using the Mac's voice: \(error)")
-                playback = nil
-                return speakWithMacVoice(text, language: spoken)
+                return readWithMacVoice(script, in: language)
             }
             guard !Task.isCancelled else { return }   // stopped, or a newer reply is playing
             playback = nil
@@ -43,19 +106,43 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    private func speakWithMacVoice(_ text: String, language: Language) {
+    private func readWithMacVoice(_ script: Script, in language: Language) {
         Voice.shared.setMuted(true)   // shortcut: its sound isn't known here, so it can't be talked over. Play it through `NaturalVoice` if people use these voices.
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = (language.isChinese ? ChineseVoice.macVoice : nil) ?? Self.voice(chosen: AppSettings.shared.voiceID)   // an English voice can't read Chinese
-        current = utterance
-        synthesizer.speak(utterance)
+        let voice = (language.isChinese ? ChineseVoice.macVoice : nil) ?? Self.voice(chosen: AppSettings.shared.voiceID)   // an English voice can't read Chinese
+        let (said, tell) = AsyncStream<ObjectIdentifier>.makeStream()
+        onSaid = { tell.yield($0) }
+        playback = Task {
+            var left: [AVSpeechUtterance] = [], count = 0
+            while let text = await script.part(count) {
+                guard !Task.isCancelled else { return }
+                let utterance = AVSpeechUtterance(string: text)
+                utterance.voice = voice
+                utterance.volume = Self.volume
+                utterance.rate = script.isBrief ? AVSpeechUtteranceDefaultSpeechRate : Tempo.rate(AppSettings.shared.speechSpeed, for: voice?.identifier ?? "")
+                left.append(utterance)
+                synthesizer.speak(utterance)   // right after the one before
+                count += 1
+            }
+            for await id in said {
+                left.removeAll { ObjectIdentifier($0) == id }
+                if left.isEmpty { break }
+            }
+            try? await Task.sleep(for: Self.echoTail)
+            guard !Task.isCancelled else { return }   // stopped, or a newer reply is playing
+            playback = nil
+            Voice.shared.setMuted(false)
+        }
     }
 
     func stop() {
+        waiting?.cancel()
+        next?.script.end()
+        (next, waiting) = (nil, nil)
         guard isSpeaking else { return }
         playback?.cancel()
         playback = nil
-        current = nil
+        script?.end()   // or the reading would wait for more
+        script = nil
         synthesizer.stopSpeaking(at: .immediate)
         Voice.shared.setMuted(false)
     }
@@ -64,6 +151,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     func warmUp() {
         guard AppSettings.shared.speakReplies else { return }
         if NaturalVoice.id(chosen: AppSettings.shared.voiceID) != nil { Task { await NaturalVoice.shared.load() } }
+        NaturalVoice.updateMandarin()
         let utterance = AVSpeechUtterance(string: "Ready")
         utterance.voice = Self.voice(chosen: AppSettings.shared.voiceID)
         synthesizer.write(utterance) { _ in }
@@ -71,12 +159,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let finished = ObjectIdentifier(utterance)
-        Task { @MainActor in
-            try? await Task.sleep(for: Self.echoTail)
-            guard let now = self.current, ObjectIdentifier(now) == finished else { return }   // a newer reply is playing
-            self.current = nil
-            Voice.shared.setMuted(false)
-        }
+        Task { @MainActor in self.onSaid?(finished) }
     }
 
     // MARK: Voices

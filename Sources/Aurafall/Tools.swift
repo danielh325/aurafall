@@ -15,6 +15,8 @@ struct ToolResult {
     var isError = false
     var interrupted = false
     var settled = false
+    /// It may not have worked, so Claude has to look before the user is told anything.
+    var isDoubtful = false
 
     var json: [String: Any] {
         var content: [[String: Any]] = [["type": "text", "text": text]]
@@ -39,7 +41,7 @@ enum Tools {
         "y": prop("number", ""),
     ]
 
-    static let definitions: [[String: Any]] = baseDefinitions + PowerTools.definitions
+    static let definitions: [[String: Any]] = baseDefinitions + ScheduledTask.tools + [TaskShortcut.definition, SettingsByName.definition] + PowerTools.definitions
 
     /// A step the way Claude writes it, {"press_keys": "return"} or {"wait": {"until": "prompt"}}, in the form the rest of Aurafall uses.
     /// The user waits while Claude writes, and with "tool", "args" and "keys" in every step that is a seventh more.
@@ -186,6 +188,7 @@ enum Tools {
             try control.check(control.generation)
             if name != PressWhenShown.toolName { PressWhenShown.did(name, a) }
         }
+        if TaskScheduler.shared.isActing, name == "type_text" || name == "press_keys", let why = TaskScheduler.shared.refusal(of: name, a, in: await frontApp()) { throw ToolError.failed(why) }
         if name == "type_text" || name == "press_keys" {
             if batching, cameToFront { throw ToolError.failed("Not done: the last command brought another app to the front. Open the app this is meant for first.") }
         } else if actionTools.contains(name) || PowerTools.mutating.contains(name) {
@@ -228,9 +231,11 @@ enum Tools {
             let text = try string(a, "text")
             let app = await frontApp()
             session.phase = .acting("Typing")
-            try await control.type(text)
+            lastTyped = nil   // until it is there
+            let outcome = try await Typist().type(text)
             lastTyped = (text, app, false)
             ScreenCapture.shared.actionFinished()
+            if outcome == .doubtful { return try await doubtful() }
             if batching { return ToolResult(text: "Done.") }   // later keys queue up behind the typing, so there is nothing to wait for
         case "press_keys":
             try control.press(try string(a, "keys"))
@@ -267,6 +272,8 @@ enum Tools {
         case "set_reply_style":
             setReplyStyle(a)
             return ToolResult(text: "Reply style updated.")
+        case "ask_user" where TaskScheduler.shared.isActing:
+            throw ToolError.failed("Not asked: the user has agreed to this task and wants no more questions, and may not be there. Do what you can with what you know, or reply that it wasn't done and why.")
         case "ask_user":
             let answer = await session.ask(try string(a, "question"))
             return ToolResult(text: "User answered: \(answer)" + (PhoneLink.shared.language.noteForClaude.map { "\n" + $0 } ?? ""))
@@ -302,7 +309,10 @@ enum Tools {
             }
             let what = language.isChinese ? "将消息发送给 Orca 中的 \(chat.displayAgent)：“\(message.prefix(100))”" :
                 "send this to \(chat.displayAgent) in Orca: “\(message.prefix(100))”"
-            guard await session.confirm(what, seconds: AppSettings.shared.confirmSeconds) else {
+            var isAgreed = TaskScheduler.shared.isAgreed(message, inOrca: [chat.address, chat.title, chat.workspace].compactMap { $0 })
+            if !isAgreed, let problem = TaskScheduler.shared.orcaMismatch { throw ToolError.failed(problem) }
+            if !isAgreed { isAgreed = await session.confirm(what, seconds: AppSettings.shared.confirmSeconds) }
+            guard isAgreed else {
                 return ToolResult(text: "Cancelled. The Orca message was not sent.", isError: true)
             }
             try await OrcaChats.shared.send(message, to: chat, title: title, phone: phone, language: language)
@@ -321,6 +331,10 @@ enum Tools {
             // What the user chose for one that is on stays. Otherwise neither the lid nor a black screen: only the user can leave their Mac on with nobody there.
             try away.start(Away.Plan(minutes: Int(minutes), withLidClosed: away.isOn && away.plan.withLidClosed, blackScreen: away.isOn && away.plan.blackScreen))
             return ToolResult(text: StayAwakeRequest.describe(away, inChinese: isChinese))
+        case ScheduledTask.toolName: return try await TaskScheduler.shared.schedule(a)
+        case ScheduledTask.manageName: return try await TaskScheduler.shared.manage(a)
+        case TaskShortcut.toolName: return try await TaskShortcuts.shared.handle(a)
+        case SettingsByName.toolName: return try await SettingsByName.handle(a)
         case "agent_results":
             session.phase = .acting("Waiting for agents")
             return ToolResult(text: await AgentJobs.shared.results(waitingUpTo: min(300, max(0, double(a["wait_seconds"]) ?? 0)), ids: (a["ids"] as? [Int]).map { Set($0) }, first: a["first"] as? Bool == true))
@@ -330,7 +344,12 @@ enum Tools {
             try await Sentient.ask(task)
             return try await actionResult("Typed the task into Sentient's Sidekick and pressed Return.")
         case "confirm_action":
+            if TaskScheduler.shared.isActing, let problem = await TaskScheduler.shared.mismatch(in: await frontApp()) {
+                if problem.isEmpty { return ToolResult(text: approved) }
+                throw ToolError.failed("Not sent: \(problem). The user isn't asked again. If you can't put it right, reply that it wasn't done and why.")
+            }
             let ok = await session.confirm(try string(a, "description"), seconds: AppSettings.shared.confirmSeconds)
+            if !ok, TaskScheduler.shared.isActing { return ToolResult(text: "not approved. The user never agreed to this step, so leave it out, do the rest, and say in your reply what you left out.") }
             return ToolResult(text: ok ? approved : "cancelled — the user stopped this action. Do not perform it; ask what they want instead.")
         default:
             return try await PowerTools.dispatch(name, a)
@@ -338,16 +357,31 @@ enum Tools {
         return try await actionResult("Done.")
     }
 
+    private static func doubtful() async throws -> ToolResult {
+        var result = batching ? ToolResult(text: Typist.doubt) : try await screenshotResult(Typist.doubt)
+        result.isDoubtful = true
+        return result
+    }
+
     private static let chatApps = ChatSurface.allCases.reduce(into: Set(["com.tinyspeck.slackmacgap"])) { $0.formUnion($1.bundleIDs) }
 
     /// Return sends in a chat, so a line break inside a message is typed as Shift+Return. Otherwise its first line would go out alone.
     private static func typeMessage(_ text: String) async throws -> ToolResult {
         let control = ComputerControl.shared, app = await frontApp(), isSent = text.hasSuffix("\n")
-        for (i, line) in (isSent ? text.dropLast() : text[...]).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-            if i > 0 { if let standIn { _ = await standIn("press_keys", ["keys": "shift+return"]) } else { try control.press("shift+return") } }
-            if line.isEmpty { continue }
-            if let standIn { _ = await standIn("type_text", ["text": String(line)]) } else { try await control.type(String(line)) }
+        func write(_ text: String) async throws {
+            for (i, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                if i > 0 { if let standIn { _ = await standIn("press_keys", ["keys": "shift+return"]) } else { try control.press("shift+return") } }
+                if line.isEmpty { continue }
+                if let standIn { _ = await standIn("type_text", ["text": String(line)]) } else { try await control.type(String(line)) }
+            }
         }
+        let message = isSent ? String(text.dropLast()) : text
+        if standIn == nil {
+            var typist = Typist()
+            typist.send = write
+            lastTyped = nil
+            _ = try await typist.type(message)
+        } else { try await write(message) }
         lastTyped = (text, app, false)
         if isSent { return try await dispatch("press_keys", ["keys": "return"]) }
         return try await standIn == nil ? actionResult("Done.") : ToolResult(text: "Done.")
@@ -409,6 +443,7 @@ enum Tools {
             let shot = try? await screenshotResult("")
             return ToolResult(text: "Stopped at step \(run.log.count).\n\(log)\n\(shot?.text ?? "")", imageBase64: shot?.imageBase64, isError: true)
         }
+        if run.isDoubtful { return try await screenshotResult("\(log)\nThe user hasn't been told anything yet.") }
         let told = Agent.shared.tell(a["say"], steps: a["again"] as? Bool == true ? steps : nil), next = told.isEmpty && !Agent.shared.isChecking ? goOn : told
         let look = a["look"] as? Bool ?? !readingTools.contains(steps.last?["tool"] as? String ?? "")
         if !look { return ToolResult(text: log + (Agent.shared.finish() ?? "\n(No screenshot, as requested.)" + next)) }

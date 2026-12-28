@@ -381,7 +381,7 @@ enum QuickRoute: Equatable {
             return done
         case .type(let text):
             try AX.ensureTrusted()
-            try await ComputerControl.shared.type(text)
+            _ = try await Typist().type(text)
             return "Typed it."
         case .clickHere(let button, let count):
             try await ComputerControl.shared.clickHere(button, count: count)

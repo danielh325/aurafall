@@ -30,7 +30,7 @@ fun voiceLevel(samples: ShortArray): Double {
 }
 
 /** Tells from loudness alone when someone has finished talking: well above the background and [atLeast], then quiet again. */
-class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter: Int = NOTHING_MS, private val atLeast: Double = 0.0) {
+class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter: Int = NOTHING_MS, private val atLeast: Double = 0.0, private val warmUp: Int = WARM_UP_MS) {
     enum class Verdict { LISTENING, FINISHED, NOTHING }
 
     private var total = 0
@@ -43,13 +43,9 @@ class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter
     /** Takes the loudness of the next [FRAME_MS]. */
     fun hear(loudness: Double): Verdict {
         total += FRAME_MS
-        if (total <= WARM_UP_MS) return Verdict.LISTENING   // microphones start with silence or a click
+        if (total <= warmUp) return Verdict.LISTENING   // microphones start with silence or a click
         // Follows the background down quickly and up slowly, so talking doesn't count as background but a passing bus soon does.
-        background = when {
-            background == 0.0 -> loudness
-            loudness < background -> background * 0.7 + loudness * 0.3
-            else -> background * 1.008
-        }.coerceAtLeast(QUIETEST_SPEECH / ABOVE_BACKGROUND)
+        background = follow(background, loudness)
         if (loudness > maxOf(background * ABOVE_BACKGROUND, atLeast)) { speech += FRAME_MS; quiet = 0 } else quiet += FRAME_MS
         return when {
             total >= MAX_MS -> if (heardSpeech) Verdict.FINISHED else Verdict.NOTHING
@@ -61,12 +57,18 @@ class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter
 
     companion object {
         const val MAX_MS = 60_000
-        const val PAUSE_MS = 1_300
+        const val PAUSE_MS = 900
         const val NOTHING_MS = 7_000
         const val MIN_SPEECH_MS = 150
         const val WARM_UP_MS = 150
-        private const val ABOVE_BACKGROUND = 2.5
-        private const val QUIETEST_SPEECH = 50.0
+        const val ABOVE_BACKGROUND = 2.5
+        const val QUIETEST_SPEECH = 50.0
+
+        fun follow(background: Double, loudness: Double) = when {
+            background == 0.0 -> loudness
+            loudness < background -> background * 0.7 + loudness * 0.3
+            else -> background * 1.008
+        }.coerceAtLeast(QUIETEST_SPEECH / ABOVE_BACKGROUND)
     }
 }
 

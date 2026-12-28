@@ -48,22 +48,26 @@ struct AgentAlert: Codable, Equatable {
                   outcome: job.state == .done ? .finished : .failed)
     }
 
+    /// About something other than an agent, in a sentence of its own.
+    init(text: String, language: Language) { (id, self.text, self.language) = (UUID(), String(text.prefix(Self.longest)), language) }
+
     enum Outcome { case finished, failed, cancelled, unconfirmed }
 
     /// Claude can be busy in several places at once, so an alert says which one it is about.
     enum Place: Equatable {
-        case background, desktop, orca(String)
+        case background, desktop, terminal, orca(String)
 
         func name(_ agent: String, in language: Language) -> String {
             let isChinese = language.isChinese
             return switch self {
             case .background: isChinese ? "后台的 \(agent) " : "\(agent) in the background"
             case .desktop: isChinese ? "桌面应用里的 \(agent) " : "\(agent) in the desktop app"
+            case .terminal: isChinese ? "终端里的 \(agent) " : "\(agent) in the terminal"
             case .orca(let workspace): isChinese ? "Orca（\(workspace)）里的 \(agent) " : "\(agent) in Orca, \(workspace),"
             }
         }
         /// For the log, which never has names of the user's.
-        var kind: String { switch self { case .background: "background"; case .desktop: "desktop"; case .orca: "orca" } }
+        var kind: String { switch self { case .background: "background"; case .desktop: "desktop"; case .terminal: "terminal"; case .orca: "orca" } }
     }
 
     /// Something else that was started and isn't over.

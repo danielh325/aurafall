@@ -40,20 +40,32 @@ final class AppSettings: ObservableObject {
     @AppStorage("serviceAddress", store: .app) var serviceAddress = ""            // for `Provider.other`; its key is in the Keychain
     @AppStorage("serviceModel", store: .app) var serviceModel = ""
     @AppStorage("customInstructions", store: .app) var customInstructions = ""
-    @AppStorage("confirmSeconds", store: .app) var confirmSeconds: Double = 4
+    @AppStorage("confirmSeconds", store: .app) var confirmSeconds: Double = 10
+    static let confirmRange = 2.0...15
     @AppStorage("replyBackground", store: .app) var replyBackgroundHex = ""      // empty = glass
     @AppStorage("replyText", store: .app) var replyTextHex = ""                  // empty = primary
     @AppStorage("voiceAutoSend", store: .app) var voiceAutoSend = true
     @AppStorage("listeningSounds", store: .app) var listeningSounds = true        // when it begins and stops listening
     @AppStorage("wakeByName", store: .app) var wakeByName = false                 // the microphone stays on, so only if asked for
+    @AppStorage("greetsBack", store: .app) var greetsBack = true                  // says hi when it hears its name, and bye
     @AppStorage("wakeName", store: .app) var wakeName = WakeName.standard
     @AppStorage("onlyMyVoice", store: .app) var onlyMyVoice = false               // ignore requests from other voices
     @AppStorage("alsoGuests", store: .app) var alsoGuests = false                 // except from people whose voices the owner added
     @AppStorage("speakReplies", store: .app) var speakReplies = true
     @AppStorage("voiceID", store: .app) var voiceID = ""                          // empty = best installed voice
+    @AppStorage("mandarinVoiceID", store: .app) var mandarinVoiceID = ""          // empty = Kokoro's first, see `NaturalVoice.mandarinVoices`
+    @AppStorage("speechSpeed", store: .app) var speechSpeed = 1.0                 // see `Tempo`
     @AppStorage("phoneLink", store: .app) var phoneLink = false                   // lets paired phones control this Mac
+    @AppStorage("directLink", store: .app) var directLink = false                 // phones reach this Mac without Tailscale
     @AppStorage("understandChinese", store: .app) var understandChinese = false   // speech from phones set to Chinese
+    @AppStorage("watchChats", store: .app) var watchChats = false                 // tell when any AI chat on this Mac has finished, see `ChatScan`
+    @AppStorage("watchedChatApps", store: .app) private var watchedChatAppsRaw = ""
+    var watchedChatApps: Set<ChatApp> {
+        get { Set(watchedChatAppsRaw.split(separator: ",").compactMap { ChatApp(rawValue: String($0)) }) }
+        set { watchedChatAppsRaw = ChatApp.allCases.filter(newValue.contains).map(\.rawValue).joined(separator: ",") }
+    }
     @AppStorage("onboarded", store: .app) var onboarded = false
+    @AppStorage("mustChooseAI", store: .app) var mustChooseAI = false            // from the very first start until an AI is chosen. Nobody is assumed to use Claude.
     @AppStorage("claudePath", store: .app) var claudePath = ""
     @AppStorage("reportGuide", store: .app) var reportGuide = ""                  // how the user wants to be told things, learned by `Teaching`
     @AppStorage("learnReplyLength", store: .app) var learnReplyLength = true     // only does anything along with logReactions
@@ -87,6 +99,11 @@ final class AppSettings: ObservableObject {
 
     var replyBackground: Color? { replyBackgroundHex.isEmpty ? nil : Color(hex: replyBackgroundHex) }
     var replyText: Color { replyTextHex.isEmpty ? .primary : (Color(hex: replyTextHex) ?? .primary) }
+
+    /// For the start of the app, before anything else: a new user hasn't chosen an AI yet, so none may start, not even during the setup.
+    func expectChoiceOfAI() {
+        if !onboarded, UserDefaults.app.object(forKey: "mustChooseAI") == nil { mustChooseAI = true }
+    }
 
     func recordUsage(seconds: Double, cost: Double, tokens: Int) {
         let week: Double = 7 * 24 * 3600

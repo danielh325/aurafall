@@ -32,11 +32,32 @@ struct WakeName {
         return rest.first.map { ",.!?".contains($0) } ?? true ? trimmed(rest) : nil
     }
 
+    /// In a Mandarin sentence, where no space follows the name: "Hey Javis帮我打开备忘录", "嘿贾维斯，打开备忘录". One short word may come before it, whatever "hey" was heard as.
+    func rest(ofChinese text: String) -> String? {
+        guard LanguageGuess.isChinese(text), let match = text.firstMatch(of: #/^\s*(?:[A-Za-z]{1,5}[\s,，.。!！]+|\p{Han}[\s,，.。!！]*)?([A-Za-z'’]{3,}|[贾加佳家嘉賈][维威維]斯)[\s,，.。!！?？]*/#) else { return nil }
+        let name = match.1.lowercased()
+        guard LanguageGuess.isChinese(name) ? letters == Self.standard.lowercased() : matches(name) else { return nil }
+        return String(text[match.range.upperBound...])
+    }
+
     /// The name may be heard as several words ("jar vis"); the closest match counts.
     private func nameEnd(in words: [(text: String, range: Range<String.Index>)], from start: Int) -> Int? {
         guard start < words.count else { return nil }
         return (start..<min(words.count, start + 2 + wordCount)).filter { matches(words[start...$0].map(\.text).joined()) }
             .min { distance(words[start...$0]) < distance(words[start...$1]) }
+    }
+
+    /// The name and nothing else, with or without a greeting: whoever says that wants to know if anybody is there.
+    func isAlone(_ text: String) -> Bool {
+        let words = Self.words(text).map(\.text)
+        return rest(of: text) == "" || !words.isEmpty && (matches(words.joined()) || words.allSatisfy(matches))
+    }
+
+    /// Live text on its way to being only a greeting and the name: "Hey", "Hey, Jar". `isGreeted`: the greeting was left out already.
+    func isBeginning(_ text: String) -> Bool {
+        let words = Self.words(text).map(\.text)
+        guard let first = words.first, Self.greetings.contains(first), words.count > 1 else { return words.count == 1 && words[0].count > 1 && letters.hasPrefix(words[0]) }
+        return letters.hasPrefix(words.dropFirst().joined())
     }
 
     /// Said anywhere, whatever came before it: enough where something else has already heard a greeting, which is often taken for another word ("Say Jarvis").

@@ -56,7 +56,9 @@ final class OrcaChats {
     }
 
     private struct Listing: Decodable { let agents: [Chat] }
-    private var following: [UUID: (task: Task<Void, Never>, what: AgentAlert.Ongoing)] = [:]
+    private var following: [UUID: (task: Task<Void, Never>, what: AgentAlert.Ongoing, chat: UUID?)] = [:]
+    /// Chats whose answer to a message from Jarvis is being followed.
+    var followed: Set<UUID> { Set(following.values.compactMap(\.chat)) }
     var ongoing: [AgentAlert.Ongoing] { following.values.map(\.what) }
 
     func list() async throws -> [Chat] {
@@ -89,10 +91,10 @@ final class OrcaChats {
             let alert = AgentAlert(agent: chat.displayAgent, place: place, title: title, language: language, outcome: outcome)
             AgentJobs.shared.queue(alert, for: phone)
         }
-        following[receipt.requestId] = (task, .init(agent: chat.displayAgent, place: place, title: title, phone: phone))
+        following[receipt.requestId] = (task, .init(agent: chat.displayAgent, place: place, title: title, phone: phone), chat.orcaSessionId)
     }
 
-    private nonisolated func run<T: Decodable>(_ args: [String]) async throws -> T {
+    nonisolated func run<T: Decodable>(_ args: [String]) async throws -> T {
         let path = "/Applications/Orca.app/Contents/Resources/bin/orca"
         guard FileManager.default.isExecutableFile(atPath: path) else { throw ToolError.failed("The local Orca CLI isn't installed.") }
         let process = Process(), output = Pipe(), errors = Pipe()

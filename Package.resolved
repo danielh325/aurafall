@@ -1,5 +1,5 @@
 {
-  "originHash" : "b0f16cbcad5373288757b02c262547a6e788aa713ca81be63bb9674df72a3c5a",
+  "originHash" : "2441a675ebe437b3c4b6cfb6878ff356032f555eff1007f45a749df572e4c48a",
   "pins" : [
     {
       "identity" : "fluidaudio",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "7e73ea3099706a21cf06e478c4440d1e9cdd0830",
         "version" : "0.18.8"
+      }
+    },
+    {
+      "identity" : "iroh-ffi",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/n0-computer/iroh-ffi.git",
+      "state" : {
+        "revision" : "ea9c213ac66d898a4c650c8ae6194ad2a6ed8ccb",
+        "version" : "2.0.0"
       }
     }
   ],

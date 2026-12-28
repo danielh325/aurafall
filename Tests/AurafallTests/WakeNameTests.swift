@@ -274,3 +274,261 @@ func e2eNameIsRecognized() async throws {
     #expect(!name.confirmsQuietGoodbye(["Bajabas", nil, "Bajabas"], retry: "Buy jeans"))
     #expect(!name.confirmsQuietGoodbye(["Bajadas", nil, nil], retry: "Bajadas"))
 }
+
+@MainActor @Test func itsOwnHiIsNoRequest() {
+    for text in ["Hi.", "Hey!", "High.", " hello ", "Hi, hi.", ""] { #expect(Voice.withoutGreeting(text) == "", "\(text)") }
+    for (heard, said) in [("Hi, scroll down.", "scroll down."), ("Hey open Chrome", "open Chrome"), ("High. What's on my screen?", "What's on my screen?"), ("history of Rome", "history of Rome"), ("highlight this", "highlight this")] {
+        #expect(Voice.withoutGreeting(heard) == said, "\(heard)")
+    }
+}
+
+/// It answers "Hi Jarvis" with "Hi!", hears whoever goes on talking at that very moment, and never takes its own voice for a request.
+/// Opt-in: AURAFALL_E2E=1 swift test --filter e2eSaysHiBack
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+func e2eSaysHiBack() async throws {
+    let session = Session.shared, voice = Voice.shared, settings = AppSettings.shared, path = settings.claudePath, silentClaude = try makeSilentClaude()
+    (Agent.sharesScreen, settings.speakReplies, settings.claudePath, settings.wakeByName, settings.wakeName, Speaker.volume) = (false, true, silentClaude.path, true, "Jarvis", 0)
+    let mac = PretendMac(), locked = Voice.isScreenLocked, gone = Away.isUserGone
+    Tools.standIn = { await mac.run($0, $1) }
+    session.phase = .idle
+    await Dictation.shared.load()
+    await NaturalVoice.shared.load()
+    (Voice.isScreenLocked, Away.isUserGone) = ({ false }, { false })
+    #expect(await voice.prepare())
+    voice.stop()
+    voice.waitForName()
+    defer {
+        settings.wakeByName = false
+        voice.updateStandby(); voice.stop(); Agent.shared.interrupt()
+        (Tools.standIn, settings.claudePath, session.phase, Speaker.volume, Voice.isScreenLocked, Away.isUserGone) = (nil, path, .idle, 1, locked, gone)
+        try? FileManager.default.removeItem(at: silentClaude)
+    }
+    var hi: [Float] = []
+    for try await part in NaturalVoice.shared.synthesize(Voice.greeting, voice: NaturalVoice.voices[0].id) { hi += part }
+    hi = NaturalVoice.withoutLead(hi.reversed()).reversed()
+    var lasts: [Double] = []
+    for _ in 0..<4 {
+        let start = Date()
+        Speaker.shared.greet()
+        #expect(await AppControl.waitUntil(5) { !Speaker.shared.isSpeaking })
+        lasts.append(Date().timeIntervalSince(start))
+    }
+    let hiAfter = Int((lasts.sorted()[1] - 0.25) * 24_000) - hi.count   // it ends that long before the microphone is free again
+    print("HI lasts \(lasts) s, \(Double(hi.count) / 24_000) s of it voice")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512
+    var misses = 0
+    for speaker in ["Samantha", "Daniel", "Karen"] {
+        for (gap, words) in [(4.0, ""), (0.3, "scroll down"), (0.6, "scroll down"), (0.8, "make the text on this page bigger"), (1.0, "scroll down"), (1.2, "make the text on this page bigger"), (1.6, "scroll down")] {
+            Agent.shared.interrupt()
+            session.phase = .idle
+            let sent = session.transcript.count, done = mac.log.count
+            let said = words.isEmpty ? [("Hi Jarvis", silence: gap)] : [("Hi Jarvis", silence: gap), (words, silence: 2.5)], (samples, _) = try audio(said, by: speaker), began = Date()
+            var hiAt: Int?, greetings = 0, wasSpeaking = false
+            for n in 0..<samples.count / frames {
+                if Speaker.shared.isSpeaking != wasSpeaking { wasSpeaking.toggle(); if wasSpeaking { greetings += 1; hiAt = n * frames + hiAfter } }
+                let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+                buffer.frameLength = AVAudioFrameCount(frames)
+                for i in 0..<frames {   // the worst case: nothing is known of how the speakers sound in this room
+                    let at = n * frames + i, echo = hiAt.map { hi.indices.contains(at - $0) ? hi[at - $0] * 0.4 : 0 } ?? 0
+                    buffer.floatChannelData![0][i] = samples[at] + echo + Float.random(in: -0.002...0.002)
+                }
+                voice.tap.ingest(buffer)
+                try await Task.sleep(for: .seconds(max(0.001, Double((n + 1) * frames) / 24_000 - Date().timeIntervalSince(began))))
+            }
+            let requests = session.transcript.dropFirst(sent).filter { $0.hasPrefix("You:") }.map { $0.dropFirst(5).lowercased().trimmingCharacters(in: .punctuationCharacters) }
+            let isRight = words.isEmpty ? greetings == 1 && requests.isEmpty && session.micOn && mac.log.count == done : requests == [words] && greetings <= 1
+            print("HI\t\(speaker)\tgap \(gap)\t\(isRight ? "right" : "WRONG")\tgreetings \(greetings)\trequests \(requests)\tactions \(mac.log.count - done) mic \(session.micOn)")
+            if gap > 2 || gap < 0.5 { #expect(isRight) } else { misses += isRight ? 0 : 1 }   // the others talk at the same time
+            #expect(!requests.contains { ["", "hi", "hey"].contains($0) })
+            if session.micOn { voice.stop() }
+            voice.waitForName()
+            try await Task.sleep(for: .milliseconds(300))
+        }
+    }
+    #expect(misses <= 4)   // of 15
+}
+
+extension SharedAgentTests {
+    /// Only whoever says bye at the Mac hears it back, and nothing talks over it.
+    @MainActor @Test func itSaysByeBack() async throws {
+        let session = Session.shared, speaker = Speaker.shared, settings = AppSettings.shared, before = (settings.speakReplies, settings.greetsBack, settings.listeningSounds)
+        let origin = PhoneLink.shared.origin, locked = Voice.isScreenLocked, gone = Away.isUserGone, chime = session.playChime
+        var sounds: [Bool] = []
+        session.playChime = { sounds.append($0) }
+        (settings.speakReplies, settings.greetsBack, settings.listeningSounds, Speaker.volume, Voice.isScreenLocked, Away.isUserGone) = (true, true, true, 0, { false }, { false })
+        defer {
+            speaker.stop()
+            session.stop()
+            (settings.speakReplies, settings.greetsBack, settings.listeningSounds) = before
+            (Speaker.volume, Voice.isScreenLocked, Away.isUserGone, PhoneLink.shared.origin, session.playChime) = (1, locked, gone, origin, chime)
+        }
+        func says(_ leave: () -> Void) -> Bool {
+            (session.phase, session.isOpen, session.micOn, sounds) = (.idle, true, true, [])
+            sounds = []
+            leave()
+            defer { speaker.stop() }
+            #expect(!session.isOpen && !session.micOn)
+            return speaker.isSayingGoodbye
+        }
+        for text in ["Bye", "Bye Jarvis"] {
+            #expect(says { session.submit(text, isSpokenHere: true) } && sounds.isEmpty, "\(text)")   // instead of the sound
+            #expect(!says { session.submit(text) } && sounds == [false], "typed: \(text)")
+            #expect(!says { session.submit(text, from: UUID()) }, "from a phone: \(text)")
+        }
+        #expect(!says { session.stop() } && !says { session.leave() })
+        settings.greetsBack = false
+        #expect(!says { session.leave(aloud: true) } && sounds == [false])
+        settings.greetsBack = true
+        Voice.isScreenLocked = { true }
+        #expect(!says { session.leave(aloud: true) })
+        Voice.isScreenLocked = { false }
+
+        // It counts as a no, as before.
+        PhoneLink.shared.origin = nil
+        let answer = Task { await session.confirm("Send it", seconds: 30) }
+        #expect(await AppControl.waitUntil(2) { if case .confirming = session.phase { true } else { false } })
+        session.leave(aloud: true)
+        #expect(await answer.value == false && speaker.isSayingGoodbye)
+
+        // "Open Notes, bye Jarvis": the reply waits for the "bye", unless everything is stopped.
+        speaker.say("Notes is open.", here: true)
+        #expect(speaker.isSayingGoodbye)
+        #expect(await AppControl.waitUntil(8) { speaker.isSpeaking && !speaker.isSayingGoodbye })
+        speaker.stop()
+        session.leave(aloud: true)
+        speaker.say("Notes is open.", here: true)
+        speaker.stop()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!speaker.isSpeaking)
+    }
+}
+
+/// "Bye Jarvis" is answered once, also while work goes on and the bar counts as open, and its own voice in the microphone changes nothing.
+/// Opt-in: AURAFALL_E2E=1 swift test --filter e2eSaysByeBack
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+func e2eSaysByeBack() async throws {
+    let session = Session.shared, voice = Voice.shared, speaker = Speaker.shared, settings = AppSettings.shared, path = settings.claudePath, silentClaude = try makeSilentClaude()
+    (Agent.sharesScreen, settings.speakReplies, settings.claudePath, settings.wakeByName, settings.wakeName, Speaker.volume) = (false, true, silentClaude.path, true, "Jarvis", 0)
+    let mac = PretendMac(), locked = Voice.isScreenLocked, gone = Away.isUserGone
+    Tools.standIn = { await mac.run($0, $1) }
+    session.phase = .idle
+    await Dictation.shared.load()
+    await NaturalVoice.shared.load()
+    (Voice.isScreenLocked, Away.isUserGone) = ({ false }, { false })
+    #expect(await voice.prepare())
+    voice.stop()
+    voice.waitForName()
+    defer {
+        settings.wakeByName = false
+        voice.updateStandby(); voice.stop(); Agent.shared.interrupt()
+        (Tools.standIn, settings.claudePath, session.phase, Speaker.volume, Voice.isScreenLocked, Away.isUserGone) = (nil, path, .idle, 1, locked, gone)
+        try? FileManager.default.removeItem(at: silentClaude)
+    }
+    var bye: [Float] = []
+    for try await part in NaturalVoice.shared.synthesize(Voice.farewell, voice: NaturalVoice.voices[0].id) { bye += part }
+    print("BYE lasts \(Double(bye.count) / 24_000) s")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512
+    /// How often it said bye, and how long after the voice had ended the microphone was off.
+    func say(_ words: String, by who: String, silence: Double) async throws -> (byes: Int, offAt: Double?) {
+        let (samples, voiceEnd) = try audio([(words, silence: silence)], by: who), began = Date()
+        var byes = 0, was = speaker.isSayingGoodbye, echo: ArraySlice<Float> = [], offAt: Double?
+        for n in 0..<samples.count / frames {
+            if speaker.isSayingGoodbye != was { was.toggle(); if was { byes += 1; echo = bye[...] } }
+            if offAt == nil, !session.micOn { offAt = Date().timeIntervalSince(began) - voiceEnd }
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+            buffer.frameLength = AVAudioFrameCount(frames)
+            for i in 0..<frames { buffer.floatChannelData![0][i] = samples[n * frames + i] + (echo.popFirst() ?? 0) * 0.4 + Float.random(in: -0.002...0.002) }
+            voice.tap.ingest(buffer)
+            try await Task.sleep(for: .seconds(max(0.001, Double((n + 1) * frames) / 24_000 - Date().timeIntervalSince(began))))
+        }
+        return (byes, offAt)
+    }
+    for who in ["Samantha", "Daniel", "Karen"] {
+        for isWorking in [false, true] {
+            session.phase = .idle
+            _ = try await say("Hi Jarvis", by: who, silence: 2.5)
+            #expect(session.micOn, "\(who)")
+            let sent = session.transcript.count
+            if isWorking { session.phase = .acting("Working") }
+            // Karen's "Bye Jarvis" alone is misheard as "Bajavas", whether or not it says bye back.
+            let (byes, offAt) = try await say(who == "Karen" ? "Okay thanks, bye Jarvis" : "Bye Jarvis", by: who, silence: 4)
+            let requests = session.transcript.dropFirst(sent).filter { $0.hasPrefix("You:") }
+            print("BYE\t\(who)\tworking \(isWorking)\tsaid \(byes)x\tmic off after \(offAt.map { String(format: "%.2f", $0) } ?? "never")\trequests \(Array(requests))")
+            #expect(byes == 1 && !session.micOn && requests.isEmpty && session.isWorking == isWorking, "\(who), working \(isWorking)")
+            if session.micOn { voice.stop() }
+            voice.waitForName()
+        }
+    }
+}
+
+@Test func itsNameAloneIsNoRequest() {
+    let jarvis = WakeName("Jarvis")
+    for text in ["Hey Jarvis", "Jarvis.", "Jarvis?", "Javis", "Jarvis, Jarvis!", "Hi Jarvis. Hey Jarvis."] { #expect(jarvis.isAlone(text), "\(text)") }
+    for text in ["Jarvis, open Notes", "Hey", "open Jarvis", "service", "", "Hey Marvin"] { #expect(!jarvis.isAlone(text), "\(text)") }
+    for text in ["Hey Jar", "Hey, J", "Hi Jarv", "Jar", "Hi Jarvis"] { #expect(jarvis.isBeginning(text), "\(text)") }
+    for text in ["Hey", "Hey, join the meeting", "J", "Jarring", "Open Notes", "Hey January", ""] { #expect(!jarvis.isBeginning(text), "\(text)") }
+    #expect(WakeName("Iron Man").isBeginning("hey iron") && WakeName("Iron Man").isAlone("iron man"))
+}
+
+/// Called again while it is already awake, it answers again, sends nothing and leaves nothing in the bar. Opt-in: AURAFALL_E2E=1 swift test --filter e2eNameWhileAwake
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+func e2eNameWhileAwake() async throws {
+    let session = Session.shared, voice = Voice.shared, settings = AppSettings.shared, path = settings.claudePath, silentClaude = try makeSilentClaude()
+    (Agent.sharesScreen, settings.speakReplies, settings.claudePath, settings.wakeByName, settings.wakeName, Speaker.volume) = (false, true, silentClaude.path, true, "Jarvis", 0)
+    let mac = PretendMac(), locked = Voice.isScreenLocked, gone = Away.isUserGone
+    Tools.standIn = { await mac.run($0, $1) }
+    (session.phase, session.input) = (.idle, "")
+    await Dictation.shared.load()
+    await NaturalVoice.shared.load()
+    (Voice.isScreenLocked, Away.isUserGone) = ({ false }, { false })
+    #expect(await voice.prepare())
+    voice.stop()
+    voice.waitForName()
+    defer {
+        settings.wakeByName = false
+        voice.updateStandby(); voice.stop(); Agent.shared.interrupt()
+        (Tools.standIn, settings.claudePath, session.phase, Speaker.volume, Voice.isScreenLocked, Away.isUserGone, session.input) = (nil, path, .idle, 1, locked, gone, "")
+        try? FileManager.default.removeItem(at: silentClaude)
+    }
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512
+    /// Returns how often it said hi, and everything that stood in the bar meanwhile.
+    func say(_ words: String, silence: Double, by speaker: String) async throws -> (greetings: Int, shown: [String]) {
+        let samples = try audio([(words, silence: silence)], by: speaker).samples, began = Date()
+        var shown: [String] = [], greetings = 0, wasSpeaking = Speaker.shared.isSpeaking
+        for n in 0..<samples.count / frames {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+            buffer.frameLength = AVAudioFrameCount(frames)
+            for i in 0..<frames { buffer.floatChannelData![0][i] = samples[n * frames + i] + Float.random(in: -0.002...0.002) }
+            voice.tap.ingest(buffer)
+            if !session.input.isEmpty, shown.last != session.input { shown.append(session.input) }
+            if Speaker.shared.isSpeaking != wasSpeaking { wasSpeaking.toggle(); greetings += wasSpeaking ? 1 : 0 }
+            try await Task.sleep(for: .seconds(max(0.001, Double((n + 1) * frames) / 24_000 - Date().timeIntervalSince(began))))
+        }
+        return (greetings, shown)
+    }
+    var answered = 0
+    for speaker in ["Samantha", "Daniel", "Karen"] {
+        let sent = session.transcript.count
+        #expect(try await say("Hi Jarvis", silence: 3, by: speaker).greetings == 1)
+        for time in 1...3 {
+            let (greetings, shown) = try await say("Hey Jarvis", silence: 3, by: speaker)
+            print("AWAKE\t\(speaker) \(time)\tgreetings \(greetings)\tshown \(shown)\tleft “\(session.input)”")
+            answered += greetings
+            #expect(session.micOn && session.input.isEmpty)
+        }
+        Speaker.shared.say("This is a reply.", here: true)
+        #expect(Speaker.shared.isSpeaking)   // nothing left behind keeps it quiet
+        Speaker.shared.stop()
+        let requests = session.transcript.dropFirst(sent).filter { $0.hasPrefix("You:") }
+        #expect(requests.isEmpty, "\(requests)")
+        // What is asked for in the same breath is still done.
+        let before = mac.log.count
+        _ = try await say("Hey Jarvis, scroll down", silence: 2.5, by: speaker)
+        #expect(mac.log.count > before, "\(speaker)")
+        voice.stop()
+        voice.waitForName()
+        try await Task.sleep(for: .milliseconds(400))
+    }
+    print("AWAKE\tanswered \(answered) of 9")
+    #expect(answered >= 8)
+}

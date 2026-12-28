@@ -2,7 +2,10 @@ package local.aurafall.phone
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.SurfaceTexture
 import android.os.Build
+import android.view.Surface
+import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -14,6 +17,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,11 +73,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Where the picture is, in a frame of [frame] that it fills without distortion at [scale] 1. */
@@ -103,8 +113,14 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     KeepPrivate()
 
-    LaunchedEffect(round) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    // Without Tailscale it is a video; if that way fails, the pictures below take over.
+    var isFilm by remember(round) { mutableStateOf(phone.films) }
+    var film by remember(round) { mutableStateOf<Size?>(null) }
+    var isFilmShown by remember(round) { mutableStateOf(false) }
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+
+    LaunchedEffect(round, isFilm) {
+        if (!isFilm) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
                 phone.watch().collect { new ->
                     new.picture?.let { file ->
@@ -127,13 +143,29 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
         awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); if (!isOver) touchedAt++ } }
     }) {
         val shown = picture
+        val hasPicture = if (isFilm) isFilmShown else shown != null
         val glass = rememberGlass()
         Box(Modifier.fillMaxSize().then(glass.behind).background(Color.Black)) {
-            if (shown != null && !isOver) Screenshot(shown, stringResource(R.string.screen_of, ui.macName.orEmpty())) { showsControls = !showsControls }
+            val title = stringResource(R.string.screen_of, ui.macName.orEmpty())
+            if (isFilm) {
+                // Nobody finds the picture here once the app was left or the phone locked.
+                if (!isOver && lifecycleState.isAtLeast(Lifecycle.State.STARTED)) Zoomable(film ?: Size(16f, 10f), { showsControls = !showsControls }) { moved ->
+                    Box(Modifier.fillMaxSize().then(moved), Alignment.Center) {
+                        val size = film ?: Size(16f, 10f)
+                        Film(phone, Modifier.aspectRatio(size.width / size.height).semantics { contentDescription = title }, onSize = { film = it }, onEnd = { isFilm = false }) { new ->
+                            isFilmShown = new == null
+                            why = new?.why
+                            isOver = new?.isOver == true
+                        }
+                    }
+                }
+            } else if (shown != null && !isOver) Zoomable(Size(shown.width.toFloat(), shown.height.toFloat()), { showsControls = !showsControls }) { moved ->
+                Image(shown.asImageBitmap(), title, Modifier.fillMaxSize().then(moved), contentScale = ContentScale.Fit)
+            }
         }
         Column(Modifier.align(Alignment.Center).padding(32.dp).widthIn(max = 420.dp), Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally) {
-            val text = why ?: if (shown == null) stringResource(R.string.screen_coming) else null
-            if (why == null && shown == null) CircularProgressIndicator(color = Color.White)
+            val text = why ?: if (!hasPicture) stringResource(R.string.screen_coming) else null
+            if (why == null && !hasPicture) CircularProgressIndicator(color = Color.White)
             text?.let {
                 Text(it, Modifier.glass(glass, RoundedCornerShape(22.dp), tint = 0.55f).padding(18.dp, 13.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
@@ -142,7 +174,7 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (showsControls || shown == null) RoundGlass(glass, 48, R.drawable.ic_back, stringResource(R.string.back), onBack)
+                if (showsControls || !hasPicture) RoundGlass(glass, 48, R.drawable.ic_back, stringResource(R.string.back), onBack)
             }
             Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
                 // A question that waits for a yes is always there, whatever is hidden.
@@ -188,20 +220,56 @@ private fun RoundGlass(glass: Glass, size: Int, icon: Int, title: String, onClic
         Icon(painterResource(icon), title, Modifier.size((size * 0.46f).dp), tint = Color.White)
     }
 
+/** Shows something as large as [size] that can be zoomed and moved with two fingers. */
 @Composable
-private fun Screenshot(picture: Bitmap, title: String, onTap: () -> Unit) {
+private fun Zoomable(size: Size, onTap: () -> Unit, content: @Composable (Modifier) -> Unit) {
     var zoom by remember { mutableStateOf(Zoom()) }
     var frame by remember { mutableStateOf(Size.Zero) }
-    val size = Size(picture.width.toFloat(), picture.height.toFloat())
+    val tapped by rememberUpdatedState(onTap)
     Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { frame = it.toSize(); zoom = zoom.by(1f, Offset.Zero, Offset.Zero, frame, size) }
         .pointerInput(size) { detectTransformGestures { at, pan, factor, _ -> zoom = zoom.by(factor, at - Offset(frame.width / 2, frame.height / 2), pan, frame, size) } }
         .pointerInput(size) {
-            detectTapGestures(onTap = { onTap() }, onDoubleTap = { at ->
+            detectTapGestures(onTap = { tapped() }, onDoubleTap = { at ->
                 zoom = if (zoom.scale > 1.05f) Zoom() else zoom.by(Zoom.DOUBLE_TAP, at - Offset(frame.width / 2, frame.height / 2), Offset.Zero, frame, size)
             })
         }) {
-        Image(picture.asImageBitmap(), title, Modifier.fillMaxSize().graphicsLayer(zoom.scale, zoom.scale, translationX = zoom.offset.x, translationY = zoom.offset.y), contentScale = ContentScale.Fit)
+        content(Modifier.graphicsLayer { scaleX = zoom.scale; scaleY = zoom.scale; translationX = zoom.offset.x; translationY = zoom.offset.y })
     }
+}
+
+/** The Mac's screen as video, for as long as this is shown. [onChange] hears why there is no picture, null once there is one; [onEnd], that it doesn't come this way any more. */
+@Composable
+private fun Film(phone: Phone, modifier: Modifier, onSize: (Size) -> Unit, onEnd: () -> Unit, onChange: (Watched?) -> Unit) {
+    val changed by rememberUpdatedState(onChange)
+    val ended by rememberUpdatedState(onEnd)
+    val sized by rememberUpdatedState(onSize)
+    AndroidView({ context ->
+        TextureView(context).apply {
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                private var scope = MainScope()
+                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                    scope = MainScope()
+                    scope.launch {
+                        val surface = Surface(texture)
+                        val player = Player(surface) { w, h -> post { sized(Size(w.toFloat(), h.toFloat())) } }
+                        var isOver = false
+                        try { phone.film(player) { isOver = it?.isOver == true; changed(it) } } finally {   // first the decoder lets go of the surface, then it can go
+                            player.close()
+                            surface.release()
+                            if (!isActive) texture.release()
+                        }
+                        if (!isOver) ended()
+                    }
+                }
+                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                    scope.cancel()
+                    return false
+                }
+                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) { }
+                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) { }
+            }
+        }
+    }, modifier)
 }
 
 /** The phone stays on, and the list of recent apps doesn't show the Mac's screen. */

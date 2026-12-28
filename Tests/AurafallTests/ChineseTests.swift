@@ -100,7 +100,7 @@ extension SharedAgentTests {
         let told = FileManager.default.temporaryDirectory.appendingPathComponent("told-\(UUID().uuidString)"), claude = try listeningClaude(told)
         scene.settings.claudePath = claude.path
         defer { link.chineseVoice = voice; scene.settings.claudePath = silentClaude; scene.end(); [told, claude].forEach { try? FileManager.default.removeItem(at: $0) } }
-        link.chineseVoice = { { text in [Float](repeating: 0.1, count: 1000 + text.count) } }
+        link.chineseVoice = { { $1([Float](repeating: 0.1, count: 1000 + $0.count)) } }
         let phone = try scene.pair(), other = try scene.pair("Other")
         func state(_ token: String) async throws -> [String: Any] { try await scene.ask("GET", "/v1/state", token).json }
         func shown(_ key: String) async throws -> String? { try await state(phone.token)[key] as? String }
@@ -230,7 +230,19 @@ extension SharedAgentTests {
     }
 
     /// The Mac's own Chinese voice, as the phone gets it.
-    @MainActor @Test(.enabled(if: ChineseVoice.macVoice != nil)) func theMacsChineseVoiceSpeaks() async throws {
+    @MainActor @Test(.enabled(if: !ChineseVoice.voices().isEmpty)) func theMandarinVoiceCanBeChosen() async throws {
+        let settings = AppSettings.shared, voices = ChineseVoice.voices(), before = settings.mandarinVoiceID
+        defer { settings.mandarinVoiceID = before }
+        #expect(voices.allSatisfy { ["zh-CN", "zh-TW"].contains($0.language) } && Set(voices.map(ChineseVoice.label)).count == voices.count)   // no Cantonese, and none twice
+        settings.mandarinVoiceID = ""
+        #expect(ChineseVoice.macVoice == voices[0])
+        settings.mandarinVoiceID = voices.last!.identifier
+        #expect(ChineseVoice.macVoice == voices.last)
+        settings.mandarinVoiceID = "com.example.deleted"
+        #expect(ChineseVoice.macVoice == voices[0])
+    }
+
+    @MainActor @Test(.enabled(if: !ChineseVoice.voices().isEmpty)) func theMacsChineseVoiceSpeaks() async throws {
         let read = try #require(ChineseVoice.reader()), samples = try await read("已经在 Safari 里打开了。要我告诉小王吗？")
         #expect(samples.count > ChineseVoice.rate && samples.contains { abs($0) > 0.1 })
     }

@@ -1,4 +1,5 @@
 import Foundation
+import IrohLib
 import Testing
 @testable import Aurafall
 
@@ -19,14 +20,15 @@ extension SharedAgentTests {
 
     /// The Android app's own network code (RealMacTest.kt) against the same server, so that the two can't drift apart.
     /// Needs a JDK and the Android command-line tools. Opt-in: AURAFALL_E2E=1 swift test --filter e2eAndroidApp
-    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
-    func e2eAndroidApp() async throws {
-        try await serve { base, code in
+    /// Once through Tailscale's door and once without it. AURAFALL_RELAY=1 has the second one found by iroh's relays, as from anywhere, and not only on this Mac.
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"), arguments: [false, true])
+    func e2eAndroidApp(isDirect: Bool) async throws {
+        try await serve(isDirect: isDirect) { base, code in
             let p = Process(), folder = Self.repo.appendingPathComponent("Android/Jarvis")
             (p.executableURL, p.currentDirectoryURL) = (folder.appendingPathComponent("gradlew"), folder)
             p.arguments = ["testDebugUnitTest", "--tests", "*RealMacTest", "--rerun", "--console=plain"]
             let sdk = ["ANDROID_HOME": NSHomeDirectory() + "/Library/Android/sdk"]
-            p.environment = sdk.merging(ProcessInfo.processInfo.environment) { $1 }.merging(["AURAFALL_MAC": base, "AURAFALL_CODE": code]) { $1 }
+            p.environment = sdk.merging(ProcessInfo.processInfo.environment) { $1 }.merging(isDirect ? ["AURAFALL_LINK": base] : ["AURAFALL_MAC": base, "AURAFALL_CODE": code]) { $1 }
             return p
         }
     }
@@ -62,7 +64,7 @@ extension SharedAgentTests {
     private static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardizedFileURL
 
     /// Runs a phone app's test, which gets the server's address and a code, and expects it to end well.
-    @MainActor private func serve(_ app: (_ base: String, _ code: String) -> Process) async throws {
+    @MainActor private func serve(isDirect: Bool = false, _ app: (_ base: String, _ code: String) -> Process) async throws {
         let scene = try await PhoneScene(), link = scene.link, session = scene.session, mac = PretendMac(), port = link.server.port
         Tools.standIn = { await mac.run($0, $1) }
         defer { Tools.standIn = nil; scene.end() }
@@ -105,8 +107,20 @@ extension SharedAgentTests {
             default: return "unknown"
             }
         }
+        let direct = link.direct, secret = SecretKey.generate().toBytes(), stored = direct.secret, source = ScreenWatch.shared.source
+        if isDirect {
+            (direct.isLocal, direct.secret) = (ProcessInfo.processInfo.environment["AURAFALL_RELAY"] != "1", { secret })
+            ScreenWatch.shared.source = {
+                let screen = PretendScreen()
+                Task { for i in 1..<400 { try? await Task.sleep(for: .milliseconds(100)); screen.draw(i) } }
+                return screen
+            }
+            await direct.start()
+            #expect(await AppControl.waitUntil(30) { direct.state == .ready })   // a relay has to know this Mac first
+        }
+        defer { ScreenWatch.shared.source = source; (direct.isLocal, direct.secret) = (false, stored); if isDirect { Task { await direct.stop() } } }
         link.phones.newCode(now: Date().addingTimeInterval(600))   // Gradle may take longer than a code lasts
-        let p = app("http://127.0.0.1:\(port)", link.phones.code!.text), input = Pipe(), output = Pipe()
+        let p = app(isDirect ? link.pairingLink ?? "" : "http://127.0.0.1:\(port)", link.phones.code!.text), input = Pipe(), output = Pipe()
         (p.standardInput, p.standardOutput) = (input, output)
         var printed = ""
         Agent.follow(output) { data in

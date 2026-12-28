@@ -17,7 +17,10 @@ import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Process
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -26,8 +29,12 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -77,16 +84,181 @@ class Sound(private val context: Context) {
     enum class Microphone { PHONE, HEADSET }
     @Volatile var microphone = Microphone.PHONE; private set
 
-    /** Says something short, or gives the notes where there is no such recording. */
-    suspend fun greet(recording: ByteArray?) = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) { if (recording == null || !play(recording)) play(Tone.END, inCall = false) }
+    /** Says something short, or gives the notes where there is no such recording. A phone that is on silent vibrates instead. */
+    suspend fun greet(recording: ByteArray?) {
+        if (!mayInterrupt) return buzz()
+        withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) { if (recording == null || !play(recording)) play(Tone.END, inCall = false) }
+    }
 
-    /** Records until the person stops talking or [finishRecording]. Null if there was nothing to hear. */
-    suspend fun record(onLevel: (Double) -> Unit): ByteArray? = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) {
+    /** The bar or the button turned the conversation on or off. */
+    suspend fun mark(isOn: Boolean) = if (mayInterrupt) withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) { play(if (isOn) Tone.START else Tone.END, inCall = false) } else buzz()
+
+    fun buzz() { context.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(BUZZ_MS, VibrationEffect.DEFAULT_AMPLITUDE)) }
+
+    // MARK: "Hey Jarvis"
+
+    /** What was said without a button: the sound, and where the name ends in it, in ms, if it is in there. */
+    class Said(val pcm: ByteArray, val nameEnds: Int?, val goesOn: Boolean = true)
+
+    /** A call rings or is going on. Nobody is listened to then. */
+    val isInCall get() = audio.mode != AudioManager.MODE_NORMAL
+
+    @Volatile private var conversation: AudioFocusRequest? = null
+
+    /** Music and videos pause from now until [release], not only while somebody speaks. False if something more important has the sound. */
+    fun hold(onLost: () -> Unit): Boolean {
+        if (conversation != null) return true
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE).setAudioAttributes(attributes(inCall = false))
+            .setOnAudioFocusChangeListener { if (it == AudioManager.AUDIOFOCUS_LOSS || it == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) onLost() }.build()
+        if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        conversation = request
+        return true
+    }
+
+    fun release() {
+        conversation?.let(audio::abandonAudioFocusRequest)
+        conversation = null
+    }
+
+    /** How loud the name was. Whoever goes on talking to the phone is about as loud; the room, the television and the end of the phone's own answer aren't. */
+    @Volatile private var calledAt = 0.0
+    /** Somebody pressed, so there is no name to compare a voice with. */
+    fun forgetCaller() { calledAt = 0.0 }
+
+    /** Listening has to keep up with the sound, and a phone in a pocket gives other threads little time. */
+    private val listener = Executors.newSingleThreadExecutor { work -> Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO); work.run() }, "listener") }.asCoroutineDispatcher()
+
+    /**
+     * Listens on this phone until [word] is said, for hours if need be, on the phone's own microphone. Other apps keep the sound meanwhile.
+     * [isForUs] then decides, while the recording goes on so that nothing is lost: false goes back to waiting.
+     * Returns what was said in the same breath, or if they wait for an answer ([Said.goesOn] is false) only the name.
+     */
+    suspend fun waitForName(word: WakeWord, onLevel: (Double) -> Unit, isForUs: suspend (name: ByteArray, isCertain: Boolean) -> Boolean): Said = withContext(listener) {
+        withMicrophone(null) { read ->
+            word.reset()
+            Log.i("Aurafall", "Waiting for the name")
+            val lately = Lately(NAME_MS * SAMPLE_RATE / 1000)
+            val step = ShortArray(WakeWord.STEP)
+            var steps = 0
+            while (true) {
+                ensureActive()
+                if (!read.fill(step) || steps++ % CALL_STEPS == 0 && isInCall) throw SoundBusy()
+                lately.add(step)
+                if (!word.hear(step)) continue
+                followName(read, word, lately, onLevel, isForUs)?.let { return@withMicrophone it }
+                word.reset()
+                lately.clear()
+            }
+            @Suppress("UNREACHABLE_CODE") throw SoundBusy()
+        }
+    }
+
+    private suspend fun followName(read: Read, word: WakeWord, lately: Lately, onLevel: (Double) -> Unit, isForUs: suspend (ByteArray, Boolean) -> Boolean): Said? = coroutineScope {
+        var isCertain = word.isCertain
+        val volume = voiceLevel(lately.last())
+        val tail = ShortArray(WakeWord.STEP)   // the model may notice just before the last sound of the name, and is surer after it
+        repeat(TAIL_MS / WakeWord.STEP_MS) {
+            if (!read.fill(tail)) throw SoundBusy()
+            lately.add(tail)
+            word.hear(tail)
+            isCertain = isCertain || word.isCertain
+        }
+        val name = lately.last().let { bytes(it, it.size) }
+        val answer = async(Dispatchers.Main) { isForUs(name, isCertain) }
+        val pcm = ByteArrayOutputStream().apply { write(name) }
+        val end = EndOfSpeech(word.background, atLeast = volume * NEAR, warmUp = 0)
+        val frame = ShortArray(FRAME_SAMPLES)
+        var verdict = EndOfSpeech.Verdict.LISTENING
+        var time = 0
+        while (true) {
+            if (answer.isCompleted) {
+                if (!answer.await()) return@coroutineScope null
+                calledAt = volume
+                if (!end.heardSpeech && time >= WAITS_MS) return@coroutineScope Said(name, ms(name), goesOn = false)
+                if (verdict == EndOfSpeech.Verdict.FINISHED) return@coroutineScope Said(pcm.toByteArray(), ms(name))
+            }
+            if (!read.fill(frame)) throw SoundBusy()
+            time += FRAME_MS
+            if (verdict != EndOfSpeech.Verdict.LISTENING) continue   // they have finished, and only the answer is missing
+            pcm.write(bytes(frame, frame.size))
+            val level = loudness(frame, frame.size)
+            if (answer.isCompleted) onLevel(level)
+            verdict = end.hear(level)
+        }
+        @Suppress("UNREACHABLE_CODE") null
+    }
+
+    /**
+     * The next thing somebody says while the conversation is on. Null once [isOver]. Noises are left out; [onVoice] hears when a voice begins and ends.
+     * Whoever says the name again gets it noted, as the Mac may have heard it too.
+     */
+    suspend fun recordNext(word: WakeWord, onVoice: (Boolean) -> Unit, onLevel: (Double) -> Unit, isOver: () -> Boolean): Said? = withContext(listener) {
+        withMicrophone(null) { read ->
+            val frame = ShortArray(FRAME_SAMPLES)
+            repeat(ECHO_MS / FRAME_MS) { if (!read.fill(frame)) throw SoundBusy() }
+            word.reset()
+            val step = ShortArray(WakeWord.STEP)
+            var filled = 0
+            fun isName(): Boolean {
+                var isName = false
+                for (sample in frame) {
+                    step[filled++] = sample
+                    if (filled == step.size) { filled = 0; isName = word.hear(step) || isName }
+                }
+                return isName
+            }
+            val before = Lately(BEFORE_MS * SAMPLE_RATE / 1000)
+            var background = 0.0
+            var loud = 0
+            var frames = 0
+            while (true) {
+                ensureActive()
+                if (!read.fill(frame) || frames++ % CALL_FRAMES == 0 && isInCall) throw SoundBusy()
+                if (isOver()) return@withMicrophone null
+                isName()
+                before.add(frame)
+                val level = loudness(frame, frame.size)
+                val least = maxOf(background * EndOfSpeech.ABOVE_BACKGROUND, EndOfSpeech.QUIETEST_SPEECH, calledAt * NEAR)
+                loud = if (background > 0 && level > least) loud + 1 else 0
+                background = EndOfSpeech.follow(background, level)
+                if (loud < ONSET_FRAMES) continue
+                loud = 0
+                onVoice(true)
+                val pcm = ByteArrayOutputStream().apply { before.last().let { write(bytes(it, it.size)) } }
+                val end = EndOfSpeech(background, SHORT_MS, calledAt * NEAR, warmUp = 0)
+                var nameEnds: Int? = null
+                var verdict = EndOfSpeech.Verdict.LISTENING
+                while (verdict == EndOfSpeech.Verdict.LISTENING) {
+                    ensureActive()
+                    if (!read.fill(frame)) throw SoundBusy()
+                    pcm.write(bytes(frame, frame.size))
+                    if (isName()) nameEnds = pcm.size() / 2 * 1000 / SAMPLE_RATE + TAIL_MS
+                    val now = loudness(frame, frame.size)
+                    onLevel(now)
+                    verdict = end.hear(now)
+                }
+                onVoice(false)
+                before.clear()
+                if (verdict == EndOfSpeech.Verdict.FINISHED) return@withMicrophone Said(pcm.toByteArray(), nameEnds)
+            }
+            @Suppress("UNREACHABLE_CODE") null
+        }
+    }
+
+    /** Waits for all of [frame]. False if the microphone is gone. */
+    private suspend fun Read.fill(frame: ShortArray): Boolean = invoke(frame) == frame.size
+    private fun bytes(samples: ShortArray, count: Int) = ByteArray(count * 2) { i -> (samples[i / 2].toInt() shr if (i % 2 == 0) 0 else 8).toByte() }
+    private fun ms(pcm: ByteArray) = pcm.size / 2 * 1000 / SAMPLE_RATE
+
+    /** Hands off the finished recording before playing the end tone. Returns null if there was nothing to hear. */
+    suspend fun record(onLevel: (Double) -> Unit, onRecorded: (ByteArray) -> Unit): ByteArray? = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) {
         isFinished = false
         try {
             val headset = connectHeadset()
             play(Tone.START, headset != null)
             val pcm = listen(headset, onLevel)
+            currentCoroutineContext().ensureActive()
+            pcm?.let(onRecorded)
             play(Tone.END, headset != null)
             pcm
         } finally { disconnectHeadset() }
@@ -101,6 +273,12 @@ class Sound(private val context: Context) {
         text.isEmpty()
     }
 
+    /** Plays 16-bit mono sound as it comes, or returns false if none does. */
+    suspend fun play(parts: ReceiveChannel<ByteArray>, rate: Int): Boolean {
+        val first = parts.receiveCatching().getOrNull() ?: return false
+        return withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) { play(first, parts, rate) }
+    }
+
     fun close() {
         voice?.shutdown()
         voice = null
@@ -108,6 +286,7 @@ class Sound(private val context: Context) {
 
     /** Cancels [use] when something else takes over, such as a phone call. */
     private suspend fun <T> withFocus(gain: Int, use: suspend () -> T): T = coroutineScope {
+        if (conversation != null) return@coroutineScope use()   // it has the sound already, and [Phone] ends all of it
         val job = coroutineContext.job
         val request = AudioFocusRequest.Builder(gain).setAudioAttributes(attributes(inCall = false))
             .setOnAudioFocusChangeListener {
@@ -137,9 +316,11 @@ class Sound(private val context: Context) {
     private suspend fun <T> withMicrophone(headset: AudioDeviceInfo?, use: suspend (Read) -> T): T {
         testRecording(context)?.let { samples ->
             var at = 0
+            val began = SystemClock.elapsedRealtime()
             return use { frame ->
                 yield()
-                Thread.sleep(frame.size * 1000L / SAMPLE_RATE)   // holds the thread, as a real microphone does
+                // Holds the thread until that much has been said, as a real microphone does.
+                Thread.sleep((began + (at + frame.size) * 1000L / SAMPLE_RATE - SystemClock.elapsedRealtime()).coerceAtLeast(0))
                 for (i in frame.indices) frame[i] = samples.getOrElse(at++) { 0 }
                 frame.size
             }
@@ -241,6 +422,69 @@ class Sound(private val context: Context) {
         } finally { track.release() }
     }
 
+    private suspend fun play(first: ByteArray, more: ReceiveChannel<ByteArray>, rate: Int): Boolean {
+        val format = AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
+        val least = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val track = try {
+            AudioTrack.Builder().setAudioAttributes(attributes(inCall = false)).setAudioFormat(format).setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(maxOf(least, rate / 4 * 2)).build()
+        } catch (e: UnsupportedOperationException) {
+            Log.w("Aurafall", "Can't play the reply as it comes", e)
+            return false
+        }
+        return whilePluggedIn { isUnplugged ->
+            withContext(Dispatchers.IO) {
+                try {
+                    track.play()
+                    var written = 0
+                    var part: ByteArray? = first
+                    while (part != null) {
+                        var at = 0
+                        while (at < part.size) {
+                            ensureActive()
+                            if (isUnplugged.isCompleted) return@withContext true
+                            // Never waits in there, so that stopping takes effect at once.
+                            val count = track.write(part, at, part.size - at, AudioTrack.WRITE_NON_BLOCKING)
+                            if (count < 0) {
+                                Log.w("Aurafall", "Can't play the reply ($count)")
+                                return@withContext true
+                            }
+                            at += count
+                            if (at < part.size) delay(TICK_MS)
+                        }
+                        written += part.size / 2
+                        part = more.receiveCatching().getOrNull()
+                    }
+                    // A short sound only starts once the buffer is full, and `stop` would forget how far it is: silence pushes the last word out.
+                    val silence = ByteArray(rate / 10 * 2)
+                    withTimeoutOrNull(written * 1_000L / rate + VOICE_MS) {
+                        while (track.playbackHeadPosition < written && !isUnplugged.isCompleted) {
+                            track.write(silence, 0, silence.size, AudioTrack.WRITE_NON_BLOCKING)
+                            delay(TICK_MS)
+                        }
+                    }
+                    true
+                } finally {
+                    try { track.pause(); track.flush() } catch (_: IllegalStateException) { }
+                    track.release()
+                }
+            }
+        }
+    }
+
+    /** Runs [play] and tells it when the headphones go: then not out loud for everyone, as it can still be read in the app. */
+    private suspend fun <T> whilePluggedIn(play: suspend (CompletableDeferred<Unit>) -> T): T {
+        val isUnplugged = CompletableDeferred<Unit>()
+        val unplugged = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                Log.i("Aurafall", "Headphones gone, so the reply stops")
+                isUnplugged.complete(Unit)
+            }
+        }
+        context.registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        try { return play(isUnplugged) } finally { context.unregisterReceiver(unplugged) }
+    }
+
     /** False if Android can't play it. */
     private suspend fun play(recording: ByteArray): Boolean {
         val player = MediaPlayer()
@@ -316,11 +560,29 @@ class Sound(private val context: Context) {
         } finally { file.delete() }
     }
 
-    private companion object {
+    internal companion object {
         @SuppressLint("InlinedApi")   // older Androids just never report the newest
         val HEADPHONES = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID)
+        /** As much from before the name was noticed goes with it; it takes about a second to say. */
+        const val NAME_MS = 2_000
+        /** Whoever hasn't gone on this long after the name waits for a sign. */
+        const val WAITS_MS = 450
+        /** The end of the name itself may still be heard for this long. */
+        const val TAIL_MS = 160
+        /** Loudspeakers and rooms go on sounding for a moment. */
+        const val ECHO_MS = 240
+        /** Kept from before a voice was noticed. */
+        const val BEFORE_MS = 450
+        const val ONSET_FRAMES = 2
+        const val SHORT_MS = EndOfSpeech.PAUSE_MS
+        /** Whoever is this much quieter than the one who said the name is further away, or a television. */
+        const val NEAR = 0.15
+        const val CALL_STEPS = 12
+        const val CALL_FRAMES = 33
+        const val BUZZ_MS = 60L
         const val HEADSET_MS = 3_000L
         const val VOICE_MS = 5_000L
+        const val TICK_MS = 20L
     }
 }

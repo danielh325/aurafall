@@ -14,8 +14,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** The Mac this phone belongs to. */
-class Paired(val host: String, val name: String, val token: String)
+/** The Mac this phone belongs to: where it is on Tailscale, unless [host] is empty, and with a [ticket], how to get there without. */
+class Paired(val host: String, val name: String, val token: String, val ticket: String? = null)
 
 /** Keeps the token encrypted with a key that can't leave this phone. Never part of a backup (see backup.xml). Trouble with the key is a [GeneralSecurityException]. */
 class Vault(context: Context) {
@@ -25,10 +25,7 @@ class Vault(context: Context) {
         val host = prefs.getString("host", null) ?: return null
         val name = prefs.getString("name", null) ?: return null
         return try {
-            val sealed = Base64.decode(prefs.getString("token", null) ?: return null, Base64.NO_WRAP)
-            val cipher = Cipher.getInstance(CIPHER)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV_BYTES))
-            Paired(host, name, String(cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)))
+            Paired(host, name, String(open("token") ?: return null), prefs.getString("ticket", null))
         } catch (e: GeneralSecurityException) {   // if the key is gone for good, the user pairs again
             Log.w("Aurafall", "Can't read the token", e)
             null
@@ -40,19 +37,40 @@ class Vault(context: Context) {
         set(value) = prefs.edit().putBoolean("aiConsentV2", value).apply()
 
     fun save(paired: Paired) {
+        prefs.edit().putBoolean("aiConsentV2", true).putString("host", paired.host).putString("name", paired.name)
+            .putString("token", seal(paired.token.toByteArray())).putString("ticket", paired.ticket).apply()
+    }
+
+    /** What this phone proves with that it is itself. It stays the same, so a Mac knows it again when it is paired once more. */
+    fun device(make: () -> ByteArray): ByteArray = try { open("device") } catch (e: GeneralSecurityException) {
+        Log.w("Aurafall", "Can't read this phone's key, so it gets a new one", e)
+        null
+    } ?: make().also { prefs.edit().putString("device", seal(it)).apply() }
+
+    private fun seal(secret: ByteArray): String {
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val sealed = cipher.iv + cipher.doFinal(paired.token.toByteArray())
-        prefs.edit().putBoolean("aiConsentV2", true).putString("host", paired.host).putString("name", paired.name)
-            .putString("token", Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(secret), Base64.NO_WRAP)
     }
+
+    private fun open(name: String): ByteArray? {
+        val sealed = Base64.decode(prefs.getString(name, null) ?: return null, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance(CIPHER)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV_BYTES))
+        return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
+    }
+
+    /** Keep the connection while the app isn't on the screen, or alerts arrive late. */
+    var staysConnected: Boolean
+        get() = prefs.getBoolean("staysConnected", true)
+        set(value) = prefs.edit().putBoolean("staysConnected", value).apply()
 
     /** Android can hand over the link that opened the app again much later. */
     var usedCode: String?
         get() = prefs.getString("code", null)
         set(code) = prefs.edit().putString("code", code).apply()
 
-    fun clear() = prefs.edit().remove("aiConsentV2").remove("host").remove("name").remove("token").apply()
+    fun clear() = prefs.edit().remove("aiConsentV2").remove("host").remove("name").remove("token").remove("ticket").apply()
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance(STORE).apply { load(null) }

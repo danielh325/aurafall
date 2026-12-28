@@ -2,7 +2,7 @@
 
 Everything it can do, how to set up your phone, and what to know about safety. For the short version, see the [README](../README.md).
 
-**Contents:** [Permissions](#permissions) · [What it can do](#what-it-can-do) · [Use it](#use-it) · [Other AIs](#other-ais) · [From your phone](#from-your-phone) · [Safety and privacy](#safety-and-privacy) · [Optional extras](#optional-extras) · [Development](#development)
+**Contents:** [Permissions](#permissions) · [What it can do](#what-it-can-do) · [Use it](#use-it) · [Other AIs](#other-ais) · [From your phone](#from-your-phone) · [Scheduled tasks](#scheduled-tasks) · [Chat alerts](#chat-alerts) · [Safety and privacy](#safety-and-privacy) · [Optional extras](#optional-extras) · [Development](#development)
 
 ## Permissions
 
@@ -22,6 +22,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 - **Answers as soon as it's done:** Claude writes its reply along with the steps, so you hear it when they finish. It still checks the screen afterwards and corrects itself if something is off.
 - **Presses buttons the moment they show up:** "press Download, and Save as soon as it comes up". Your Mac watches the window itself, so Claude needn't look again for each step. Anything that sends, pays, deletes or allows something still pauses for you first. Move the mouse or type to stop the wait.
 - **Repeats without Claude:** ask for the same fixed thing again, like "start the dev server", and it runs at once. If a step no longer works, Claude takes over. Commands that commit, push or delete are never repeated this way. Reset it in **Settings › General › Memory**.
+- **Checks what it types:** it waits until a text box has the cursor, looks whether the text is there and adds what is missing. Where an app doesn't show its text, it looks at the screen instead. If something goes wrong, the app and the reason go into the log of your Mac, never the text.
 - **Leaves password apps alone:** 1Password, Bitwarden, Apple Passwords and similar are hidden from its screenshots.
 - **Runs agents side by side:** up to four Claude Code or Codex jobs in the background. When one ends, you hear so in a sentence on the device that started it, as soon as nobody is talking. Its result is behind its name under the bar.
 - **Works your other AIs:** asks ChatGPT or Claude in their own apps, answers Claude Code in your terminal, and passes answers between them.
@@ -33,13 +34,17 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 
 | To do this | Do this |
 |---|---|
-| Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd> |
-| Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic. While it listens, the bar glows orange. A soft sound tells you when it starts and stops; **Settings › General › Voice** turns that off |
-| Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. Off at first; switch it on and pick a name in **Settings › General › Voice**. It can also [hear you from further away](#hearing-you-from-further-away) |
+| Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd>. While nothing is going on, the bar is only a small pill. Rest the mouse on it, click it or use the shortcut to open it. It grows with what you say or type |
+| Move the bar | Open it and drag it to the left, middle or right. In the middle, the pill sits in the menu bar beside the camera, so it covers no window |
+| Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic. While it listens, the bar glows orange. A soft sound tells you when it starts and stops, unless it says hi instead; **Settings › General › Voice** turns that off |
+| Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. It says hi and bye back, so you know it heard you. Off at first; switch it on and pick a name in **Settings › General › Voice**. It can also [hear you from further away](#hearing-you-from-further-away) |
 | Keep the Mac awake | Say "keep my Mac awake for two hours", or pick a time in **Settings › Stay awake** and click **Start**. The time that is left counts down in the bar. The screen stays on, so it doesn't lock by itself either |
-| Leave it running while you're out | Say "turn on away mode", then close the lid. That is **Stay awake** with both of its switches on: **Keep running when I close the lid** and **Black screen when I leave**. A test for your own MacBook is in the same place. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
+| Leave it running while you're out | Say "turn on away mode", then close the lid. That is **Stay awake** with both of its switches on: **Keep running when I close the lid** and **Black screen when I start**. The screen goes black at once, and you have 10 seconds to close the lid. A test for your own MacBook is in the same place. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
 | Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
-| Move to another Mac, or keep a backup | **Settings › Backup** saves your settings and Teach answers in a file, and reads one back. You see every change first and can undo it |
+| Hear when any AI chat is done | Switch on **Settings › General › Chat alerts** and the apps you want. [More](#chat-alerts) |
+| Have something done later | Say "when my GPT usage has reset, send Continue in my ChatGPT chat" or "at eleven tonight, run the tests", or use **Settings › Tasks**. [More](#scheduled-tasks) |
+| Change its settings by asking | "Talk a bit faster", "move your bar to the left" or "stop reading replies aloud". It asks once and changes nothing without your yes. Safety settings, permissions and phones stay in **Settings**, for you alone |
+| Move to another Mac, or keep a backup | **Settings › Backup** saves the settings you pick in a file, along with Teach answers and task shortcuts, and reads one back. You see every change first and can undo it |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |
 | Keep a note on the screen longer | Rest the mouse on it |
@@ -72,7 +77,7 @@ On one MacBook Air, that took it from about 3 meters to roughly 8–10, by one p
 
 ## Other AIs
 
-Aurafall always runs on Claude Code, but Claude Code can send its requests to another company or to a model on your Mac. Choose one in **Settings › General › AI** and paste its key, which is kept in your Keychain. Background Claude Code jobs then use it too.
+Aurafall always runs on Claude Code, but Claude Code can send its requests to another company or to a model on your Mac. After the setup you are asked which AI you want; nothing is assumed. For another one than Claude you need no Claude account, only Claude Code itself, which Aurafall can install. You can change the AI in **Settings › General › AI**. Paste its key, which is kept in your Keychain. Background Claude Code jobs then use it too.
 
 | AI | Address | Model | Can it see your screen? |
 |---|---|---|---|
@@ -89,15 +94,26 @@ Aurafall always runs on Claude Code, but Claude Code can send its requests to an
 
 ## From your phone
 
-Your phone and your Mac find each other through [Tailscale](https://tailscale.com), a private network of your own devices that is free for personal use. Nothing is opened to the internet.
+There are two ways to connect them, and both can be on at once.
+
+**Without any other app** (Jarvis for Android 2.2 or newer):
+
+1. In Aurafall, open **Settings › Phone**, switch on **Use Aurafall from my phone** and then **Connect without Tailscale**.
+2. Click **Show a code**, and in the app on your phone tap **Scan the code**.
+
+The two find each other with [iroh](https://www.iroh.computer), and everything between them is encrypted. Where they can't reach each other directly, one of iroh's free relays passes it on. It can't read any of it, but sees addresses, times and amounts. These relays are meant for hobby use and come without a guarantee. The live screen is a video this way. In the app's menu, **Stay connected** keeps the connection while you use other apps, so that alerts come at once; it needs a little more battery.
+
+**Through [Tailscale](https://tailscale.com)**, a private network of your own devices that is free for personal use. This works with every phone, also with the web app and on iPhone. Nothing is opened to the internet:
 
 1. Install Tailscale on your Mac and your phone, and sign in to the same account on both.
 2. In Aurafall, open **Settings › Phone** and switch on **Use Aurafall from my phone**. If a **Turn on HTTPS** button appears, click it: phones only allow the microphone on a secure page. The certificate lists your Mac's Tailscale name publicly.
 3. Click **Show a code** and point your phone's camera at it. On an iPhone, add the page to your Home Screen first and pair it from there, or scan the code in [Jarvis for iOS](../iOS/README.md). On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](../Android/Jarvis/README.md), which also works with the screen off.
 
+**"Hey Jarvis" on the phone** (Jarvis for Android 2.3 or newer): tap the sound wave at the top of the app and switch it on. "Hey Jarvis" begins a conversation, "Bye Jarvis" ends it, and a small bar over other apps does the same with a tap. If your Mac hears the name too, only the Mac answers. Next to your Mac, just talk to the Mac.
+
 Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked. **Stay awake** sees to that while you're out, and your voice can [unlock it](#unlocking-by-voice).
 
-**Chinese:** Jarvis can detect Mandarin and English automatically. With **Understand Chinese** enabled in **Settings › Phone**, the Mac uses Apple’s speech model for Mandarin and answers in Simplified Chinese.
+**Chinese:** Jarvis can detect Mandarin and English automatically. With **Understand Chinese** enabled in **Settings › General** or **› Phone**, the Mac uses Apple’s speech model for Mandarin, both for its own microphone and for your phone, and answers in Simplified Chinese. At the Mac, the words appear in the bar when you pause, not while you speak. Aurafall asks for this when you set it up, and downloads what it needs by itself.
 
 **A copy of your own:** `AURAFALL_APP_NAME="Jarvis" AURAFALL_BUNDLE_ID="local.jarvis.app" ./scripts/bundle.sh` builds one under another name. Don't run both at once: they share the shortcut, Esc Esc and the phone connection.
 
@@ -122,34 +138,74 @@ This is new, and has worked on the real lock screen of one Mac so far (macOS 27.
 - **It doesn't work after a restart** until you have signed in once, or while your Mac is asleep.
 - **It stops after two failed tries** until you sign in yourself, so macOS doesn't lock you out. If you change your password, it removes the old one and asks for the new one.
 
+## Scheduled tasks
+
+A task is done once, at a set time or when a condition is met. It has four parts:
+
+| | Example |
+|---|---|
+| **When** | my GPT usage has reset |
+| **Then** | send "Continue" in my ChatGPT chat |
+| **Check** | every 5 minutes (not for a set time) |
+| **Give up** | after 2 hours |
+
+Say it, from your phone too, or fill it in under **Settings › Tasks**. If something is missing, Aurafall asks. It reads all of it back, and nothing starts without your yes. Until it starts you can edit or cancel it there, or say "give it another hour" or "cancel the GPT task".
+
+- **Where it can look:** an app's window, a web page open in a tab, a folder such as Downloads, or the usage limit of ChatGPT and Codex. It looks without bringing anything to the front. What it finds goes to Claude's small model, Haiku, which only says whether the condition is met. Unsure counts as no.
+- **The usage limit** is read from what the ChatGPT app writes down on your Mac, so it takes no AI and Aurafall simply waits for the reset. This isn't a documented feature of ChatGPT and may stop working.
+- **You confirm once.** After that Aurafall doesn't ask again. A message is sent only if exactly those words are in the field and the right chat is open; otherwise it is skipped and you are told. Other steps that send, buy or delete go ahead if they are plainly part of the task you confirmed, which Haiku checks. Something you never agreed to is left out, and you are told. Only if you are talking to Aurafall at that moment does it ask first.
+- **If you're using the Mac** when it starts, it waits until you leave the mouse and keyboard alone for 3 seconds. The stop button and <kbd>Esc</kbd> <kbd>Esc</kbd> end it.
+- **Your Mac stays awake** until the task is over, unless you turn that off, and until the battery is as low as chosen under Stay awake or the Mac gets too hot. It has to be unlocked, with Aurafall open. With the lid closed, turn on Stay awake too.
+- **If it didn't happen in time,** the task expires and Aurafall tells you, also if it couldn't look.
+- **Shortcuts** keep a task under a number from 10 to 99: "Make shortcut 27: when my GPT usage has reset, send Continue in my ChatGPT chat. Check every 5 minutes, give up after 2 hours." It can also start right away or at a time of day. Saving it starts nothing. Later, say or type just "27" (or "shortcut 27", "二十七"), on the Mac or your phone: Aurafall reads it back and starts it after one yes. Change, move or delete one by voice or in **Settings › Tasks**; a task already waiting keeps the version you confirmed.
+
+## Chat alerts
+
+Aurafall tells you when an answer it asked for is there. With **Settings › General › Chat alerts** it does so for every AI chat on your Mac, also those you started yourself. All of it is off at first, and each app has its own switch.
+
+| App | What it follows |
+|---|---|
+| Claude | Every chat in the list, and Claude Code in the app. The list has to be showing |
+| ChatGPT | The chat that is open, and longer work, also in the background |
+| DeepSeek Harness | Every chat in the list |
+| Orca | Every chat and agent |
+| Terminal | Claude Code and Codex |
+
+- **Every 5 seconds** it notes which chats are at work and whether the noted ones are done. A chat that begins and ends in between is missed, and so is one that was done before you switched this on.
+- **You hear nothing** about a chat you are looking at. If you have left the Mac, your phone is told instead.
+- **If it can't tell how a chat ended,** it says that it couldn't confirm it. Stopped or failed isn't called finished where the app shows the difference. A chat that waits for your OK isn't over, so you hear nothing yet.
+- **It only reads titles and states,** keeps them in memory and sends them nowhere but to your phone. Websites aren't read.
+- **An update of one of these apps can break this,** because they have no official way to ask.
+
 ## Safety and privacy
 
 - **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. Lock Screen shortcuts on iPhone and optional headset sessions on Android can let someone else issue commands while the phone is locked; choosing **Only me** in Settings › My voice keeps most people out.
 - **Screenshots go to Claude, or to the [other AI](#other-ais) you chose.** Most requests include one, so close anything private first.
 - **Your Mac watches for a button by itself.** For that it reads the list of what is in the front window, or a picture of it if the app gives out no list. That picture is neither kept nor sent.
-- **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
+- **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 10 seconds unless you cancel. You can make it longer in Settings.
 - **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it has "hi" or "bye" and the name in it. If it listens only to you, what others say isn't even turned into text. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name, except to [unlock](#unlocking-by-voice).
-- **Stay awake with the lid closed or a black screen leaves your Mac unlocked,** because Aurafall can't use a locked Mac. It locks when someone opens the lid or touches it. This needs no password. Until then it ignores voices in the room and says nothing aloud, and anything that needs your OK waits for a yes from your phone. Don't put your Mac in a bag while it's on: it keeps running. With the lid closed it ends sooner when the Mac gets hot. Without those two switches **Stay awake** only keeps the Mac and its screen on, and never covers or locks anything.
+- **Stay awake with the lid closed or a black screen leaves your Mac unlocked,** because Aurafall can't use a locked Mac. It locks when someone opens the lid, or touches it while the screen is black. This needs no password. Until then it ignores voices in the room and says nothing aloud, and anything that needs your OK waits for a yes from your phone. Don't put your Mac in a bag while it's on: it keeps running. With the lid closed it ends sooner when the Mac gets hot. Without those two switches **Stay awake** only keeps the Mac and its screen on, and never covers or locks anything.
 - **You choose whom it listens to** in **Settings › My voice**: everyone (as it comes), only you, or you and people you add by name.
   - Each of you reads four sentences aloud once, which takes about 20 seconds. The words light up as you say them. You can whisper or mumble afterwards.
   - Everybody else is left out, even while you talk, except when they say "stop". If they talk the whole time, a few of their words can still slip in. With several people, Claude is told who said what.
   - If it isn't sure it was one of you, it does nothing and says so. "Hi Jarvis" and "bye Jarvis" still work then.
   - It isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through, and now and then so can a word or two from somebody else.
   - Your Mac keeps numbers that describe each voice and three seconds of its sound, and sends them nowhere. **Delete** removes them.
+- **A settings file isn't encrypted.** You choose what goes into it. It never holds passwords, keys, permissions, paired phones, your voice or whose voice counts. Custom instructions, memory and your comments on replies are only in it if you switch on **Private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
 - Memory and settings stay on your Mac. Usage counts toward your Claude plan, or is billed by the other AI you chose, and toward your ChatGPT plan if you use Codex. While you take a break, Aurafall sends Claude a few words about once an hour, for up to eight hours, which uses less than starting Claude again.
-- **A settings file isn't encrypted.** It never holds passwords, keys, paired phones or your voice, nor the settings that keep you safe, such as the review pause. Custom instructions, memory and your comments on replies are only in it if you tick **Include private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.
+- **A settings file isn't encrypted.** You choose what goes into it. It never holds passwords, keys, permissions, paired phones, your voice or whose voice counts. Custom instructions, memory and your comments on replies are only in it if you switch on **Private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.
 
 ## Optional extras
 
 - **Live view** gives read-only advice about a changing screen. Enter an OpenAI API key in Settings › General › Live view, turn off the mic and away mode, then type `/live Where is the export button?` in the Mac bar. It sends your question and up to four JPEGs of the display under the cursor to OpenAI in 15 seconds. Close sensitive windows first. API charges apply separately from Claude and ChatGPT subscriptions. The key stays in memory for this launch. Clear it to disable Live view. Double Escape stops the session. Regular requests continue using Claude. [Realtime WebSocket guide](https://developers.openai.com/api/docs/guides/realtime-websocket)
-- **Mandarin phone replies** can use the phone’s own speech engine. When the Mac voice is unavailable or takes longer than 2.5 seconds, the phone can read the text itself. Aurafall skips the slow Mac voice for the next minute. Make sure the phone has a Mandarin voice installed.
+- **Mandarin phone replies** come in the natural Mandarin voice, or with the phone’s own speech engine. When the natural voice isn’t there yet and one of the Mac’s own is unavailable or takes longer than 2.5 seconds, the phone can read the text itself. Aurafall skips the slow Mac voice for the next minute. Make sure the phone has a Mandarin voice installed.
 - **Send last reply** in Settings › Phone makes the last completed answer available to one paired phone. Check the device name before sharing. Pending confirmations stay where they are.
 - **Recent screen frame** in Settings › General controls local screen buffering during model requests. Turn it off to use individual screenshots. An active stream keeps one recent frame, stops after ten seconds without a capture request, and closes at the end of a turn. The preview and the model use separate coordinate mappings.
 - **Fast** skips extra waits after verified app activation and accessibility value changes. It also shortens small pointer moves and the gaps between typing packets. Choose Balanced if an app struggles with quick typing. Unverified steps keep the normal wait. Press Escape twice to stop. Moving the mouse during a gesture interrupts the remaining movement and releases a held button.
 
 - **Codex jobs** need the [Codex CLI](https://github.com/openai/codex), signed in.
-- **Spoken replies** use [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) through [FluidAudio](https://github.com/FluidInference/FluidAudio) (both Apache-2.0). Change the voice or turn it off in Settings › General. While the microphone is on you can talk over a reply: it stops, and what you say is your next request. For that, Aurafall subtracts its own voice from what the microphone hears. That works with the Kokoro voices, not with the Mac's own.
+- **Spoken replies** use [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) through [FluidAudio](https://github.com/FluidInference/FluidAudio) (both Apache-2.0). Mandarin has its own natural voice (240 MB), which comes with **Understand Chinese**; until it is there, the Mac's voice reads. Change the voice, including the one for Mandarin, how fast it talks (0.5× to 2×, also on your phone) or turn it off in Settings › General. While the microphone is on you can talk over a reply: it stops, and what you say is your next request. For that, Aurafall subtracts its own voice from what the microphone hears. That works with the Kokoro voices, not with the Mac's own.
 - **Voice** shows your words live with Apple's speech recognition, then gets the final text from [Cohere Transcribe 2.0 Nano](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml) (English, Apache-2.0) on the Neural Engine, also through FluidAudio. That one copes better with mumbling, whispering and single words; where the two differ, Claude gets both. It downloads once, the first time you use the mic (about 450 MB); until then Apple's text is used. Your words go to Claude as soon as you pause, so it can answer sooner; it is taken back if you go on within about a second. If you start with an app or a well-known site ("open Terminal and…", "go to GitHub and…"), it opens while you are still talking; everything else waits until you have finished.
 - **Telling voices apart** and noticing when you have finished talking use small models that come with the app: ReDimNet2+ and VoxLock (both Apache-2.0) and Silero VAD (MIT). [More about them](../Assets/README.md).
 
