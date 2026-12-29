@@ -5,7 +5,7 @@ import Testing
 
 @MainActor @Test func aYesOrNoCountsInWhateverWords() {
     for yes in ["Yes.", "Yeah", "yep", "Sure", "Okay.", "ok, send it", "alright, go for it", "Go ahead and do it", "Of course", "Correct", "Please do", "Why not", "No problem", "No worries, go ahead", "sounds good to me", "looks good, send it",
-                "that's fine", "let's do it", "I don't mind", "Absolutely", "Um, yeah, sure", "Oh yes please, thank you", "ship it, bro", "don't stop", "okay", "Fine by me", "Jarvis, yes", "good to go", "mm-hmm", "I said yes", "可以", "好的", "没问题"] {
+                "that's fine", "let's do it", "I don't mind", "Absolutely", "Um, yeah, sure", "Oh yes please, thank you", "ship it, bro", "don't stop", "okay", "Fine by me", "Jarvis, yes", "good to go", "mm-hmm", "I said yes", "Can't hurt", "可以", "好的", "没问题"] {
         #expect(ConfirmAnswer.quick(yes) == .yes, "\(yes)")
     }
     for no in ["No.", "nah", "Nope, leave it", "cancel", "Cancel that", "Okay, cancel it", "never mind", "Not now", "maybe later", "forget it, man", "hold on", "wait", "Don't", "please don't", "Don't send it", "of course not", "Absolutely not", "no way",
@@ -14,7 +14,7 @@ import Testing
     }
     for unclear in ["", "Um", "so then", "嗯"] { #expect(ConfirmAnswer.quick(unclear) == .unclear, "\(unclear)") }
     // It takes more than the words to tell, so nothing is decided by them.
-    for other in ["Yes, but to Maya instead", "yes and no", "no, yes", "make a haiku", "What did she say?", "yesterday", "send it to Sam", "do it later", "Yes, three of them", "可以，但是先改标题"] { #expect(ConfirmAnswer.quick(other) == nil, "\(other)") }
+    for other in ["Yes, but to Maya instead", "yes and no", "no, yes", "make a haiku", "What did she say?", "yesterday", "send it to Sam", "do it later", "Yes, three of them", "You sure?", "Is that right?", "Yes?", "可以吗？", "可以，但是先改标题"] { #expect(ConfirmAnswer.quick(other) == nil, "\(other)") }
 }
 
 @MainActor @Test func moneyAndDeletingTakeAPlainYes() async {
@@ -22,7 +22,7 @@ import Testing
     defer { ConfirmAnswer.judge = judge }
     ConfirmAnswer.judge = { _, _ in .yes }
     for yes in ["Yes", "yeah", "Yes, please.", "Yes, delete it", "Go ahead", "yep, do it", "confirm", "是的", "确认"] { #expect(ConfirmAnswer.quick(yes, isStrict: true) == .yes, "\(yes)") }
-    for vague in ["Okay", "sure", "fine", "no problem", "why not", "great", "cool", "let's go", "alright", "mhm", "没问题"] { #expect(ConfirmAnswer.quick(vague, isStrict: true) == .unclear, "\(vague)") }
+    for vague in ["Okay", "sure", "fine", "no problem", "why not", "great", "cool", "let's go", "alright", "mhm", "没问题", "Yes?", "You sure?"] { #expect(ConfirmAnswer.quick(vague, isStrict: true) == .unclear, "\(vague)") }
     for no in ["no", "Okay, cancel it", "nah", "leave it", "不要"] { #expect(ConfirmAnswer.quick(no, isStrict: true) == .no, "\(no)") }
     // Not even if Claude takes it for a yes.
     #expect(await ConfirmAnswer.read("that would make me happy", about: "buy it", isStrict: true) == .unclear)

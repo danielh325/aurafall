@@ -245,7 +245,7 @@ final class AgentJobs: ObservableObject {
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = job.arguments
         p.currentDirectoryURL = job.folder ?? Agent.workDir
-        p.environment = job.kind == .claude ? try AppSettings.shared.claudeEnvironment().merging(job.folder == nil ? Agent.withoutProjectRules : [:]) { $1 } : Agent.cliEnvironment
+        p.environment = job.kind == .claude ? try AppSettings.shared.claudeEnvironment(inProject: job.folder != nil) : Agent.cliEnvironment
         let input = Pipe(), output = Pipe(), errors = Pipe()
         p.standardInput = input; p.standardOutput = output; p.standardError = errors
         try p.run()

@@ -31,6 +31,9 @@ nonisolated struct Request: Equatable {
 
     /// How long to try, at most 2 minutes. The Mac only knows for 10 what it has already done, so half a minute before that it's over.
     func timeLeft(at now: Date = .now) -> TimeInterval { min(max(born.addingTimeInterval(570).timeIntervalSince(now), 0), 120) }
+
+    /// How many milliseconds ago the talking ended or the text was sent. So the Mac knows if it heard the same sentence itself, and what a late yes was about.
+    func spokenAgo(at now: Date = .now) -> Int { Int(min(max(now.timeIntervalSince(born), 0), 600) * 1_000) }
 }
 
 nonisolated private func json(_ fields: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: fields)) ?? Data() }
@@ -78,7 +81,7 @@ final class Mac {
     }
 
     func say(_ request: Request, within left: TimeInterval) async throws -> Answer {
-        let headers = ["X-Request-ID": request.id, "X-Language": request.lang.rawValue]
+        let headers = ["X-Request-ID": request.id, "X-Language": request.lang.rawValue, "X-Spoken-Ago": String(request.spokenAgo())]
         return try JSONDecoder().decode(Answer.self, from: await post("say", request.body, type: request.type, headers: headers, within: left))
     }
 

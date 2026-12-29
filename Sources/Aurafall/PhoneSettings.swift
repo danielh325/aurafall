@@ -8,7 +8,7 @@ struct PhoneSettings: View {
     @ObservedObject private var session = Session.shared
     @State private var handoff: String?
     @State private var leaving: PairedPhone?
-    private static let recheck: Duration = .seconds(4)
+    fileprivate static let recheck: Duration = .seconds(4)
 
     var body: some View {
         Form {
@@ -60,8 +60,8 @@ struct PhoneSettings: View {
             Image(systemName: "iphone").font(.title3).foregroundStyle(Brand.coral).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(phone.name)
-                Group {
-                    switch phone.device.flatMap({ link.direct.ways[$0] }) {
+                TimelineView(.periodic(from: .now, by: 2)) { _ in
+                    switch phone.device.flatMap({ link.direct.way(of: $0) }) {
                     case .direct: Text("Connected directly")
                     case .relay: Text("Connected through a relay")
                     case nil: Text("Last used \(phone.lastUsed.formatted(.relative(presentation: .named)))")
@@ -146,18 +146,34 @@ private struct ConnectionRow: View {
 private struct PairingCard: View {
     @ObservedObject var link: PhoneLink
     @ObservedObject var phones: PairedPhones
+    @State private var isAndroid = true
+
+    /// Only the Android app knows the direct way. iPhones and browsers come through Tailscale.
+    @ViewBuilder private func way(_ code: String) -> some View {
+        if link.direct.ticket != nil, isAndroid, let address = link.pairingLink {
+            QRCode(text: address).frame(width: 220, height: 220)
+            Text("Open \(AppName.current) on your phone and tap Scan the code.").multilineTextAlignment(.center)
+            Button("Or copy the link") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(address, forType: .string) }.buttonStyle(.link)
+        } else if let address = link.tailscaleLink {
+            QRCode(text: address).frame(width: 220, height: 220)
+            Text("Scan it with your phone. Tailscale has to be on there too.").multilineTextAlignment(.center)
+            Text("Or type this code: \(Text(Self.spaced(code)).monospaced().bold())").textSelection(.enabled)
+        } else {
+            ConnectionRow(state: link.connection, isSecond: true)   // says what is missing
+                .task { while !Task.isCancelled { await link.look().value; try? await Task.sleep(for: PhoneSettings.recheck) } }   // the page itself only looks as long as no phone can get here at all
+        }
+    }
 
     var body: some View {
-        if let code = phones.code, let address = link.pairingLink {
+        if let code = phones.code, link.pairingLink != nil {
             TimelineView(.periodic(from: .now, by: 1)) { time in
                 let left = Int(code.expires.timeIntervalSince(time.date))
                 if left > 0 {
                     VStack(spacing: 10) {
-                        QRCode(text: address).frame(width: 220, height: 220)
-                        Text(link.direct.ticket == nil ? "Scan it with your phone. Tailscale has to be on there too." : "Open \(AppName.current) on your phone and tap Scan the code.").multilineTextAlignment(.center)
-                        if link.direct.ticket == nil { Text("Or type this code: \(Text(Self.spaced(code.text)).monospaced().bold())").textSelection(.enabled) } else {
-                            Button("Or copy the link") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(address, forType: .string) }.buttonStyle(.link)
+                        if link.direct.ticket != nil {
+                            Picker("Phone", selection: $isAndroid) { Text("Android").tag(true); Text("iPhone or browser").tag(false) }.pickerStyle(.segmented).labelsHidden().fixedSize()
                         }
+                        way(code.text)
                         Text("Works once, for another \(left / 60):\(String(format: "%02d", left % 60))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 6)

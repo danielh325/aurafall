@@ -89,6 +89,18 @@ extension SharedAgentTests {
         #expect(await said("research whales", for: 0.7).count == 1)
     }
 
+    /// An emoji alone has nothing to read, and as long as it counts as being read nobody is listened to.
+    @MainActor @Test func anEmojiKeepsNobodyWaiting() async {
+        let speaker = Speaker.shared, settings = AppSettings.shared, old = (settings.speakReplies, settings.voiceID, Speaker.volume)
+        (settings.speakReplies, settings.voiceID, Speaker.volume) = (true, "com.apple.voice.compact.en-US.Samantha", 0)   // one of the Mac's own
+        PhoneLink.shared.origin = nil
+        defer { speaker.stop(); (settings.speakReplies, settings.voiceID, Speaker.volume) = old }
+        speaker.stop()
+        speaker.say("👍")
+        #expect(speaker.isSpeaking)
+        #expect(await AppControl.waitUntil(2) { !speaker.isSpeaking })
+    }
+
     /// With the real voice: the reply follows the phrase and neither cuts the other off.
     @MainActor @Test func theReplyWaitsForThePhrase() async {
         let speaker = Speaker.shared, settings = AppSettings.shared, old = (settings.speakReplies, Speaker.volume)

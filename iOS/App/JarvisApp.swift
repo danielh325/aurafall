@@ -38,7 +38,10 @@ struct Root: View {
         }
         .animation(.smooth, value: phone.ui.macName == nil)
         .sensoryFeedback(.success, trigger: phone.ui.macName) { old, new in old == nil && new != nil }
-        .onOpenURL { link = PairingLink(in: $0.absoluteString) }
+        .onOpenURL { url in
+            link = PairingLink(in: url.absoluteString)
+            if PairingLink.isForAndroid(url.absoluteString) { problem = String(localized: PairingLink.forAndroid) }
+        }
         // Any web page can open a link, so connecting takes a yes.
         .alert("Connect to Your Mac?", isPresented: .init { link != nil } set: { if !$0 { link = nil } }, presenting: link) { link in
             Button("Cancel", role: .cancel) {}

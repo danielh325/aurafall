@@ -47,10 +47,17 @@ final class NaturalVoice: ObservableObject {
             try await model.initialize(preloadVoices: Set((isMandarin ? Self.mandarinVoices : Self.voices).map(\.id)), prewarm: .stages)
             if isMandarin { _ = try await model.englishPhonemes(for: "Ready") }   // for the names in it
             state = .ready
+            if isMandarin { Self.updateMandarin() }   // may have been turned off meanwhile
         } catch {
             NSLog("Aurafall voice: Kokoro\(isMandarin ? " for Mandarin" : "") unavailable, using the Mac's voice: \(error)")
             state = .failed
         }
+    }
+
+    /// Whether it can read now. If it couldn't be loaded, such as without internet, that is tried again for the next reply.
+    func isReady() -> Bool {
+        if state == .failed { if isMandarin { Self.updateMandarin() } else { Task { await load() } } }
+        return state == .ready
     }
 
     /// The sound of each sentence as soon as it is ready. Kokoro could talk faster itself, but from 1.5 on it swallows words.
@@ -124,16 +131,15 @@ final class NaturalVoice: ObservableObject {
         defer { NotificationCenter.default.removeObserver(change) }
         try engine.start()
         defer { player.stop(); engine.stop() }
-        let talkOver = Voice.shared.tap.talkOver
-        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, when in
-            guard when.isHostTimeValid else { return }
-            talkOver.playing(Dictation.resample(buffer), at: AVAudioTime.seconds(forHostTime: when.hostTime))
-        }
+        Self.tellTalkOver(what: engine)
         player.play()
+        let heard = Heard(), counting = Task { await heard.follow(events) { engine.isRunning } }
+        defer { counting.cancel() }
 
-        var texts = 0, parts = 0, scheduled = 0, heard = 0
+        var texts = 0, parts = 0, scheduled = 0, seconds = 0.0
         while let text = await script.part(texts) {
             try Task.checkCancellation()
+            guard engine.isRunning else { return heard.count }
             texts += 1
             for try await sound in script.isBrief ? synthesize(text, voice: voice, speed: 1) : synthesize(text, voice: voice) {
                 let part = script.isBrief ? Array(Self.withoutLead(sound.reversed()).reversed()) : sound
@@ -144,17 +150,42 @@ final class NaturalVoice: ObservableObject {
                 buffer.floatChannelData![0].update(from: part, count: part.count)
                 // Asking the engine anything in here would freeze the app when the reply is stopped: `player.stop()` waits for this, and this for the engine.
                 player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in signal.yield() }
-                scheduled += 1
+                (scheduled, seconds) = (scheduled + 1, seconds + Double(part.count) / format.sampleRate)
             }
         }
-        guard scheduled > 0 else { return nil }
-        return try await withTaskCancellationHandler {
-            // When the output changes, everything still waiting is reported as played too, but by then the engine has stopped.
-            for await _ in events where engine.isRunning { heard += 1; if heard == scheduled { return nil } }
-            try Task.checkCancellation()
-            return heard
-        } onCancel: {
-            signal.finish()
+        guard heard.count < scheduled else { return nil }
+        heard.total = scheduled
+        // macOS's sound service can get stuck, and until the end nobody would be listened to.
+        let limit = Task { try await Task.sleep(for: .seconds(seconds + 10)); signal.finish() }
+        defer { limit.cancel() }
+        await withTaskCancellationHandler { await counting.value } onCancel: { signal.finish() }
+        try Task.checkCancellation()
+        if heard.count == scheduled { return nil }
+        guard !engine.isRunning else { throw ToolError.failed("nothing was played") }
+        return heard.count
+    }
+
+    /// Whoever listens has to tell this from the user's words.
+    private static func tellTalkOver(what engine: AVAudioEngine) {
+        let talkOver = Voice.shared.tap.talkOver
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, when in
+            guard when.isHostTimeValid else { return }
+            talkOver.playing(Dictation.resample(buffer), at: AVAudioTime.seconds(forHostTime: when.hostTime))
+        }
+    }
+
+    /// How many sentences have been heard. Counted from the start, as the output can change while the rest is still being made.
+    @MainActor final class Heard {
+        private(set) var count = 0
+        /// Known once all of them are made.
+        var total: Int?
+
+        func follow(_ played: AsyncStream<Void>, while isRunning: () -> Bool) async {
+            for await _ in played {
+                guard isRunning() else { return }   // when the output changes, everything still waiting is reported as played too, but by then the engine has stopped
+                count += 1
+                if count == total { return }
+            }
         }
     }
 }

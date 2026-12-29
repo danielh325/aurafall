@@ -476,8 +476,11 @@ private struct SeededNumbers: RandomNumberGenerator {
     }
     #expect(onAgain.held && !onAgain.log.contains("sleep"))
 
-    let staysForever = dies(saying: .here) { ($0.lidClosed, $0.docked) = (true, true) }
-    #expect(staysForever.held && staysForever.clock.timeIntervalSince1970 == 24 * 3600)   // it does give up
+    let leavesLate = dies(saying: .here) { mac in   // four days at the desk, and then into a bag
+        (mac.lidClosed, mac.docked) = (true, true)
+        mac.after(4 * 86_400) { #expect(mac.held && !mac.log.contains("sleep")); mac.docked = false }
+    }
+    #expect(!leavesLate.held && leavesLate.log.last == "sleep")
 }
 
 // MARK: The parts of macOS it needs
@@ -713,18 +716,23 @@ private struct SeededNumbers: RandomNumberGenerator {
         w.close()
     }
     // macOS itself decides, so ask it. Inside the camera notch, where no pixel exists, nothing of this is ever seen.
-    guard let notch = NSScreen.screens.lazy.compactMap(\.cameraNotch).first else {
-        print("COVER\tno camera notch here, so how macOS sees it wasn't checked")
+    guard UnlockHardware.isLocked() != true, NSScreen.screens.contains(where: { $0.cameraNotch != nil }) else {
+        print("COVER\tthis Mac is locked or has no camera notch, so how macOS sees it wasn't checked")
         return
     }
+    // In a process of its own: once events were handled by hand, a later one stops the main loop, and that ends all tests as if they had passed.
+    await #expect(processExitsWith: .exitCode(7)) { try await askMacOSAboutTheCovers() }
+}
+
+@MainActor private func askMacOSAboutTheCovers() throws -> Never {
+    _ = NSApplication.shared
+    let screen = try #require(NSScreen.screens.first { $0.cameraNotch != nil }), notch = try #require(screen.cameraNotch)
     let spot = NSRect(x: notch.midX - 10, y: notch.minY + 10, width: 20, height: 10)
     let below = NSPanel(contentRect: spot, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    below.isReleasedWhenClosed = false
     below.level = .screenSaver
     below.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     (below.isOpaque, below.backgroundColor, below.hasShadow) = (false, .clear, false)
     below.orderFrontRegardless()
-    defer { below.close() }
     /// macOS tells a window how visible it is with an event, so events have to be handled meanwhile.
     func isSeen(after seconds: Double) -> Bool {
         let end = Date().addingTimeInterval(seconds)
@@ -742,6 +750,7 @@ private struct SeededNumbers: RandomNumberGenerator {
         w.close()
         #expect(isSeen(after: 0.4))
     }
+    exit(7)   // nothing else ends it like this
 }
 
 private extension NSScreen {

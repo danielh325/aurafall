@@ -4,13 +4,13 @@ import Foundation
 /// Keeps what the Lock Screen and the Dynamic Island show up to date. iOS wants something there for as long as an app records without being open.
 final class Island {
     private nonisolated(unsafe) var activity: Activity<TalkActivity>?   // can be used from anywhere, only its type doesn't say so
-    private let (states, coming) = AsyncStream<TalkActivity.ContentState?>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let (contents, coming) = AsyncStream<ActivityContent<TalkActivity.ContentState>?>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
     init() {
         Task {
             for old in Activity<TalkActivity>.activities where old.id != activity?.id { await old.end(nil, dismissalPolicy: .immediate) }   // from before iOS closed the app
-            for await state in states {
-                if let state { await activity?.update(Self.content(state)) } else {
+            for await content in contents {
+                if let content { await activity?.update(content) } else {
                     nonisolated(unsafe) let ended = activity
                     activity = nil
                     await ended?.end(nil, dismissalPolicy: .immediate)
@@ -27,8 +27,8 @@ final class Island {
         activity = try? Activity.request(attributes: TalkActivity(), content: Self.content(state))
     }
 
-    /// Nil takes it away.
-    func show(_ state: TalkActivity.ContentState?) { coming.yield(state) }
+    /// Nil takes it away. `isLast`: the app is about to be stopped, so what is shown here is out of date from now on.
+    func show(_ state: TalkActivity.ContentState?, isLast: Bool = false) { coming.yield(state.map { Self.content($0, for: isLast ? 0 : Phone.patience) }) }
 
-    private static func content(_ state: TalkActivity.ContentState) -> ActivityContent<TalkActivity.ContentState> { .init(state: state, staleDate: .now + Phone.patience) }
+    private static func content(_ state: TalkActivity.ContentState, for time: TimeInterval = Phone.patience) -> ActivityContent<TalkActivity.ContentState> { .init(state: state, staleDate: .now + time) }
 }

@@ -169,16 +169,38 @@ enum PowerTools {
     }
 
     private static func spotlight(_ a: [String: Any]) async throws -> ToolResult {
-        let control = ComputerControl.shared
+        let control = ComputerControl.shared, query = try Tools.string(a, "query")
         Session.shared.phase = .acting("Searching")
-        try control.press("cmd+space")
-        try? await Task.sleep(for: .milliseconds(450))
-        try await control.type(try Tools.string(a, "query"))
+        try await openSearch(press: { try control.press($0) }, panel: {
+            let app = await Typist.look().app
+            return app.isEmpty || app == NSWorkspace.shared.frontmostApplication?.bundleIdentifier ? nil : app
+        }, isShowing: {
+            let spotlight = NSRunningApplication.runningApplications(withBundleIdentifier: spotlightID).map(\.processIdentifier)
+            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            return windows.contains { spotlight.contains($0[kCGWindowOwnerPID as String] as? pid_t ?? -1) }
+        })
+        try await control.type(query)
         if a["open"] as? Bool == true {
             try? await Task.sleep(for: .milliseconds(600))   // let results populate
             try control.press("return")
         }
         return try await Tools.actionResult("Spotlight search typed.")
+    }
+
+    private static let spotlightID = "com.apple.Spotlight"
+
+    /// Opens the Mac's search and waits until it has the keyboard. Otherwise the words and Return would go to the app in front, and a chat would send them.
+    /// `panel` is the app that has the keyboard without being the one in front.
+    static func openSearch(press: (String) throws -> Void, panel: () async -> String?, isShowing: () -> Bool, patience: Duration = .seconds(1)) async throws {
+        let before = await panel()
+        if before == spotlightID { return try press("cmd+a") }   // still open, and ⌘Space would close it
+        try press("cmd+space")
+        let end = ContinuousClock.now + patience
+        while ContinuousClock.now < end {
+            if let now = await panel(), now == spotlightID || now != before { return }   // some use another app for this
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard isShowing() else { throw ToolError.failed("Not done: the Mac's search didn't open. Open the app with open_app instead, or look at a screenshot.") }
     }
 
     private static func browser(_ name: String, _ a: [String: Any]) async throws -> ToolResult {

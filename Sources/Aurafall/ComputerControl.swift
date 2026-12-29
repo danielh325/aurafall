@@ -131,7 +131,7 @@ final class ComputerControl {
         await BarController.shared.stepAside(from: CGRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2))
         // Positive dy scrolls content down (wheel moves toward the user).
         try check(startGeneration)
-        post(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0))
+        post(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(clamping: 0 &- dy), wheel2: Int32(clamping: 0 &- dx), wheel3: 0))
     }
 
     nonisolated static let pageScroll = 600, edgeScroll = 50_000   // pixels; the second is far enough to reach either end
@@ -170,7 +170,7 @@ final class ComputerControl {
             try check(startGeneration)
             // Send the first packet immediately, without splitting the entire
             // string first. Keep composed characters together at packet edges.
-            let chunk = remaining.prefix(16)
+            let chunk = Self.packet(remaining)
             remaining = remaining[chunk.endIndex...]
             let utf16 = Array(chunk.utf16)
             for keyDown in [true, false] {
@@ -182,6 +182,13 @@ final class ComputerControl {
             if !remaining.isEmpty { try await Task.sleep(for: spacing) }
         }
         try check(startGeneration)
+    }
+
+    /// What goes into one key event. macOS reportedly takes 20 UTF-16 units and drops the rest, which ten letters and six emoji already exceed.
+    nonisolated static func packet(_ text: Substring) -> Substring {
+        var packet = text.prefix(16)
+        while packet.utf16.count > 20, packet.count > 1 { packet = packet.dropLast() }
+        return packet
     }
 
     /// Presses a combo like "cmd+shift+t", "return", "escape", "f5".

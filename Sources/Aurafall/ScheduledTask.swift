@@ -77,9 +77,9 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
         var parts: [String]
         switch trigger {
         case .condition(let text):
-            let every = every ?? 0
-            parts = zh ? ["当：\(text)", "就：\(action)", "每 \(StayAwakeRequest.spoken(every, inChinese: true))检查一次", "最晚到：\(until)"]
-                : ["When: \(text)", "Then: \(action)", "Check: every \(every == 1 ? "minute" : StayAwakeRequest.spoken(every, inChinese: false))", "Give up: \(until)"]
+            let every = every ?? 0, look = place.map { [$0.readBack(inChinese: zh)] } ?? []
+            parts = zh ? ["当：\(text)", "就：\(action)"] + look + ["每 \(StayAwakeRequest.spoken(every, inChinese: true))检查一次", "最晚到：\(until)"]
+                : ["When: \(text)", "Then: \(action)"] + look + ["Check: every \(every == 1 ? "minute" : StayAwakeRequest.spoken(every, inChinese: false))", "Give up: \(until)"]
         case .at(let date):
             let time = Self.clock(date, now: now, inChinese: zh)
             parts = zh ? ["时间：\(time)", "做：\(action)", "如果当时不行，最晚到：\(until)"] : ["When: \(time)", "Then: \(action)", "Give up: \(until)"]
@@ -236,6 +236,18 @@ enum TaskAnswer: Equatable {
     case unclear
 
     @MainActor static func read(_ text: String) -> TaskAnswer {
+        let answer = meaning(of: text)
+        // "Are you sure?" and "Will it do it while I'm asleep?" have the words of a yes in them, but they want an answer first.
+        return answer == .yes && isQuestion(text) ? .change : answer
+    }
+
+    static func isQuestion(_ text: String) -> Bool {
+        let said = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return said.hasSuffix("?") || said.hasSuffix("？") || said.last(where: { !$0.isPunctuation }) == "吗"
+            || said.range(of: #"^(?:are|is|will|does|can|could|would|should|how|why|when|which|where|who)\b(?!['’])"#, options: .regularExpression) != nil   // heard without punctuation; "can't hurt" asks nothing
+    }
+
+    @MainActor private static func meaning(of text: String) -> TaskAnswer {
         if PhoneLink.isYes(text) { return .yes }
         if PhoneLink.isNo(text) { return .no }
         let words = text.lowercased().replacingOccurrences(of: "’", with: "'").split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)

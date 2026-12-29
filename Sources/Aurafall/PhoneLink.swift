@@ -30,7 +30,9 @@ final class PhoneLink: ObservableObject {
     var language: Language { phones.language(of: origin) }
     private var heard: String?
     /// What the phone was told last. Without `speech`, it reads the text itself.
-    private var reply: (text: String, speech: String?)? { didSet { update() } }
+    private var reply: (text: String, speech: String?)? { didSet { unseen = reply?.text; update() } }
+    /// What of that hasn't reached the phone yet, as its app is closed.
+    private var unseen: String?
 
     private static let agentAlertsKey = "pendingAgentAlerts"
     private var agentAlerts: [UUID: [AgentAlert]] = UserDefaults.app.data(forKey: PhoneLink.agentAlertsKey)
@@ -78,9 +80,12 @@ final class PhoneLink: ObservableObject {
     var macName: String { Host.current().localizedName ?? "your Mac" }
     /// What a phone opens to pair, once this Mac can be reached.
     var pairingLink: String? {
-        guard let code = phones.code else { return nil }
-        if let ticket = direct.ticket { return "\(AppName.scheme)://pair?link=\(ticket)&code=\(code.text)" }
-        guard connection == .ready, let host = tailscale.host else { return nil }
+        guard let code = phones.code, let ticket = direct.ticket else { return tailscaleLink }
+        return "\(AppName.scheme)://pair?link=\(ticket)&code=\(code.text)"
+    }
+    /// For iPhones and browsers, as only the Android app knows the direct way.
+    var tailscaleLink: String? {
+        guard let code = phones.code, connection == .ready, let host = tailscale.host else { return nil }
         return "https://\(host)/#pair=\(code.text)"
     }
     /// Whether a phone could get here now.
@@ -115,7 +120,9 @@ final class PhoneLink: ObservableObject {
         watching = Task {
             while !Task.isCancelled {
                 await look().value
-                try? await Task.sleep(for: .seconds(connection == .ready ? 300 : 30))
+                // Phones that know the direct way can do without Tailscale, so then nobody is waiting for it.
+                let isNeeded = direct.state != .ready || phones.all.contains { $0.device == nil }
+                try? await Task.sleep(for: .seconds(connection != .ready && isNeeded ? 30 : 300))
             }
         }
     }
@@ -177,6 +184,8 @@ final class PhoneLink: ObservableObject {
         server.drop(id)
         ScreenWatch.shared.end(id)
         if origin == id { endItsWork() }
+        AgentJobs.shared.running.filter { $0.requestedBy == id }.forEach { AgentJobs.shared.cancel($0.id) }
+        TaskScheduler.shared.tasks.filter { $0.phone == id }.forEach { TaskScheduler.shared.cancel($0.id) }
     }
 
     /// Work that outlived its phone would count as asked for at the Mac, where a confirmation goes ahead by itself.
@@ -273,7 +282,9 @@ final class PhoneLink: ObservableObject {
             return audio.append(r, from: phone.id, language: named) { [self] in try await transcribe($0, in: named) }
         case "/v1/wake": return await wake(r)
         case "/v1/events": await follow(on: connection, phone.id); return nil
-        case "/v1/state": return .json(numbered(state(for: phone.id)))
+        case "/v1/state":
+            if phone.id == origin { unseen = nil }
+            return .json(numbered(state(for: phone.id)))
         case "/v1/confirm": return confirm(r.body)
         case "/v1/agent-alert/ack":
             guard let id = (Self.object(r.body)?["id"] as? String).flatMap(UUID.init(uuidString:)) else {
@@ -348,6 +359,7 @@ final class PhoneLink: ObservableObject {
     private func run(_ r: HTTPRequest, by phone: UUID, preview: PhoneAudio.Preview?) async -> PhoneAnswer {
         defer { preview?.text.cancel() }
         let said: String, came = Date(), isByItself = r.headers["x-by-itself"] != nil
+        let ended = r.headers["x-spoken-ago"].flatMap(Int.init).flatMap { (0...600_000).contains($0) ? came.addingTimeInterval(-Double($0) / 1000) : nil }
         var during: ClosedRange<Date>?   // when it was said, if the phone knows
         var language = language(of: r)
         let stopsBefore = Session.shared.stops
@@ -355,10 +367,7 @@ final class PhoneLink: ObservableObject {
         switch r.headers["content-type"]?.prefix(while: { $0 != ";" }).lowercased() {
         case "audio/wav", "audio/aac":
             guard let samples = await Self.recording(in: r) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
-            if let ago = r.headers["x-spoken-ago"].flatMap(Int.init), (0...600_000).contains(ago) {
-                let end = came.addingTimeInterval(-Double(ago) / 1000)
-                during = end.addingTimeInterval(-Double(samples.count) / 16_000)...end
-            }
+            during = ended.map { $0.addingTimeInterval(-Double(samples.count) / 16_000)...$0 }
             let named = isAuto(r) ? nil : language
             if named?.isChinese == true, let problem = await chineseProblem() { return .error(503, problem) }
             let who: VoiceCheck.Verdict
@@ -403,6 +412,7 @@ final class PhoneLink: ObservableObject {
         phones.noteLanguage(language, of: phone)
 
         let session = Session.shared, isStop = session.asksToStop(text)
+        guard isStop || session.stops == stopsBefore else { return .json(["status": "stopped", "heard": ""]) }   // stopped, here or on a phone, while this was still being written down
         if isByItself { conversing.insert(phone) } else { conversing.remove(phone) }
         if let during, !isStop {   // stopping twice does no harm
             switch SaidOnce.shared.hears(text, by: .phone(phone), during: during) {
@@ -414,10 +424,15 @@ final class PhoneLink: ObservableObject {
             }
         }
 
-        // Whoever is near a locked phone can say "Hi Jarvis", so a yes has to wait for its owner.
-        if r.headers["x-locked"] != nil, Session.shared.confirmID != nil, mayBeYes(text) { return .json(["status": "locked", "heard": text]) }
+        // It can take a while to get here. Begun or typed before the question came up, a yes was the answer to something else.
+        let began = during?.lowerBound.addingTimeInterval(Self.keptFromBefore) ?? ended, isLate = began.map { $0 < session.confirmAsked } ?? false
+        if session.confirmID != nil {
+            if isLate, isPlainYes(text) { return .json(["status": "nothing", "heard": ""]) }
+            // Whoever is near a locked phone can say "Hi Jarvis", so a yes has to wait for its owner.
+            if r.headers["x-locked"] != nil, mayBeYes(text) { return .json(["status": "locked", "heard": text]) }
+        }
         if let during { SaidOnce.shared.did(text, by: .phone(phone), during: during) }
-        if await settlesConfirm(text, from: phone) { return .json(["status": "accepted", "heard": text]) }
+        if await settlesConfirm(text, from: phone, isLate: isLate) { return .json(["status": "accepted", "heard": text]) }
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
         session.isPhoneLocked = r.headers["x-locked"] != nil
         session.submit(text, from: phone, note: note, byOwner: byOwner)
@@ -456,8 +471,8 @@ final class PhoneLink: ObservableObject {
     }
 
     /// While the Mac waits, what a phone says is an answer, a new request, or both unclear and asked again. True if the text was only an answer.
-    /// A phone that isn't shown what is waiting can't say yes to it.
-    func settlesConfirm(_ text: String, from phone: UUID) async -> Bool {
+    /// A phone that isn't shown what is waiting can't say yes to it, and neither can somebody who began to talk before it was (`isLate`).
+    func settlesConfirm(_ text: String, from phone: UUID, isLate: Bool = false) async -> Bool {
         let session = Session.shared
         guard session.confirmID != nil, !session.asksToStop(text) else { return false }
         guard phone == origin else {
@@ -466,15 +481,20 @@ final class PhoneLink: ObservableObject {
         }
         if Voice.isGoodbye(text) { session.resolveConfirm(false); return false }
         if let isOnlyAnswer = session.settles(text) { return isOnlyAnswer }
-        if session.isReadingAnswer { session.resolveConfirm(false); return false }   // they went on talking, so it was more than an answer
+        if isLate || session.isReadingAnswer { session.resolveConfirm(false); return false }   // they went on talking, so it was more than an answer
         return await session.settlesOnceUnderstood(text)
     }
+    /// Phones send a little of what they heard before they noticed a voice, in seconds.
+    private static let keptFromBefore = 0.5
 
+    private func isPlainYes(_ text: String) -> Bool {
+        let session = Session.shared
+        // "Yes, delete it" is plain only to the strict reading, the one for questions about deleting or money.
+        return !session.asksToStop(text) && (session.confirmsTask && TaskAnswer.read(text) == .yes || [false, true].contains { ConfirmAnswer.quick(text, isStrict: $0) == .yes })
+    }
     /// On a locked phone, whatever isn't plainly something else could be a yes from anybody.
     private func mayBeYes(_ text: String) -> Bool {
-        if Session.shared.asksToStop(text) { return false }
-        if Session.shared.confirmsTask, TaskAnswer.read(text) == .yes { return true }
-        return switch ConfirmAnswer.quick(text) { case .yes: true; case .no, .change, .unclear: false; case nil: text.split(separator: " ").count <= 6 }
+        isPlainYes(text) || !Session.shared.asksToStop(text) && ConfirmAnswer.quick(text) == nil && text.split(separator: " ").count <= 6
     }
 
     /// The plainest yes. What else people say for it is in `ConfirmAnswer`.
@@ -619,10 +639,12 @@ final class PhoneLink: ObservableObject {
             while origin == phone, !Session.shared.canAnnounceAgentAlert { try? await Task.sleep(for: .milliseconds(150)) }
             guard phones.contains(phone) else { return }
             guard origin == phone else { return AgentJobs.shared.queue(alert, for: nil) }
-            let text = alert.spoken(AgentJobs.shared.ongoing(for: phone))
+            // It only shows the last reply, so with its app closed, what it has missed goes along.
+            let missed = unseen.map { $0 + " " } ?? "", text = missed + alert.spoken(AgentJobs.shared.ongoing(for: phone))
             AgentAlert.log.notice("\(alert.tag, privacy: .public) sent to the phone as a reply")
             Session.shared.reply = text
             say(text)
+            unseen = missed + alert.text   // without what else was still running by then
         }
     }
 
@@ -734,6 +756,7 @@ final class PhoneLink: ObservableObject {
             let state = state(for: stream.phone), now = state as NSDictionary
             guard now != stream.last else { continue }
             streams[i].last = now
+            if stream.phone == origin { unseen = nil }
             guard let data = try? JSONSerialization.data(withJSONObject: numbered(state)) else { continue }
             Task {
                 await stream.connection.send(Data("event: state\ndata: ".utf8) + data + Data("\n\n".utf8))

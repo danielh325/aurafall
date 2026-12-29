@@ -108,8 +108,8 @@ final class TalkOver: @unchecked Sendable {
     /// Measured on 36 laptops and phones that played speech for 16 s: one look would stop 10 of them for nothing, two that agree 2.
     struct Interruption {
         private var before: Set<String> = [], lookedAt = Date.distantPast
-        /// What people begin with when they interrupt. The leftovers hardly ever do.
-        private static let atOnce: Set<String> = ["stop", "wait", "no", "nope", "hold", "hey", "enough", "be", "quiet", "shut"], still: TimeInterval = 1
+        /// What people begin with when they interrupt. The leftovers hardly ever do. Chinese comes character by character.
+        private static let atOnce: Set<String> = ["stop", "wait", "no", "nope", "hold", "hey", "enough", "be", "quiet", "shut", "等", "别"], still: TimeInterval = 1
 
         /// `isSure`: it knows how the reply sounds in this room. Before that, only what begins with a word like "stop" or "wait" counts.
         mutating func isReal(_ words: [String], over reply: [String], isStop: Bool, isSure: Bool, at now: Date = Date()) -> Bool {

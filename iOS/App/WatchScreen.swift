@@ -46,9 +46,9 @@ struct WatchScreen: View {
         .statusBarHidden(!showsControls)
         .persistentSystemOverlays(showsControls ? .automatic : .hidden)
         .simultaneousGesture(DragGesture(minimumDistance: 0).onEnded { _ in touches += 1 })
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onChange(of: isOver, initial: true) { UIApplication.shared.isIdleTimerDisabled = !isOver }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-        .task(id: [round, scenePhase == .background ? 1 : 0]) { await look() }
+        .task(id: [round, isOver || scenePhase == .background ? 1 : 0]) { await look() }
         .task(id: [round, touches, phone.ui.isListening ? 1 : 0]) {   // somebody put the phone down
             if isOver { return }
             do { try await Task.sleep(for: Self.untouched) } catch { return }

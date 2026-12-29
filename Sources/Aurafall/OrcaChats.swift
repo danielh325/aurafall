@@ -114,8 +114,11 @@ final class OrcaChats {
         following[receipt.requestId] = (task, .init(agent: chat.displayAgent, place: place, title: title, phone: phone), chat.orcaSessionId)
     }
 
-    nonisolated func run<T: Decodable>(_ args: [String]) async throws -> T {
-        let path = "/Applications/Orca.app/Contents/Resources/bin/orca"
+    nonisolated static let command = "/Applications/Orca.app/Contents/Resources/bin/orca"
+    /// Orca can be stuck. What is only read can be asked for again, but a message gets more time, as nobody could tell afterwards whether it was sent.
+    private nonisolated static func patience(_ args: [String]) -> Duration { args.dropFirst().first == "send" ? .seconds(60) : .seconds(20) }
+
+    nonisolated func run<T: Decodable>(_ args: [String], by path: String = OrcaChats.command, within limit: Duration? = nil) async throws -> T {
         guard FileManager.default.isExecutableFile(atPath: path) else { throw ToolError.failed("The local Orca CLI isn't installed.") }
         let process = Process(), output = Pipe(), errors = Pipe()
         process.executableURL = URL(fileURLWithPath: path)
@@ -124,6 +127,8 @@ final class OrcaChats {
         process.standardOutput = output
         process.standardError = errors
         try process.run()
+        let time = limit ?? Self.patience(args), end = Task { try await Task.sleep(for: time); process.terminate() }
+        defer { end.cancel() }
         async let stderr = AgentJobs.readAll(errors)
         let raw = await AgentJobs.readAll(output)
         _ = await stderr

@@ -23,8 +23,40 @@ enum PasswordApps {
         "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "org.keepassxc.keepassxc",
         "com.dashlane.dashlanephonefinal", "com.dashlane.dashlane", "com.lastpass.lastpass", "me.proton.pass.electron",
         "com.apple.keychainaccess", "com.apple.passwords", "com.apple.securityagent",
+        "com.nordsec.nordpass", "com.keepersecurity.passwordmanager", "in.sinew.enpass-desktop", "com.markmcguill.strongbox",
+        "com.hicknhacksoftware.macpass", "net.antelle.keeweb", "com.sibersystems.roboform", "com.sibersystems.roboformmac",
+        "com.nordpass.safari.app.password.manager", "com.callpod.keepermac.lite", "com.lastpass.lastpassforsafari",   // from the App Store
     ]
-    static func matches(_ bundleID: String?) -> Bool { bundleID.map { ids.contains($0.lowercased()) } ?? false }
+    /// Their helpers too, such as the window that Apple Passwords opens from the menu bar.
+    static func matches(_ bundleID: String?) -> Bool {
+        var id = bundleID?.lowercased() ?? ""
+        while !ids.contains(id) {
+            guard let dot = id.lastIndex(of: ".") else { return false }
+            id = String(id[..<dot])
+        }
+        return true
+    }
+
+    /// Those with a window on the screen. The others can't be in a picture, and macOS doesn't list them for one, so they are no reason to refuse it.
+    static func onScreen() -> Set<pid_t> {
+        let running = Set(NSWorkspace.shared.runningApplications.filter { matches($0.bundleIdentifier) }.map(\.processIdentifier))
+        guard !running.isEmpty else { return [] }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        return onScreen(running, owners: windows?.compactMap { $0[kCGWindowOwnerPID as String] as? pid_t })
+    }
+    /// All of them if macOS doesn't say whose windows are on the screen.
+    static func onScreen(_ running: Set<pid_t>, owners: [pid_t]?) -> Set<pid_t> { owners.map { running.intersection($0) } ?? running }
+}
+
+/// The result of a call into macOS, or an error if it takes too long. Some never come back, and they can't be cancelled.
+func within<T>(_ limit: Duration, else problem: String, _ work: @escaping () async throws -> T) async throws -> T {
+    let first = AsyncThrowingStream<T, Error> { out in
+        let late = Task { try await Task.sleep(for: limit); out.finish(throwing: ToolError.failed(problem)) }
+        out.onTermination = { _ in late.cancel() }
+        Task { do { out.yield(try await work()); out.finish() } catch { out.finish(throwing: error) } }
+    }
+    for try await result in first { return result }
+    throw CancellationError()
 }
 
 struct Screenshot {
@@ -88,10 +120,7 @@ final class ScreenCapture {
         config.height = Int(bounds.height * scale)
         config.showsCursor = true
         let excluded = Set(passwords.map(\.processID))
-        func protectedPIDs() -> Set<pid_t> {
-            Set(NSWorkspace.shared.runningApplications.filter { PasswordApps.matches($0.bundleIdentifier) }.map(\.processIdentifier))
-        }
-        guard protectedPIDs().isSubset(of: excluded) else {
+        guard PasswordApps.onScreen().isSubset(of: excluded) else {
             cachedContent = nil
             stopStream()
             throw ToolError.failed("Protected apps changed. Take a new screenshot.")
@@ -121,11 +150,11 @@ final class ScreenCapture {
             }
         } else if !excluded.isEmpty || !AppSettings.shared.liveFrames { stopStream() }
         if bytes == nil {
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let image = try await Self.picture(filter, config)
             bytes = try await Task.detached(priority: .userInitiated) { try ScreenJPEG.encode(image, quality: quality) }.value
         }
         try Task.checkCancellation()
-        guard let bytes, protectedPIDs().isSubset(of: excluded), CGDisplayIsOnline(key.display) != 0, CGDisplayBounds(key.display) == bounds else {
+        guard let bytes, PasswordApps.onScreen().isSubset(of: excluded), CGDisplayIsOnline(key.display) != 0, CGDisplayBounds(key.display) == bounds else {
             stopStream()
             throw ToolError.failed("The display or protected apps changed. Take a new screenshot.")
         }
@@ -150,7 +179,16 @@ final class ScreenCapture {
         config.width = Int(area.width * sharpness)
         config.height = Int(area.height * sharpness)
         config.showsCursor = false
-        return (try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config), area)
+        return (try await Self.picture(filter, config), area)
+    }
+
+    private static let patience = Duration.seconds(8), noPicture = "macOS gave out no picture of the screen in time. Try once more; if that fails too, go on without one."
+    static func picture(_ filter: SCContentFilter, _ config: SCStreamConfiguration) async throws -> CGImage {
+        try await within(patience, else: noPicture) { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
+    }
+    /// The displays, apps and windows there are to take a picture of.
+    static func listing(desktop: Bool = true, hidden: Bool = false) async throws -> SCShareableContent {
+        try await within(patience, else: noPicture) { try await SCShareableContent.excludingDesktopWindows(!desktop, onScreenWindowsOnly: !hidden) }
     }
 
     // Querying shareable content costs tens of ms per screenshot; displays and our own app rarely change.
@@ -158,18 +196,16 @@ final class ScreenCapture {
     private static let contentTTL: TimeInterval = 5
 
     private func shareableContent() async throws -> SCShareableContent {
-        // A password window that opened since the last look must not slip through the cache.
-        let applications = NSWorkspace.shared.runningApplications
-        let running = Set(applications.filter { $0.activationPolicy == .regular }.map(\.processIdentifier))
-        let passwordsRunning = applications.contains { PasswordApps.matches($0.bundleIdentifier) }
+        let running = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map(\.processIdentifier))
         // Closing the lid can swap one display for another.
         var onlineCount: UInt32 = 0
         CGGetOnlineDisplayList(0, nil, &onlineCount)
         var onlineIDs = [CGDirectDisplayID](repeating: 0, count: Int(onlineCount))
         if onlineCount > 0 { CGGetOnlineDisplayList(onlineCount, &onlineIDs, &onlineCount) }
-        if !passwordsRunning, let cached = cachedContent, cached.running == running, Date().timeIntervalSince(cached.at) < Self.contentTTL,
+        if let cached = cachedContent, cached.running == running, Date().timeIntervalSince(cached.at) < Self.contentTTL,
+           PasswordApps.onScreen().isSubset(of: cached.content.applications.map(\.processID)),   // one that opened a window since the last look must not slip through the cache
            Set(onlineIDs.prefix(Int(onlineCount))) == Set(cached.content.displays.map(\.displayID)) { return cached.content }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let content = try await Self.listing()
         cachedContent = (content, Date(), running)
         return content
     }

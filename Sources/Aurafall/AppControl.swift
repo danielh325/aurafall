@@ -73,8 +73,15 @@ enum AppControl {
         let apps = regularApps()
         let exact = apps.filter { $0.localizedName?.lowercased() == q || $0.bundleIdentifier?.lowercased() == q }
         if let match = exact.first(where: \.isActive) ?? exact.first { return match }   // two copies can run: prefer the one in use
-        if let partial = apps.first(where: { $0.localizedName?.lowercased().contains(q) == true }) { return partial }
+        let names = apps.map { (name: $0.localizedName, file: $0.bundleURL?.deletingPathExtension().lastPathComponent) }
+        if let i = inexact(q, among: names, installed: installedName(q)) { return apps[i] }
         throw ToolError.invalid("'\(query)' is not running. Use list_apps to see running apps.")
+    }
+
+    /// An app that only has the word in its name, such as Adobe Photoshop 2026 for "Photoshop". If one is installed under the very name, nothing else will do: "Calendar" isn't Notion Calendar.
+    static func inexact(_ query: String, among running: [(name: String?, file: String?)], installed: String?) -> Int? {
+        if let installed { return running.firstIndex { $0.name == installed || $0.file == installed } }
+        return running.firstIndex { $0.name?.lowercased().contains(query) == true }
     }
 
     static func quit(_ query: String, force: Bool) throws -> String {
@@ -121,7 +128,7 @@ enum AppControl {
                 guard await bringForward(running) else { throw ToolError.failed("\(name) is running but didn't come to the front") }
                 return
             } else {
-                app = try await ws.openApplication(at: try locate(name), configuration: config)
+                app = try await ws.openApplication(at: try locate(installedName(name) ?? name), configuration: config)
             }
         }
         let launched = !before.contains(app.processIdentifier)

@@ -9,7 +9,7 @@ struct ScanScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var isAllowed: Bool?
-    @State private var isOther = false
+    @State private var hint: LocalizedStringResource = "Point your iPhone at the code on your Mac."
 
     var body: some View {
         NavigationStack {
@@ -19,11 +19,11 @@ struct ScanScreen: View {
                         if let link = PairingLink(in: text) {
                             dismiss()
                             found(link)
-                        } else { isOther = true }
+                        } else { hint = PairingLink.isForAndroid(text) ? PairingLink.forAndroid : "This isn’t a code from Aurafall." }
                     }
                     .ignoresSafeArea()
                     .overlay(alignment: .bottom) {
-                        Text(isOther ? "This isn’t a code from Aurafall." : "Point your iPhone at the code on your Mac.")
+                        Text(hint)
                             .font(.callout.weight(.medium)).multilineTextAlignment(.center).padding(.horizontal, 20).padding(.vertical, 12)
                             .glassEffect().padding()
                     }

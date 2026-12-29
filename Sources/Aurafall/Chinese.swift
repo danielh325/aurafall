@@ -23,10 +23,16 @@ enum Language: String, Codable {
     var noteForClaude: String? { isChinese ? Chinese.noteForClaude : nil }
 
     /// What `text` is really written in. App names stay as they are in Chinese and a Chinese name can be part of an English sentence, so it helps to know what to expect.
-    static func of(_ text: String, expecting expected: Language = .en) -> Language {
+    static func of(_ text: String, expecting expected: Language? = nil) -> Language {
         let han = text.unicodeScalars.count { $0.properties.isIdeographic }, words = text.matches(of: #/[A-Za-z][A-Za-z'’]*/#).map(\.output)
+        let expected = expected ?? (looksChinese(text) ? .zh : .en)
         if han == 0 { return words.isEmpty ? expected : .en }
         return expected.isChinese ? words.count { $0.first!.isLowercase } > han ? .en : expected : han > 2 * words.count ? .zh : .en
+    }
+
+    /// It begins or ends like Chinese, however many app names are in it: "已打开 Google Chrome。", "VS Code 已打开。"
+    private static func looksChinese(_ text: String) -> Bool {
+        text.last { !$0.isWhitespace }.map { "。！？".contains($0) } == true || text.first(where: \.isLetter)?.unicodeScalars.contains { $0.properties.isIdeographic } == true
     }
 
     /// One of Aurafall's own sentences in this language, or as it is if there is no translation.

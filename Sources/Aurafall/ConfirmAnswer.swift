@@ -26,6 +26,13 @@ enum ConfirmAnswer: String {
 
     /// Nil if it takes more than knowing the words.
     @MainActor static func quick(_ text: String, isStrict: Bool = false) -> ConfirmAnswer? {
+        let answer = known(text, isStrict: isStrict)
+        // "You sure?" and "Is that right?" have a yes in them and are none.
+        guard answer == .yes, TaskAnswer.isQuestion(text), !["why not", "what are you waiting for"].contains(where: words(text).joined(separator: " ").contains) else { return answer }
+        return isStrict ? .unclear : nil
+    }
+
+    @MainActor private static func known(_ text: String, isStrict: Bool) -> ConfirmAnswer? {
         let words = words(text)
         guard !words.isEmpty else { return .unclear }
         if text.unicodeScalars.contains(where: \.properties.isIdeographic) { return chinese(text, isStrict: isStrict) }

@@ -103,6 +103,8 @@ private extension Button {
 /// A question that waits for a yes, or else what is going on and a way to stop it.
 struct Status: View {
     @Environment(Phone.self) private var phone
+    /// The question that has been there for a moment.
+    @State private var seen: String?
 
     var body: some View {
         let ui = phone.ui
@@ -117,7 +119,8 @@ struct Status: View {
                 .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button { phone.decide(confirm, false) } label: { Text("No").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                    Button { phone.decide(confirm, true) } label: { Text("Yes").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+                    // Not at once, or a finger on its way to something else would approve what nobody has read.
+                    Button { phone.decide(confirm, true) } label: { Text("Yes").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).disabled(seen != confirm.id)
                 }
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
@@ -125,6 +128,10 @@ struct Status: View {
             .padding(20)
             .frame(maxWidth: 480)
             .glassEffect(in: .rect(cornerRadius: 32))
+            .task(id: confirm.id) {
+                try? await Task.sleep(for: .milliseconds(700))
+                if !Task.isCancelled { seen = confirm.id }
+            }
         } else if !ui.isReady {
             HStack(spacing: 10) {
                 if let symbol = ui.symbol { Image(systemName: symbol).symbolEffect(.variableColor.iterative, isActive: ui.isHearing).foregroundStyle(.tint) } else { ProgressView() }

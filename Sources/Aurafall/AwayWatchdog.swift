@@ -23,8 +23,8 @@ final class AwayWatchdog {
     private nonisolated static let flag = "--away-watchdog"
     /// The app says something every second. One that hangs this long can't lock the Mac any more.
     private static let silence = Duration.seconds(60)
-    /// A day for a Mac that stays at a desk. After that, the next start of Aurafall sees to it.
-    private static let releaseTries = 24 * 60 * 6, releaseEvery = 10.0
+    /// A Mac may stay at a desk for days before somebody puts it into a bag, so it never gives up. After an hour it tries less often.
+    private static let releaseEvery = 10.0, oftenFor = 360, laterEvery = 60.0
     private let arguments: [String]
     private var process: Process?, pipe: FileHandle?
 
@@ -121,14 +121,14 @@ final class AwayWatchdog {
             }
             if !mac.isLocked() { mac.sleepDisplay() } else if case .gone(let level) = last { owed = level }   // a Mac that won't lock stays dark
         }
-        for _ in 0..<releaseTries {
+        for tries in 0... {
             if ![0, session].contains(heldSince()) { return }   // away mode is on again
             if let level = owed, mac.setBrightness(level) { owed = nil }
             if mac.hold(.off) {
                 if isClosed() { mac.sleepMac() }
                 if owed == nil { return }
             }
-            wait(releaseEvery)
+            wait(tries < oftenFor ? releaseEvery : laterEvery)
         }
     }
 

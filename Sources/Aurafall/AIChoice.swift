@@ -1,26 +1,41 @@
 import AppKit
 import SwiftUI
 
+/// For the setup and the choice of the AI. Both look every second whether something has changed, so what they show goes away with the window.
+final class SetupWindow: NSWindow {
+    convenience init(_ view: some View) {
+        self.init(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        titlebarAppearsTransparent = true
+        isReleasedWhenClosed = false
+        contentView = NSHostingView(rootView: view.environmentObject(AppSettings.shared))
+        center()
+    }
+
+    func show() {
+        makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    override func close() {
+        super.close()
+        DispatchQueue.main.async { self.contentView = nil }   // a moment later, as it may be one of its own buttons that closes it
+    }
+}
+
 /// The window after the setup, where the user picks the AI. It comes back when something is asked for and there is still none.
 @MainActor
 final class AIChoice {
     static let shared = AIChoice()
-    private var window: NSWindow?
+    private var window: SetupWindow?
 
     func show() {
         guard Bundle.main.bundleIdentifier != nil else { return }   // not during tests
         if let window, window.isVisible { return window.makeKeyAndOrderFront(nil) }
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: AIChoiceView {
+        window = SetupWindow(AIChoiceView {
             self.window?.close()
             BarController.shared.show()
-        }.environmentObject(AppSettings.shared).tint(Brand.coral))
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        self.window = window
+        }.tint(Brand.coral))
+        window?.show()
     }
 
     /// Whether requests can be answered with this AI. `isSignedIn`: to Claude, nil while that isn't known.

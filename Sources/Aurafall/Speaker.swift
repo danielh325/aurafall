@@ -106,7 +106,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         stop()
         self.script = script
         let settings = AppSettings.shared, natural = language.isChinese ? NaturalVoice.mandarin : .shared
-        guard let voice = language.isChinese ? NaturalVoice.mandarinID(chosen: settings.mandarinVoiceID) : NaturalVoice.id(chosen: settings.voiceID), natural.state == .ready else { return readWithMacVoice(script, in: language) }
+        guard let voice = language.isChinese ? NaturalVoice.mandarinID(chosen: settings.mandarinVoiceID) : NaturalVoice.id(chosen: settings.voiceID), natural.isReady() else { return readWithMacVoice(script, in: language) }
         Voice.shared.setMuted(true, saying: script.text)
         playback = Task {
             do {
@@ -141,10 +141,13 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
                 synthesizer.speak(utterance)   // right after the one before
                 count += 1
             }
-            for await id in said {
-                left.removeAll { ObjectIdentifier($0) == id }
-                if left.isEmpty { break }
-            }
+            // macOS may never say that it is done, such as when its speech service stops, and until then nobody would be listened to.
+            let longest = Duration.seconds(5 + left.reduce(0) { $0 + $1.speechString.count } / 2)
+            let limit = Task { try await Task.sleep(for: longest); tell.finish() }
+            defer { limit.cancel() }
+            var ids = said.makeAsyncIterator()
+            while !left.isEmpty, let id = await ids.next() { left.removeAll { ObjectIdentifier($0) == id } }   // nothing to wait for after only an emoji
+            if !left.isEmpty, !Task.isCancelled { synthesizer.stopSpeaking(at: .immediate) }
             try? await Task.sleep(for: Self.echoTail)
             guard !Task.isCancelled else { return }   // stopped, or a newer reply is playing
             playback = nil

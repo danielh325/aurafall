@@ -21,7 +21,7 @@ final class Away: ObservableObject {
         var isGuarded: Bool { withLidClosed || blackScreen }
 
         /// What used to be away mode.
-        static func away(minutes: Int) -> Plan { Plan(minutes: minutes, withLidClosed: true, blackScreen: true) }
+        static func away(minutes: Int?) -> Plan { Plan(minutes: minutes, withLidClosed: true, blackScreen: true) }
         @MainActor static var chosen: Plan {
             let settings = AppSettings.shared
             return Plan(minutes: settings.awakeMinutes == 0 ? nil : settings.awakeMinutes, withLidClosed: settings.awakeWithLidClosed, blackScreen: settings.awakeBlackScreen)

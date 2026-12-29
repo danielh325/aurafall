@@ -16,6 +16,8 @@ final class Sound {
     var isFinished = false { didSet { if isFinished { microphone?.stop() } } }
     /// Something else took over the sound, or the headphones are gone.
     var onLoss: () -> Void = {}
+    /// The person talked through headphones or in the car, so the phone doesn't read the reply out to everyone if these are gone by then.
+    var isPrivate = false
 
     /// Music, a podcast or a video in another app.
     var othersPlay: Bool { AVAudioSession.sharedInstance().isOtherAudioPlaying }
@@ -37,10 +39,12 @@ final class Sound {
             let isUnplugged = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
             MainActor.assumeIsolated {   // not out loud for everyone; it can still be read in the app
                 guard let self, isUnplugged, self.isInUse, self.microphone == nil else { return }
-                if AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .builtInSpeaker }) { self.onLoss() }
+                if Self.isOutLoud { self.onLoss() }
             }
         }
     }
+
+    private static var isOutLoud: Bool { AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker } }
 
     // MARK: Recording
 
@@ -48,6 +52,7 @@ final class Sound {
     func record(withNotes: Bool, onLevel: (Double) -> Void) async throws -> [Int16]? {
         try await take(.recording)
         defer { giveBack() }
+        isPrivate = !Self.isOutLoud
         if withNotes { _ = await play(wav(tone(660, 880))) }
         let microphone = try await Microphone.open()
         self.microphone = microphone
@@ -75,7 +80,7 @@ final class Sound {
                 switch end.hear(level) {
                 case .listening: continue
                 case _ where isHeld && !end.isFull: continue
-                case .finished: return all
+                case .finished: return Array(all.prefix(heard))   // the Mac takes a minute, but nothing beyond it
                 case .nothing: return nil
                 }
             }
@@ -89,6 +94,10 @@ final class Sound {
     func say(_ text: String, _ recording: Data?, in lang: Lang, _ manner: Manner) async throws {
         try await take(.speaking(manner))
         defer { giveBack() }
+        if isPrivate && Self.isOutLoud {
+            try await Task.sleep(for: .milliseconds(400))   // headphones that are still there may take a moment
+            if Self.isOutLoud { return }
+        }
         if let recording, await play(recording) { return }
         let playing = Playing()
         await playing.say(text, in: lang)

@@ -51,12 +51,17 @@ enum BrowserScript {
         return out + "\""
     }
 
+    /// Seconds the browser may take for each thing asked of it. A page that shows a dialog doesn't answer at all, and without this the whole app would stand still for two minutes.
+    private static let patience = 10
     private static func tell(_ b: Browser, _ body: String) -> String {
-        "tell application id \(quote(b.rawValue))\n\(body)\nend tell"
+        "with timeout of \(patience) seconds\ntell application id \(quote(b.rawValue))\n\(body)\nend tell\nend timeout"
     }
 
     private static func activeTab(_ b: Browser) -> String { b.isSafari ? "current tab" : "active tab" }
     private static func tabTitle(_ b: Browser) -> String { b.isSafari ? "name" : "title" }
+
+    /// The address of the page that is open in the front window.
+    static func openPage(_ b: Browser) -> String { tell(b, "return (URL of \(activeTab(b)) of front window) as text") }
 
     static func listTabs(_ b: Browser) -> String {
         tell(b, """
@@ -142,6 +147,9 @@ enum BrowserScript {
     static func explain(_ message: String, number: Int, browser: Browser) -> String {
         if number == -1743 || message.localizedCaseInsensitiveContains("not authorized") {
             return "macOS blocked \(AppName.current) from controlling \(browser.name). Ask the user to allow it in System Settings › Privacy & Security › Automation, or fall back to keyboard/mouse."
+        }
+        if number == -1712 {   // it took too long
+            return "\(browser.name) didn't answer in time. The page may be showing a dialog: look at a screenshot and answer that first."
         }
         let lower = message.lowercased()
         if lower.contains("javascript") && (lower.contains("allow") || lower.contains("turned off") || lower.contains("enable")) {

@@ -31,7 +31,7 @@ final class Session: ObservableObject {
     @Published private(set) var annotations: [Annotation] = []
     @Published private(set) var replyIsRead = false
     @Published var confirmRemaining: Double = 0
-    private(set) var confirmLimit: Double = 0, confirmNeedsYes = false, confirmID: UUID?
+    private(set) var confirmLimit: Double = 0, confirmNeedsYes = false, confirmID: UUID?, confirmAsked = Date.distantPast
     @Published var micOn = false { didSet { if micOn != oldValue { chime() } } }
     @Published var startedEarly = false             // Claude has a head start, but the user may still be talking
     @Published var hoveredOverlayItem: UUID?        // the text box showing its × button
@@ -147,7 +147,7 @@ final class Session: ObservableObject {
         if learnTaste(text) { return }
         if let told = ReactionLog.shared.takeAnswer() { return settle(text, told) }
         Speaker.shared.stop()
-        lastRequest = Date()
+        (lastRequest, hasAskedMeanwhile) = (Date(), true)
         ComputerControl.shared.requestWasSent()
         if isOpen { BarController.shared.releaseFocus() }   // typed or spoken, what follows must reach the user's app
         if let rest = Unlock.rest(of: text), unlocker.isLocked || isFree { return unlock(text, then: rest, from: phone, byOwner: byOwner) }
@@ -190,7 +190,7 @@ final class Session: ObservableObject {
         LiveGuide.shared.cancel()
         (phoneAsked, headStartJoined) = (phone != nil, .distantPast)
         PhoneLink.shared.origin = phone
-        lastRequest = Date()
+        (lastRequest, hasAskedMeanwhile) = (Date(), false)
         ComputerControl.shared.requestWasSent()
         dismiss { _ in true }
         (reply, lastRoutine) = (nil, nil)
@@ -449,8 +449,10 @@ final class Session: ObservableObject {
         return await withCheckedContinuation { askContinuation = $0 }
     }
 
+    /// Whether the user has asked for something, if only by typing, since the scheduled task under way began.
+    private(set) var hasAskedMeanwhile = false
     /// Whether somebody is in the middle of a conversation with it, at the Mac or on a phone.
-    lazy var isTalkedTo: () -> Bool = { [unowned self] in micOn || PhoneLink.shared.isTalkedTo }
+    lazy var isTalkedTo: () -> Bool = { [unowned self] in micOn || hasAskedMeanwhile || PhoneLink.shared.isTalkedTo }
 
     /// Shows a countdown; resolves true when it elapses or the user taps Continue, false on Cancel.
     /// Whoever asked by phone may not be looking, and nobody is once the user has left, so then it takes a yes, and no answer is a no.
@@ -471,7 +473,7 @@ final class Session: ObservableObject {
         let isTask = TaskScheduler.shared.isActing
         let isUnseen = Away.isUserGone() && settings.confirmsAway
         let needsYes = takesYes ?? (isTask || level == .ask || isFar && mustAskFar) || isUnseen, seconds = !needsYes ? seconds : isTask ? TaskScheduler.confirmSeconds : PhoneLink.confirmSeconds
-        (confirmLimit, confirmNeedsYes, confirmID) = (seconds, needsYes, UUID())
+        (confirmLimit, confirmNeedsYes, confirmID, confirmAsked) = (seconds, needsYes, UUID(), Date())
         (confirmsStrictly, isReadingAnswer) = (kinds.contains(where: \.isStrict), false)
         phase = .confirming(description)
         confirmRemaining = seconds
@@ -578,7 +580,7 @@ final class Session: ObservableObject {
         reading = Task {
             var left = Self.readingTime(texts.joined(separator: " "))
             while left > 0 || Speaker.shared.isSpeaking {
-                let tick = annotations.isEmpty ? 0.5 : 0.1   // often enough to follow a page that scrolls
+                let tick = isAlone ? 1 : annotations.isEmpty ? 0.5 : 0.1   // often enough to follow a page that scrolls
                 try? await Task.sleep(for: .seconds(tick))
                 if Task.isCancelled { return }
                 followTargets()
@@ -592,9 +594,10 @@ final class Session: ObservableObject {
 
     /// The clock stands still while there is more to come, while the mouse rests on the text and while nobody is there.
     private var canBeRead: Bool {
-        isFree && !isPointerOnBar && hoveredOverlayItem == nil && !NSWorkspace.shared.isVoiceOverEnabled
-            && Date().timeIntervalSince(max(lastRequest, ComputerControl.shared.lastHumanInput)) < Self.awayAfter
+        isFree && !isPointerOnBar && hoveredOverlayItem == nil && !NSWorkspace.shared.isVoiceOverEnabled && !isAlone
     }
+    /// Nothing is under way and nobody has touched the Mac for a while, so what is shown can stay there for hours.
+    private var isAlone: Bool { isFree && Date().timeIntervalSince(max(lastRequest, ComputerControl.shared.lastHumanInput)) >= Self.awayAfter }
 
     /// Drawings move along when a page scrolls or a window moves, and go when what they show is gone.
     private func followTargets() {

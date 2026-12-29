@@ -15,8 +15,6 @@ final class DirectLink: ObservableObject {
     private static let key = Keychain("direct link", account: "this Mac")
 
     @Published private(set) var state = State.off
-    /// How the phones that are connected now get here, by their keys.
-    @Published private(set) var ways: [String: Way] = [:]
     /// Tests stay on this Mac and keep their key to themselves.
     var isLocal = false
     var secret: () throws -> Data = DirectLink.storedKey
@@ -34,6 +32,11 @@ final class DirectLink: ObservableObject {
     var ticket: String? {
         guard state == .ready, let endpoint else { return nil }
         return try? "\(EndpointTicket.fromAddr(addr: endpoint.addr()))"
+    }
+
+    /// How a phone with this key gets here at the moment, if it is connected. That changes as it moves about.
+    func way(of device: String) -> Way? {
+        open.last(where: { $0.device == device }).map { $0.connection.paths().first(where: \.isSelected)?.isRelay == false ? .direct : .relay }
     }
 
     func start() async {
@@ -78,7 +81,7 @@ final class DirectLink: ObservableObject {
                     NSLog("Aurafall phone: no relay for a while, so the direct link starts afresh")
                     await renew()
                 }
-                try? await Task.sleep(for: .seconds(isKnown ? 5 : 0.5))
+                try? await Task.sleep(for: .seconds(endpoint != nil && !isKnown && isOnline ? 0.5 : 5))   // soon only while a relay may answer
             }
         }
     }
@@ -88,12 +91,14 @@ final class DirectLink: ObservableObject {
         await endpoint?.networkChange()
     }
 
+    /// Also after a start that didn't work, or nothing would ever try again.
     func renew() async {
-        guard let old = endpoint else { return }
+        let old = endpoint
         accepting?.cancel()
         open.forEach { Self.close($0.connection) }
         (endpoint, state) = (nil, .off)
-        try? await old.close()
+        try? await old?.close()
+        guard !Task.isCancelled else { return }   // turned off meanwhile
         await start()
     }
 
@@ -104,7 +109,7 @@ final class DirectLink: ObservableObject {
         waking.map(NSWorkspace.shared.notificationCenter.removeObserver)
         (minding, network, waking) = (nil, nil, nil)
         accepting?.cancel()
-        (accepting, ways) = (nil, [:])
+        accepting = nil
         open.forEach { Self.close($0.connection) }
         open = []
         let old = endpoint
@@ -129,21 +134,12 @@ final class DirectLink: ObservableObject {
                 guard knows(device) else { return Self.close(connection) }   // it had the code, so it can stay
             }
             open.append((device, connection))
-            let watching = Task {   // the way there changes as the phone moves about
-                while !Task.isCancelled {
-                    let now: Way = connection.paths().first(where: \.isSelected)?.isRelay == false ? .direct : .relay
-                    if ways[device] != now { ways[device] = now }
-                    try? await Task.sleep(for: .seconds(2))
-                }
-            }
             while let stream = try? await connection.acceptBi() {
                 guard knows(device) else { await serve(StreamWire(stream), device); break }   // it hears that it was removed
                 Task { await serve(StreamWire(stream), device) }
             }
-            watching.cancel()
             Self.close(connection)
             open.removeAll { $0.connection === connection }
-            if !open.contains(where: { $0.device == device }) { ways[device] = nil }
         }
     }
 

@@ -74,6 +74,12 @@ struct ProtocolTests {
         "",
     ]) func refusesLinksToAnythingButAMacOnTheTailnet(_ text: String) { #expect(PairingLink(in: text, debug: false) == nil) }
 
+    @Test func knowsTheCodeThatIsForAndroidPhones() {
+        #expect(PairingLink.isForAndroid("aurafall://pair?link=eyJob3N0IjoibWFjIn0"))
+        #expect(PairingLink.isForAndroid("Open jarvis://pair/?link=eyJob3N0IjoibWFjIn0 on your phone"))
+        #expect(!PairingLink.isForAndroid("jarvis://pair?host=my-mac.tail1234.ts.net&code=Ab3dE6gH9k") && !PairingLink.isForAndroid("https://example.com/pair?link=1"))
+    }
+
     @Test func aTestServerIsOnlyOnThisComputer() throws {
         let link = try #require(PairingLink(in: "http://127.0.0.1:47615/#pair=Ab3dE6gH9k", debug: true))
         #expect(PairingLink.address(of: link.host) == "http://127.0.0.1:47615")

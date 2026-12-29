@@ -258,6 +258,7 @@ struct TaskEditor: View {
     let onDone: () -> Void
     @State private var problem: String?
     @State private var isStarting = false
+    @State private var starting: Task<Void, Never>?
 
     private static let checks = [1, 2, 5, 10, 15, 30, 60]
     private static let spans = [30, 60, 120, 240, 480, 1440]
@@ -350,7 +351,7 @@ struct TaskEditor: View {
                 Text(problem ?? draft.problem() ?? taken ?? "").font(.caption).foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                 Spacer()
                 if isStarting { ProgressView().controlSize(.small) }
-                Button("Cancel", action: onDone).buttonStyle(.glass).keyboardShortcut(.cancelAction)
+                Button("Cancel") { starting?.cancel(); onDone() }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
                 Button(draft.old == nil && !draft.isShortcut ? "Start" : "Save", action: start).buttonStyle(.glassProminent).disabled(draft.problem() != nil || taken != nil || isStarting)
             }
             .padding()
@@ -370,10 +371,10 @@ struct TaskEditor: View {
         }
         guard let task = draft.task else { return }
         (isStarting, problem) = (true, nil)
-        Task {
+        starting = Task {
             defer { isStarting = false }
             do {
-                try scheduler.add(try await scheduler.prepared(task))
+                try await scheduler.checkAndAdd(task)
                 onDone()
             } catch { problem = (error as? ToolError)?.message ?? error.localizedDescription }
         }

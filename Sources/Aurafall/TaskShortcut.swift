@@ -87,9 +87,9 @@ struct TaskShortcut: Codable, Equatable, Identifiable {
             parts += zh ? ["时间：\(starting ? next : "每次开始后的下一个 \(time)")", "做：\(action)", "如果当时不行，之后最多再试 \(span)"]
                 : ["When: \(starting ? next : "at \(time), the next time it comes")", "Then: \(action)", "Give up: \(span) after that"]
         case .condition(let text):
-            let every = every ?? 0
-            parts += zh ? ["当：\(text)", "就：\(action)", "每 \(spoken(every))检查一次", "最多等 \(span)"]
-                : ["When: \(text)", "Then: \(action)", "Check: every \(every == 1 ? "minute" : spoken(every))", "Give up: after \(span)"]
+            let every = every ?? 0, look = place.map { [$0.readBack(inChinese: zh)] } ?? []
+            parts += zh ? ["当：\(text)", "就：\(action)"] + look + ["每 \(spoken(every))检查一次", "最多等 \(span)"]
+                : ["When: \(text)", "Then: \(action)"] + look + ["Check: every \(every == 1 ? "minute" : spoken(every))", "Give up: after \(span)"]
         }
         if let message {
             let chat = message.isForNewChat ? (zh ? "新聊天" : "in a new chat") : (zh ? "“\(message.chat)”" : "to “\(message.chat)”")

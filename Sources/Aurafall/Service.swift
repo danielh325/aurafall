@@ -90,13 +90,15 @@ extension AppSettings {
     }
 
     /// The environment for every `claude` Aurafall starts. Never falls back to Claude when another service was chosen.
-    func claudeEnvironment() throws -> [String: String] {
+    /// `inProject`: it codes in a folder and should know the rules there. All others go without (`Agent.withoutProjectRules`).
+    func claudeEnvironment(inProject: Bool = false) throws -> [String: String] {
         guard !mustChooseAI else { throw ToolError.failed(Self.noServiceChosen) }
-        guard provider != .claude else { return Agent.cliEnvironment }
+        let base = inProject ? Agent.cliEnvironment : Agent.cliEnvironment.merging(Agent.withoutProjectRules) { $1 }
+        guard provider != .claude else { return base }
         guard let service else { throw ToolError.failed(Self.serviceIncomplete) }
         let key = service.key
         guard key != nil || service.isLocal else { throw ToolError.failed(Self.serviceIncomplete) }
-        return service.environment(from: Agent.cliEnvironment, key: key)
+        return service.environment(from: base, key: key)
     }
 
     nonisolated static let noServiceChosen = "Choose an AI first. The window for it is on your Mac."

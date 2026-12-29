@@ -69,7 +69,9 @@ export class Request {
     const until = Date.now() + keepTrying, limit = 20_000 + (this.body.size ?? 0) / 16
     for (let wait = 400; Date.now() < until && !this.isDropped; wait = Math.min(wait * 2, 8000)) {
       try {
-        const answer = await call("/v1/say", { method: "POST", body: this.body, type: this.type, headers: { "X-Request-ID": this.#id }, limit, signals: [this.#gone.signal, nudge.signal] })
+        // Said or typed before the Mac asked something, a yes that comes late was the answer to something else.
+        const headers = { "X-Request-ID": this.#id, "X-Spoken-Ago": Math.min(Date.now() - this.#began, 600_000) }
+        const answer = await call("/v1/say", { method: "POST", body: this.body, type: this.type, headers, limit, signals: [this.#gone.signal, nudge.signal] })
         return await answer.json()
       } catch (problem) {
         if (problem instanceof Refusal) throw problem

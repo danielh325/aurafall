@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Aurafall
 
-private struct Dice: RandomNumberGenerator {   // SplitMix64, so every run is the same
+struct Dice: RandomNumberGenerator {   // SplitMix64, so every run is the same
     var state: UInt64
     mutating func next() -> UInt64 {
         state &+= 0x9E3779B97F4A7C15

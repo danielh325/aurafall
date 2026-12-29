@@ -259,8 +259,14 @@ extension SharedAgentTests {
         #expect(link.state(for: phone.id)["reply"] is NSNull && link.state(for: phone.id)["agentAlerts"] == nil)
         scene.claudeReplies("Here it is.")
         #expect(link.state(for: phone.id)["reply"] as? String == "Here it is.")
-        #expect(await AppControl.waitUntil(4) { link.state(for: phone.id)["reply"] as? String == alert.text })
+        // Its app is closed and only shows the last reply, so what it has missed goes along, until it has asked.
+        #expect(await AppControl.waitUntil(4) { link.state(for: phone.id)["reply"] as? String == "Here it is. " + alert.text })
         #expect(link.state(for: phone.id)["speech"] is String)
+        #expect(try await scene.ask("GET", "/v1/state", phone.token).status == 200)
+        for expected in [alert.text, alert.text + " " + alert.text] {
+            link.enqueue(alert, for: phone.id)
+            #expect(await AppControl.waitUntil(4) { link.state(for: phone.id)["reply"] as? String == expected })
+        }
         // They have gone on at the Mac: it is told there, in the bar if replies aren't spoken.
         link.origin = nil
         session.reply = nil

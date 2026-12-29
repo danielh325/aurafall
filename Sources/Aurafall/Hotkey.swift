@@ -12,6 +12,27 @@ enum ShortcutPreset: String, CaseIterable, Identifiable {
         case .controlOptionSpace: UInt32(controlKey | optionKey)
         }
     }
+
+    /// macOS uses it for something of its own, so that the app may never hear of it.
+    @MainActor var isTaken: Bool {
+        var list: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&list) == noErr, let keys = list?.takeRetainedValue() as? [[String: Any]] else { return false }
+        return isTaken(by: keys, keyboards: Self.keyboards)
+    }
+    func isTaken(by keys: [[String: Any]], keyboards: Int) -> Bool {
+        if keyboards < 2, self == .controlSpace || self == .controlOptionSpace { return false }   // those go to the next keyboard
+        return keys.contains {
+            $0[kHISymbolicHotKeyEnabled] as? Bool == true && $0[kHISymbolicHotKeyCode] as? Int == kVK_Space && $0[kHISymbolicHotKeyModifiers] as? Int == Int(modifiers)
+        }
+    }
+
+    /// Someone who writes Chinese has at least two.
+    @MainActor private static var keyboards: Int {
+        let wanted = [kTISPropertyInputSourceCategory: kTISCategoryKeyboardInputSource as Any, kTISPropertyInputSourceIsSelectCapable: true] as CFDictionary
+        return (TISCreateInputSourceList(wanted, false)?.takeRetainedValue() as? [TISInputSource])?.count ?? 0
+    }
+
+    @MainActor static var free: ShortcutPreset? { allCases.first { !$0.isTaken } }
 }
 
 /// Global hotkey via Carbon (works without Accessibility permission).

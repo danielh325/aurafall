@@ -23,6 +23,12 @@ enum Place: Codable, Equatable {
         case .folder(let path): (path as NSString).lastPathComponent
         }
     }
+
+    /// As the user hears it before saying yes.
+    func readBack(inChinese zh: Bool) -> String {
+        guard case .page(_, reload: true) = self else { return zh ? "查看：\(name)" : "Look in: \(name)" }
+        return zh ? "查看：\(name)，每次重新载入" : "Look in: \(name), loaded again each time"
+    }
 }
 
 struct ConditionCheck {
@@ -223,20 +229,24 @@ struct ConditionCheck {
     }
 
     @MainActor private static func picture(of app: NSRunningApplication) async -> Data? {
-        guard CGPreflightScreenCaptureAccess(), let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
+        guard CGPreflightScreenCaptureAccess(), let content = try? await ScreenCapture.listing(desktop: false, hidden: true),
               let window = content.windows.filter({ $0.owningApplication?.processID == app.processIdentifier && $0.windowLayer == 0 && $0.frame.width > 200 && $0.frame.height > 150 })
                 .max(by: { ($0.isOnScreen ? 1 : 0, $0.frame.width * $0.frame.height) < ($1.isOnScreen ? 1 : 0, $1.frame.width * $1.frame.height) }) else { return nil }
         let config = SCStreamConfiguration(), scale = min(1.5, 1280 / window.frame.width)
         (config.width, config.height, config.showsCursor) = (Int(window.frame.width * scale), Int(window.frame.height * scale), false)
-        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config) else { return nil }
+        guard let image = try? await ScreenCapture.picture(SCContentFilter(desktopIndependentWindow: window), config) else { return nil }
         return try? await Task.detached { try ScreenJPEG.encode(image, quality: 0.7) }.value
     }
 
     // MARK: Web pages
 
+    /// How long the browser may take for each thing asked of it, as the app does nothing else meanwhile.
+    private static let scriptSeconds = 5
+
     /// Finds the tab wherever it is, so the user can go on in another one.
     static func pageScript(_ browser: Browser, url: String, _ body: String) -> String {
         """
+        with timeout of \(scriptSeconds) seconds
         tell application id \(BrowserScript.quote(browser.rawValue))
         repeat with w in windows
           try
@@ -249,7 +259,17 @@ struct ConditionCheck {
         end repeat
         return "no such tab"
         end tell
+        end timeout
         """
+    }
+
+    private static let inUseFor: TimeInterval = 60
+    /// Whether the user is at this very page just now. Reloading would take away what they are filling in.
+    @MainActor private static func isInUse(_ url: String, in browser: Browser) -> Bool {
+        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == browser.rawValue,
+              Date().timeIntervalSince(ComputerControl.shared.lastHumanInput) < inUseFor,
+              let open = try? BrowserControl.run(BrowserScript.openPage(browser), browser: browser) else { return false }
+        return open.lowercased().hasPrefix(url.lowercased())
     }
 
     @MainActor private static func page(_ url: String, reload: Bool) async throws -> Sight {
@@ -258,7 +278,7 @@ struct ConditionCheck {
         guard !browsers.isEmpty else { throw ToolError.failed("The browser isn't open.") }
         for browser in browsers {
             guard let found = try? BrowserControl.run(pageScript(browser, url: url, "return \"found\""), browser: browser), found == "found" else { continue }
-            if reload {
+            if reload, !isInUse(url, in: browser) {
                 _ = try BrowserControl.run(pageScript(browser, url: url, browser.isSafari ? "set URL of t to (URL of t)\nreturn \"ok\"" : "tell t to reload\nreturn \"ok\""), browser: browser)
                 try await Task.sleep(for: .seconds(4))
             }
@@ -323,12 +343,14 @@ struct ConditionCheck {
         RunLoop.main.run()
     }
 
-    @MainActor static func ask(_ question: String, image: Data?, by instructions: String = instructions) async throws -> String {
+    /// `carefully`: for what is asked seldom and mustn't go wrong. Looking at something again and again is done by the cheapest model.
+    @MainActor static func ask(_ question: String, image: Data?, by instructions: String = instructions, carefully: Bool = false) async throws -> String {
         guard let claude = ClaudeLocator.find() else { throw ToolError.failed("Claude Code isn't installed.") }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: claude)
-        p.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "haiku", "--tools", "", "--strict-mcp-config",
+        p.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--tools", "", "--strict-mcp-config",
                        "--setting-sources", "project", "--no-session-persistence", "--disable-slash-commands", "--system-prompt", instructions]
+            + (carefully ? ["--model", "sonnet", "--effort", "low"] : ["--model", "haiku"])
         p.currentDirectoryURL = Agent.workDir
         p.environment = try AppSettings.shared.claudeEnvironment()
         let input = Pipe(), output = Pipe(), errors = Pipe()
