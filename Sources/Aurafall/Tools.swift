@@ -236,10 +236,11 @@ enum Tools {
             let app = await frontApp()
             session.phase = .acting("Typing")
             lastTyped = nil   // until it is there
-            let outcome = try await Typist().fill(text)
+            let (outcome, fields) = try await Typist().fill(text)
             lastTyped = (text, app, false)
             ScreenCapture.shared.actionFinished()
-            if outcome == .doubtful { return try await doubtful() }
+            if outcome == .doubtful { return try await doubtful(fields.isEmpty ? Typist.doubt : fields) }
+            if !fields.isEmpty { return batching ? ToolResult(text: fields) : try await actionResult(fields) }
             if batching { return ToolResult(text: "Done.") }   // later keys queue up behind the typing, so there is nothing to wait for
         case "press_keys":
             try control.press(try string(a, "keys"))
@@ -364,8 +365,8 @@ enum Tools {
         return try await actionResult("Done.")
     }
 
-    private static func doubtful() async throws -> ToolResult {
-        var result = batching ? ToolResult(text: Typist.doubt) : try await screenshotResult(Typist.doubt)
+    private static func doubtful(_ why: String = Typist.doubt) async throws -> ToolResult {
+        var result = batching ? ToolResult(text: why) : try await screenshotResult(why)
         result.isDoubtful = true
         return result
     }

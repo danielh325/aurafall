@@ -10,7 +10,7 @@ struct TypedDate: Equatable {
     private let day: String?
 
     /// nil if it can't be told what goes where, as with words or a year of two digits.
-    init?(_ text: String, in locale: Locale = Self.region) {
+    init?(_ text: String, in locale: Locale = Self.region()) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if (1...4).contains(text.count), text.allSatisfy({ $0.isASCII && $0.isNumber }) {   // for the part that has the cursor
             (parts, numbers, day) = ([text], [], nil)
@@ -60,7 +60,14 @@ struct TypedDate: Equatable {
     }
 
     /// The Mac's region, by which browsers go. `Locale.current` has only the languages this app has.
-    private static var region: Locale { UserDefaults.standard.string(forKey: "AppleLocale").map(Locale.init(identifier:)) ?? .current }
+    static func region(_ settings: UserDefaults = .standard) -> Locale {
+        guard let id = settings.string(forKey: "AppleLocale") else { return .current }
+        var region = Locale.Components(identifier: id)
+        // The switch for 24-hour time in System Settings
+        if settings.bool(forKey: "AppleICUForce24HourTime") { region.hourCycle = .zeroToTwentyThree }
+        if settings.bool(forKey: "AppleICUForce12HourTime") { region.hourCycle = .oneToTwelve }
+        return Locale(components: region)
+    }
     /// "Mdy" in the United States, "dMy" in most countries, "yMd" in China.
     private static func order(in locale: Locale) -> [Character] {
         let format = DateFormatter.dateFormat(fromTemplate: "yMd", options: 0, locale: locale) ?? "M/d/y"

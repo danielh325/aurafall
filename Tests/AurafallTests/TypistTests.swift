@@ -190,7 +190,7 @@ extension SharedAgentTests {
 }
 
 @MainActor @Test func pagesThatDrawTheirTextAreLeftAlone() {
-    for url in ["https://docs.google.com/document/d/1", "https://www.figma.com/file/1"] { #expect(Typist.isDrawn(URL(string: url))) }
-    for url in ["https://www.instagram.com/direct/t/1", "https://notdocs.google.com.example.org", "https://google.com"] { #expect(!Typist.isDrawn(URL(string: url))) }
+    for url in ["https://docs.google.com/document/d/1", "https://docs.google.com/spreadsheets/d/1/edit", "https://www.figma.com/file/1"] { #expect(Typist.isDrawn(URL(string: url))) }
+    for url in ["https://www.instagram.com/direct/t/1", "https://notdocs.google.com.example.org", "https://google.com", "https://docs.google.com/forms/d/e/1/viewform", "https://forms.office.com/r/1"] { #expect(!Typist.isDrawn(URL(string: url))) }
     #expect(!Typist.isDrawn(nil))
 }
