@@ -56,7 +56,7 @@ final class NaturalVoice: ObservableObject {
 
     /// Whether it can read now. If it couldn't be loaded, such as without internet, that is tried again for the next reply.
     func isReady() -> Bool {
-        if state == .failed { Task { await load() } }
+        if state == .failed { if isMandarin { Self.updateMandarin() } else { Task { await load() } } }
         return state == .ready
     }
 

@@ -300,12 +300,12 @@ func e2eEarlyStartWaitsForTheUser() async throws {
     try MCPServer.shared.start()
     let session = Session.shared, agent = Agent.shared
     var labels: [String] = []
+    // Every change, as the reply can come right after the step, sooner than anybody looks again.
+    let changes = session.$phase.sink { if case .acting(let label) = $0, label != "Working", labels.last != label { labels.append(label) } }
+    defer { changes.cancel() }
     func watch(_ seconds: Double, until done: () -> Bool) async throws -> Double {
         let start = Date()
-        while !done(), Date().timeIntervalSince(start) < seconds {
-            if case .acting(let label) = session.phase, label != "Working", labels.last != label { labels.append(label) }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        while !done(), Date().timeIntervalSince(start) < seconds { try await Task.sleep(for: .milliseconds(10)) }
         return Date().timeIntervalSince(start)
     }
     func ask(_ label: String) -> String { "Call set_status with the label '\(label)', then reply with only the word \(label)." }

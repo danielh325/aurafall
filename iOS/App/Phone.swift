@@ -352,7 +352,7 @@ nonisolated enum Watched {
             case "nothing", "notYou":
                 if request.confirm == nil { narrator.giveUp() }
                 tell(answer.status == "notYou" ? String(localized: "That didn’t sound like you, so I left it.") : String(localized: "I didn’t catch that."), aloud: isAloud)
-                if let confirm = request.confirm { askAgain(confirm, aloud: isAloud) }
+                if request.confirm != nil { askAgain(aloud: isAloud) }
             case "mac":   // its own microphone was first, and something else has been asked for since
                 if request.confirm == nil { narrator.giveUp() }
                 ui.notice = Notice(text: String(localized: "Your Mac heard this too, so it answers."))
@@ -370,11 +370,13 @@ nonisolated enum Watched {
             if ui.state?.confirm?.id != confirm.id { return }
             try await Task.sleep(for: .milliseconds(50))
         }
-        askAgain(confirm)
+        askAgain()
     }
 
-    private func askAgain(_ confirm: Confirm, aloud: Bool = true) {
-        let lang = ui.state?.lang ?? .en, question = Narrator.ask(confirm, lang)
+    /// Asks what is waiting now, as the next yes counts for that, even if it was something else when they began to talk.
+    private func askAgain(aloud: Bool = true) {
+        guard let state = ui.state, let confirm = state.confirm else { return }
+        let lang = state.lang, question = Narrator.ask(confirm, lang)
         ui.notice = Notice(text: [ui.notice?.text, question].compactMap(\.self).joined(separator: "\n"))
         if aloud { speak(Line(text: question, lang: lang), .aloud) }
     }
