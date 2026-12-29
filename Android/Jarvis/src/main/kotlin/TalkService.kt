@@ -175,7 +175,7 @@ class TalkService : Service() {
     private fun notification(shown: Shown): Notification = Notification.Builder(this, CHANNEL)
         .setSmallIcon(R.drawable.ic_mark)
         .setColor(getColor(R.color.ember))
-        .setContentTitle(shown.status)
+        .setContentTitle(shown.status.ifEmpty { BuildConfig.NAME })
         .setContentText(getString(if (shown.listensForName) R.string.hint_name else if (session == null) R.string.hint_stay else if (shown.isListening) R.string.hint_finish else R.string.hint_talk))
         .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         .apply {

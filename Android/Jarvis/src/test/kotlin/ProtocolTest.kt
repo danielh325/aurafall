@@ -46,8 +46,8 @@ class ProtocolTest {
         fun shown(state: MacState) = Ui(macName = "Mac", isConnected = true, state = state).run { status(Texts.english) to publicStatus(Texts.english) }
         assertEquals("Has a question for you" to "Has a question for you", shown(MacState(1, "asking", "Waiting for you", question = "Which Sam?")))
         assertEquals("Needs your yes or no" to "Needs your yes or no", shown(MacState(2, "confirming", "Waiting for you", confirm = Confirm("a", "Send it"))))
-        assertEquals("Waiting for an answer at the Mac" to "Working", shown(MacState(3, "asking", "Waiting for an answer at the Mac")))
-        assertEquals("Your Mac is locked" to "Ready", shown(MacState(4, "idle", "Your Mac is locked")))
+        assertEquals("Pending" to "Pending", shown(MacState(3, "asking", "Waiting for an answer at the Mac")))
+        assertEquals("" to "", shown(MacState(4, "idle", "Your Mac is locked")))
     }
 
     @Test fun `finds the pairing link`() {
