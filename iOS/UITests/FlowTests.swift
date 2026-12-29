@@ -6,6 +6,18 @@ final class FlowTests: XCTestCase {
 
     override func setUp() { continueAfterFailure = false }
 
+    @MainActor func testHandsFreeWaitsForConsent() async throws {
+        let app = try await open()
+        let handsFree = app.buttons["Hands-Free"]
+        XCTAssert(handsFree.waitForExistence(timeout: 10))
+        handsFree.tap()
+        let prompt = app.alerts.firstMatch
+        XCTAssert(prompt.buttons["Start Listening"].waitForExistence(timeout: 5))
+        prompt.buttons["Cancel"].tap()
+        XCTAssert(handsFree.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Talk"].exists)
+    }
+
     @MainActor func testTyping() async throws {
         let app = try await open()
         app.buttons["Type"].tap()

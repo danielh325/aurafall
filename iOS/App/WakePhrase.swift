@@ -1,0 +1,56 @@
+import Speech
+
+/// Only local recognition is allowed. Standby audio never goes to either server.
+final class WakePhrase {
+    private let recognizer: SFSpeechRecognizer
+    private let request = SFSpeechAudioBufferRecognitionRequest()
+    private var task: SFSpeechRecognitionTask?
+    private(set) var words = ""
+    private(set) var end = 0
+    private(set) var failed = false
+    private var done = false
+
+    static func authorize() async -> Bool {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
+        }
+    }
+
+    init() throws {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+              recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { throw SoundBusy() }
+        self.recognizer = recognizer
+        request.requiresOnDeviceRecognition = true
+        request.contextualStrings = ["Hi Jarvis", "Hey Jarvis", "Bye Jarvis"]
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            let segments = result?.bestTranscription.segments ?? []
+            let words = segments.map { $0.substring.lowercased() }.joined(separator: " ")
+            let end = segments.dropFirst().first.map { Int(($0.timestamp + $0.duration) * 1000) } ?? 0
+            let final = result?.isFinal == true
+            let unavailable = error != nil && (error as NSError?)?.code != 1110
+            Task { @MainActor in
+                guard let self else { return }
+                if !words.isEmpty { self.words = words; self.end = end }
+                self.failed = unavailable
+                self.done = final || error != nil
+            }
+        }
+    }
+
+    func append(_ samples: ArraySlice<Int16>) {
+        let count = AVAudioFrameCount(samples.count)
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(sampleRate), channels: 1, interleaved: true),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
+              let channel = buffer.int16ChannelData?[0] else { return }
+        buffer.frameLength = count
+        samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: samples.count) }
+        request.append(buffer)
+    }
+
+    func finish() async {
+        request.endAudio()
+        for _ in 0..<12 where !done && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(25)) }
+    }
+
+    func cancel() { task?.cancel() }
+}

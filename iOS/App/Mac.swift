@@ -18,8 +18,12 @@ nonisolated struct Picture {
 
 /// Something said to the Mac, perhaps in answer to `confirm`. Keeps its id for every try, so it never runs twice.
 nonisolated struct Request: Equatable {
-    let id = UUID().uuidString
-    private let born = Date.now
+    var id = UUID().uuidString
+    var born = Date.now
+    var uploaded = 0
+    var handsFree = false
+    var locked = false
+    var nameEnds: Int?
     let type: String
     let body: Data
     let confirm: Confirm?
@@ -63,38 +67,100 @@ final class Mac {
     static let silence: TimeInterval = 40
     private static let patience: TimeInterval = 30
 
+    private let primary: Direct?
+    private(set) var fallbackHost: String?
+    private var retryDirectAt = 0.0
+    var direct: Direct? { uptime() >= retryDirectAt ? primary : nil }
+
+    /// Only fail over before writing a request. Pairing itself always uses the scanned route.
+    private func prepare() async throws {
+        guard let direct, fallbackHost != nil else { return }
+        do { try await direct.prepare() }
+        catch {
+            try Task.checkCancellation()
+            retryDirectAt = uptime() + 60
+        }
+    }
     private let address: String
     private let token: String?
     private var wires: [Wire] = []
     private var pictures: Wire?
 
-    init(_ address: String, token: String? = nil) { (self.address, self.token) = (address, token) }
+    init(_ address: String, token: String? = nil, ticket: String? = nil, key: Data? = nil) {
+        if let ticket, let key {
+            primary = Direct(ticket: ticket, key: key)
+            if let host = URL(string: address)?.host, PairingLink.isTailnet(host), address == "https://" + host, token != nil {
+                fallbackHost = host
+            }
+            self.address = fallbackHost == nil ? "https://direct.invalid" : address
+        } else {
+            primary = nil
+            self.address = address
+        }
+        self.token = token
+    }
 
     /// Returns the token and the Mac's name.
     func pair(code: String, name: String) async throws -> (token: String, name: String?) {
         struct Paired: Decodable {
             var token: String
             var mac: String?
+            var host: String?
         }
         let paired = try JSONDecoder().decode(Paired.self, from: await post("pair", json(["code": code, "name": name, "platform": "ios"])))
+        if primary != nil, let host = paired.host?.lowercased(), PairingLink.isTailnet(host) { fallbackHost = host }
         return (paired.token, paired.mac)
     }
 
     func say(_ request: Request, within left: TimeInterval) async throws -> Answer {
-        let headers = ["X-Request-ID": request.id, "X-Language": request.lang.rawValue, "X-Spoken-Ago": String(request.spokenAgo())]
+        var headers = ["X-Request-ID": request.id, "X-Language": request.lang.rawValue, "X-Spoken-Ago": String(request.spokenAgo())]
+        headers["X-Parts"] = "1"
+        if request.handsFree { headers["X-By-Itself"] = "1" }
+        if request.locked { headers["X-Locked"] = "1" }
+        if let end = request.nameEnds { headers["X-Name-Ends"] = String(end) }
+        if request.uploaded > 0 {
+            headers["X-Offset"] = String(request.uploaded)
+            do {
+                let tail = Data(request.body.dropFirst(44 + request.uploaded))
+                return try JSONDecoder().decode(Answer.self, from: await post("say", tail, type: Self.pcm, headers: headers, within: left))
+            } catch let no as Refused where no.status == 409 || no.status == 415 {
+                headers["X-Offset"] = nil
+            }
+        }
         return try JSONDecoder().decode(Answer.self, from: await post("say", request.body, type: request.type, headers: headers, within: left))
     }
+
+    private static let pcm = "audio/x-jarvis-pcm"
+
+    func audio(_ data: Data, id: String, lang: Lang, offset: Int, preview: Bool) async throws {
+        _ = try await post("audio", data, type: Self.pcm, headers: ["X-Request-ID": id, "X-Language": lang.rawValue,
+            "X-Offset": String(offset), "X-Preview": preview ? "1" : "0"], within: 1.5)
+    }
+
+    func called() async throws -> Bool {
+        try JSONDecoder().decode(Answer.self, from: await post("called", within: 1.6)).status == "mac"
+    }
+
+    func acknowledge(_ id: UUID) async throws { _ = try await post("agent-alert/ack", json(["id": id.uuidString])) }
 
     func confirm(_ id: String, _ approve: Bool, within left: TimeInterval) async throws { _ = try await post("confirm", json(["id": id, "approve": approve]), within: left) }
     func stop(within left: TimeInterval) async throws { _ = try await post("stop", within: left) }
     func unpair() async throws { _ = try await post("unpair", within: 5) }
-    func speech(_ id: String) async throws -> Data { try await once { try await answer(to: ask("speech/\(id)", within: 15), on: $0).file } }
+    func speech(_ id: String) async throws -> Data {
+        try await prepare()
+        return try await once { try await answer(to: ask("speech/\(id)", within: 15), on: $0).file }
+    }
 
     /// The next picture of the screen that isn't the one tagged `after`, or nil if nothing changes for a while. `view` is the same as long as somebody looks.
     func watch(_ view: String, after tag: String?) async throws -> Picture? {
+        try await prepare()
         var request = ask("screen", within: Self.patience)
         request.setValue(view, forHTTPHeaderField: "X-Live")
         request.setValue(tag, forHTTPHeaderField: "If-None-Match")
+        if let direct {
+            let picture = try await direct.send(request)
+            return picture.file.isEmpty ? nil : picture
+        }
         let wire = pictures ?? open()   // pictures follow each other closely, so they share a connection
         pictures = wire
         do {
@@ -108,10 +174,23 @@ final class Mac {
     }
 
     /// Follows the Mac's state, now and after every change, until the connection ends. `onSign` is called for every sign of life.
-    func events(onSign: () -> Void, show: (MacState) -> Void) async throws {
+    func events(onSign: @escaping () -> Void, show: @escaping (MacState) -> Void) async throws {
+        try await prepare()
+        var request = ask("events", within: Self.silence)
+        request.setValue("1", forHTTPHeaderField: "X-Agent-Alerts")
+        if let direct {
+            _ = try await direct.send(request) { reply in
+                while !Task.isCancelled {
+                    let line = try await reply.until(Data([10]), limit: 1 << 20)
+                    onSign()
+                    if line.starts(with: "data:".utf8) { show(try JSONDecoder().decode(MacState.self, from: line.dropFirst(5))) }
+                }
+            }
+            return
+        }
         try await once { wire in
             try await wire.whileConnecting {
-                let (bytes, response) = try await wire.session.bytes(for: ask("events", within: Self.silence))
+                let (bytes, response) = try await wire.session.bytes(for: request)
                 wire.signs.isConnected.store(true, ordering: .relaxed)
                 if !response.isFine {
                     var body = Data()
@@ -127,7 +206,7 @@ final class Mac {
     }
 
     /// Ends every connection, because they may have died unnoticed.
-    func hangUp() { wires.forEach { $0.session.invalidateAndCancel() } }
+    func hangUp() { retryDirectAt = 0; primary?.close(); wires.forEach { $0.session.invalidateAndCancel() } }
 
     // MARK: Connections
 
@@ -138,6 +217,7 @@ final class Mac {
     }
 
     private func post(_ path: String, _ body: Data = Data(), type: String = "application/json", headers: [String: String] = [:], within left: TimeInterval = patience) async throws -> Data {
+        try await prepare()
         var request = ask(path, within: min(left, Self.patience))
         request.httpMethod = "POST"
         request.httpBody = body
@@ -146,7 +226,8 @@ final class Mac {
     }
 
     private func answer(to request: URLRequest, on wire: Wire) async throws -> Picture {
-        try await wire.whileConnecting {
+        if let direct { return try await direct.send(request) }
+        return try await wire.whileConnecting {
             let (body, response) = try await wire.session.data(for: request)
             if !response.isFine { try response.explain(body) }
             return Picture(tag: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag"), file: body)
@@ -178,11 +259,15 @@ nonisolated private extension URLResponse {
 
     /// Only the Mac gives a reason; without one this is Tailscale's answer.
     func explain(_ body: Data) throws -> Never {
-        struct Problem: Decodable { var error: String }
-        guard let why = try? JSONDecoder().decode(Problem.self, from: body).error, !why.isEmpty else { throw NotReady() }
-        if status >= 500 || status == 408 { throw NotReady(why: why) }
-        throw Refused(status: status, message: why)
+        try explainResponse(status, body)
     }
+}
+
+nonisolated func explainResponse(_ status: Int, _ body: Data) throws -> Never {
+    struct Problem: Decodable { var error: String }
+    guard let why = try? JSONDecoder().decode(Problem.self, from: body).error, !why.isEmpty else { throw NotReady() }
+    if status >= 500 || status == 408 { throw NotReady(why: why) }
+    throw Refused(status: status, message: why)
 }
 
 /// A connection that soon notices when nobody is there.
@@ -231,4 +316,74 @@ nonisolated private final class Signs: NSObject, URLSessionDataDelegate {
     func urlSession(
         _: URLSession, task _: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest, completionHandler follow: @escaping (URLRequest?) -> Void
     ) { follow(nil) }
+}
+
+extension Mac {
+    /// Acknowledge both arrival and decoding so the Mac can pace the video.
+    func film(_ view: String, frame: @escaping (Data) throws -> Void) async throws -> String {
+        try await prepare()
+        guard let direct else { throw URLError(.unsupportedURL) }
+        var request = ask("screen/video", within: Self.silence)
+        request.setValue(view, forHTTPHeaderField: "X-Live")
+        var reason = ""
+        _ = try await direct.send(request) { input in
+            while !Task.isCancelled {
+                let kind = try await input.take(1)[0]
+                if kind == 2 { continue }
+                let size = try await input.take(4).reduce(0) { $0 << 8 | Int($1) }
+                if kind == 0 && size <= 4096 {
+                    reason = String(decoding: try await input.take(size), as: UTF8.self)
+                    return
+                }
+                guard kind == 1, size <= 16 << 20 else { throw URLError(.badServerResponse) }
+                let number = try await input.take(4)
+                _ = try await input.take(7) // dimensions, latency, and refinement flag
+                let bytes = try await input.take(size)
+                try await input.report(1, number)
+                try frame(bytes)
+                try await input.report(2, number)
+            }
+        }
+        return reason
+    }
+}
+
+extension Mac {
+    /// Uncompressed 24 kHz mono chunks, followed by text for the phone to read if synthesis failed.
+    func speechParts(_ id: String, from offset: Int, play: @escaping (Data) throws -> Void) async throws -> String {
+        try await prepare()
+        var request = ask("speech/\(id)/parts", within: 15)
+        request.setValue(String(offset), forHTTPHeaderField: "X-From")
+        func read(_ take: (Int) async throws -> Data) async throws -> String {
+            while true {
+                let header = try await take(5)
+                let size = header.dropFirst().reduce(0) { $0 << 8 | Int($1) }
+                guard size <= 1 << 20 else { throw URLError(.badServerResponse) }
+                let data = try await take(size)
+                if header[0] == 0 { return String(decoding: data, as: UTF8.self) }
+                guard header[0] == 1, size > 0, size.isMultiple(of: 2) else { throw URLError(.badServerResponse) }
+                try play(data)
+            }
+        }
+        if let direct {
+            var remaining = ""
+            _ = try await direct.send(request) { input in remaining = try await read(input.take) }
+            return remaining
+        }
+        return try await once { wire in
+            try await wire.whileConnecting {
+                let (bytes, response) = try await wire.session.bytes(for: request)
+                guard response.isFine else { throw URLError(.badServerResponse) }
+                var cursor = bytes.makeAsyncIterator()
+                return try await read { size in
+                    var data = Data(capacity: size)
+                    while data.count < size {
+                        guard let byte = try await cursor.next() else { throw URLError(.networkConnectionLost) }
+                        data.append(byte)
+                    }
+                    return data
+                }
+            }
+        }
+    }
 }

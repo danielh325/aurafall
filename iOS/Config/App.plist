@@ -28,7 +28,11 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>UIBackgroundModes</key>
+	<key>NSSpeechRecognitionUsageDescription</key>
+    <string>Jarvis listens for greetings and goodbyes on this iPhone while hands-free is on.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Connect directly to your paired Mac for requests and screen viewing.</string>
+    <key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
 	</array>

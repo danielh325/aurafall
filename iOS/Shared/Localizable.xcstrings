@@ -1,8 +1,21 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Hands-Free": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "免提"}}}},
+    "Turn Off Hands-Free": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭免提"}}}},
+    "Start Listening": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "开始聆听"}}}},
+    "Pending": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "处理中"}}}},
+    "Automatic": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "自动"}}}},
+    "Yes?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "我在。"}}}},
+    "Say “Hi Jarvis”": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请说“Hi Jarvis”"}}}},
+    "Unlock your iPhone to approve.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请解锁 iPhone 以批准。"}}}},
+    "The microphone stays on, even when locked. Anyone can say “Hi Jarvis” to start sending speech to your Mac. Say “Bye Jarvis” to return to standby or tap the waveform to turn it off.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "锁屏后麦克风也会保持开启。任何人都能说“Hi Jarvis”开始向 Mac 发送语音。说“Bye Jarvis”返回待机，或轻点波形关闭免提。"}}}},
+    "Hands-free needs microphone access and on-device English speech recognition.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "免提需要麦克风权限和设备端英语语音识别。"}}}},
+    "Enable Completion Alerts": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "开启完成提醒"}}}},
+    "Clear Alerts": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "清除提醒"}}}},
+    "A task or chat finished on your Mac.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Mac 上的任务或对话已结束。"}}}},
     "Practice confirmations": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "练习确认"}}}}, "Offline practice": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "离线练习"}}}}, "Try a reply to a sample request. Nothing is sent or executed.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "尝试回复示例请求。不会发送或执行任何操作。"}}}}, "Send “I’m running late” to Sam?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "向 Sam 发送“我会迟到”吗？"}}}}, "Try yes, no or maybe": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "试试是、不或也许"}}}}, "Check reply": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "检查回复"}}}}, "Approved in practice. No message sent.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "练习中已批准。没有发送信息。"}}}}, "Declined. No message sent.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已拒绝。没有发送信息。"}}}}, "Unclear. Try a clear yes or no.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "不明确。请明确回答是或否。"}}}},
-    "Jarvis sends your device name, voice and typed requests to your Mac over Tailscale. Aurafall may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Jarvis 通过 Tailscale 向你的 Mac 发送设备名称、语音和文字请求。为了执行任务，Aurafall 可能向 Mac 上选择的 AI 服务（Anthropic、DeepSeek、Kimi 或自定义服务）及启用后的 OpenAI 发送转录、文字、屏幕截图和文件。请仅连接自己的 Mac。移除连接即可停止共享。"}}}}, "Agree and Connect": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "同意并连接"}}}}, "Privacy Policy": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私政策"}}}}, "The camera scans codes locally. The microphone records when you start Talk, including from the Lock Screen. Replies and screen previews come from your Mac. The pairing key stays in Keychain until removal. Remove this phone on the Mac too if offline. Mac history and provider records are separate. Manage them on the Mac and with those services. Close private windows first. Reopen Jarvis if a long reply pauses in the background.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "摄像头仅在本机扫描配对码。启动对话时麦克风才会录音，包括在锁屏上启动时。回复和屏幕预览来自 Mac。密钥保存在钥匙串中，直到移除连接。如果离线，请同时在 Mac 上移除此手机。Mac 和服务商分别管理历史记录，请在各处管理或删除。请先关闭隐私窗口。如果后台回复暂停，请重新打开 Jarvis。"}}}},
+    "Jarvis sends your device name, voice and typed requests to your Mac over an encrypted connection. Direct pairing uses iroh. Relays can see network addresses, timing and data volume. Aurafall may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Jarvis 通过加密连接向你的 Mac 发送设备名称、语音和文字请求。直接配对使用 iroh，中继可看到网络地址、时间和数据量。为了执行任务，Aurafall 可能向 Mac 上选择的 AI 服务（Anthropic、DeepSeek、Kimi 或自定义服务）及启用后的 OpenAI 发送转录、文字、屏幕截图和文件。请仅连接自己的 Mac。移除连接即可停止共享。"}}}}, "Agree and Connect": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "同意并连接"}}}}, "Privacy Policy": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私政策"}}}}, "The camera scans codes locally. Talk can record from the Lock Screen. Hands-free listens locally for “Hi Jarvis” and sends speech during a conversation. Replies and screen previews come from your Mac. The pairing key stays in Keychain until removal. Remove this phone on the Mac too if offline. Mac history and provider records are separate. Manage them on the Mac and with those services. Close private windows first. Reopen Jarvis if a long reply pauses in the background.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "摄像头仅在本机扫描配对码。可从锁屏启动录音。免提模式在本机监听“Hi Jarvis”，在对话期间发送语音。回复和屏幕预览来自 Mac。密钥保存在钥匙串中，直到移除连接。如果离线，请同时在 Mac 上移除此手机。Mac 和服务商分别管理历史记录，请在各处管理或删除。请先关闭隐私窗口。如果后台回复暂停，请重新打开 Jarvis。"}}}},
     "%@" : {
       "shouldTranslate" : false
     },
@@ -96,12 +109,12 @@
         }
       }
     },
-    "Choose the language you speak in the More menu. It stays that way until you change it. On your Mac, switch on Understand Chinese in Aurafall’s settings first." : {
+    "Choose Automatic in More to detect Mandarin and English on compatible Macs. You can also choose a language manually. On your Mac, switch on Understand Chinese in Aurafall’s settings first." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在“更多”菜单里选择你说的语言，选好后一直有效。说中文前，请先在 Mac 上的 Aurafall 设置里打开“Understand Chinese”。"
+            "value" : "在“更多”菜单里选择“自动”，让兼容的 Mac 识别普通话和英语。也可手动选择语言。说中文前，请先在 Mac 上的 Aurafall 设置里打开“Understand Chinese”。"
           }
         }
       }
@@ -686,12 +699,12 @@
         }
       }
     },
-    "Tailscale has to be on, here and on the Mac. The Mac has to be awake, with Aurafall open." : {
+    "Keep your Mac awake with Aurafall open. If you paired through Tailscale, turn it on on both devices." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPhone 和 Mac 上的 Tailscale 都要打开。Mac 不能睡眠，并且要开着 Aurafall。"
+            "value" : "保持 Mac 唤醒并打开 Aurafall。如果通过 Tailscale 配对，请在两台设备上开启它。"
           }
         }
       }
@@ -1002,12 +1015,12 @@
         }
       }
     },
-    "Your Mac didn’t answer. Check that Tailscale is on, here and on the Mac, and that Aurafall is open." : {
+    "Your Mac didn’t answer. Check the connection and open Aurafall on your Mac." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac 没有回应。请检查 iPhone 和 Mac 上的 Tailscale 都已打开，并且 Mac 上开着 Aurafall。"
+            "value" : "Mac 没有回应。请检查网络连接并在 Mac 上打开 Aurafall。"
           }
         }
       }

@@ -30,6 +30,8 @@ state = {"seq": 1, "phase": "idle", "label": "", "heard": "", "reply": None, "qu
 listeners, answers, streams = set(), {}, set()
 mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new", "screen": "moving", "wake": "yes"}
 ended = set()
+recording = bytearray()
+recording_id = None
 
 CHINESE = {"Which Sam do you mean?": "你说的是哪个小王？", "Send this to Sam: “{}”": "发给小王：“{}”", "Should I go ahead? ": "可以继续吗？",
            "Sent.": "已发送。", "I didn't send it.": "没有发送。", "Chrome is open.": "Chrome 已打开。"}
@@ -133,6 +135,10 @@ class Mac(BaseHTTPRequestHandler):
         if self.path == "/v1/events": return self.events()
         self.note("")
         if self.path == "/v1/state": return self.answer(200, shown())
+        if self.path.startswith("/v1/speech/") and self.path.endswith("/parts"):
+            pcm = speech()[44 + int(self.headers.get("X-From", 0)):]
+            parts = [pcm[i:i+12000] for i in range(0, len(pcm), 12000)]
+            return self.answer(200, b"".join(struct.pack(">BI", 1, len(part)) + part for part in parts) + bytes(5), "application/octet-stream")
         if self.path.startswith("/v1/speech/"): return self.answer(200, speech(), "audio/wav")
         if self.path == "/v1/screen": return self.screen(self.headers.get("X-Live"), self.headers.get("If-None-Match"))
         self.answer(404, {"error": "Not found."})
@@ -197,6 +203,19 @@ class Mac(BaseHTTPRequestHandler):
             mock["removed"] = False
             return self.answer(200, {"token": TOKEN, "mac": "Test Mac"})
         if not self.is_allowed(): return
+        if self.path == "/v1/called": return self.answer(200, {"status": mock["wake"]})
+        if self.path == "/v1/audio":
+            global recording_id
+            with lock:
+                key, offset = self.headers["X-Request-ID"], int(self.headers["X-Offset"])
+                if offset == 0:
+                    recording.clear()
+                    recording_id = key
+                if recording_id != key or offset != len(recording) or offset + len(body) > 1920000:
+                    return self.answer(409, {"error": "Send the complete recording."})
+                recording.extend(body)
+                self.note(f"{key[:8]} offset {offset}, preview {self.headers.get('X-Preview')}")
+                return self.answer(204)
         if self.path == "/v1/say": return self.say(body)
         if self.path == "/v1/wake":
             self.note(mock["wake"] + (", certain" if self.headers.get("X-Certain") else ""))
@@ -219,6 +238,14 @@ class Mac(BaseHTTPRequestHandler):
         with lock:
             again = key in answers
             if not again:
+                if self.headers["Content-Type"] == "audio/x-jarvis-pcm":
+                    if recording_id != key or len(recording) != int(self.headers["X-Offset"]):
+                        return self.answer(409, {"error": "Send the complete recording."})
+                    out = io.BytesIO()
+                    with wave.open(out, "wb") as w:
+                        w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
+                        w.writeframes(recording + body)
+                    spoken, body = True, out.getvalue()
                 if spoken:
                     with wave.open(io.BytesIO(body)) as w:
                         assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (16000, 1, 2)

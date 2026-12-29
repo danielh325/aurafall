@@ -28,7 +28,7 @@ struct PhoneSettings: View {
                         if !settings.directLink || link.connection == .ready { ConnectionRow(state: link.connection, isSecond: settings.directLink) }
                     }
                 } header: { Text("Connection") } footer: {
-                    Hint("Your phone needs \(AppName.current) for Android 2.2 or newer, and no other app or account.",
+                    Hint("Your phone needs \(AppName.current) for iPhone or Android 2.2 or newer, and no other app or account.",
                          more: "The two find each other with iroh. Where there is no direct way between them, one of its free relays passes the encrypted data on. It can't read any of it, but sees addresses, times and amounts.")
                 }
                 if link.isReachable { Section("Pair a phone") { PairingCard(link: link, phones: link.phones) } }
@@ -146,11 +146,11 @@ private struct ConnectionRow: View {
 private struct PairingCard: View {
     @ObservedObject var link: PhoneLink
     @ObservedObject var phones: PairedPhones
-    @State private var isAndroid = true
+    @State private var usesDirect = true
 
-    /// Only the Android app knows the direct way. iPhones and browsers come through Tailscale.
+    /// Browsers and older iPhones use Tailscale.
     @ViewBuilder private func way(_ code: String) -> some View {
-        if link.direct.ticket != nil, isAndroid, let address = link.pairingLink {
+        if link.direct.ticket != nil, usesDirect, let address = link.pairingLink {
             QRCode(text: address).frame(width: 220, height: 220)
             Text("Open \(AppName.current) on your phone and tap Scan the code.").multilineTextAlignment(.center)
             Button("Or copy the link") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(address, forType: .string) }.buttonStyle(.link)
@@ -171,7 +171,7 @@ private struct PairingCard: View {
                 if left > 0 {
                     VStack(spacing: 10) {
                         if link.direct.ticket != nil {
-                            Picker("Phone", selection: $isAndroid) { Text("Android").tag(true); Text("iPhone or browser").tag(false) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                            Picker("Phone", selection: $usesDirect) { Text("Phone app").tag(true); Text("Tailscale or browser").tag(false) }.pickerStyle(.segmented).labelsHidden().fixedSize()
                         }
                         way(code.text)
                         Text("Works once, for another \(left / 60):\(String(format: "%02d", left % 60))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
