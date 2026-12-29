@@ -146,8 +146,9 @@ extension SharedAgentTests {
         #expect(try await say("yes", ago: 0.1) == "accepted")
         #expect(await answer.value)
         // The same for typed words.
-        func type(_ words: String, ago: Double) async throws -> String? {
-            let headers = ["X-Request-ID": UUID().uuidString, "Content-Type": "application/json", "X-Spoken-Ago": "\(Int(ago * 1000))"]
+        func type(_ words: String, ago: Double, isLocked: Bool = false) async throws -> String? {
+            var headers = ["X-Request-ID": UUID().uuidString, "Content-Type": "application/json", "X-Spoken-Ago": "\(Int(ago * 1000))"]
+            if isLocked { headers["X-Locked"] = "1" }
             return try await scene.ask("POST", "/v1/say", phone.token, headers, Data(#"{"text":"\#(words)"}"#.utf8)).json["status"] as? String
         }
         let typed = Task { await session.confirm("Send it as well", seconds: 5) }
@@ -156,6 +157,14 @@ extension SharedAgentTests {
         #expect(session.confirmID != nil)
         #expect(try await type("yes", ago: 0) == "accepted")
         #expect(await typed.value)
+        // And for "Yes, delete it", which only a question about deleting takes for a plain yes.
+        let risky = Task { await session.confirm("Delete the folder", kinds: [.deleting], seconds: 5) }
+        while session.confirmID == nil { try await Task.sleep(for: .milliseconds(10)) }
+        for late in ["Yes, delete it", "Yes, pay it now"] { #expect(try await type(late, ago: 5) == "nothing", "\(late)") }
+        #expect(try await type("Yes yes, go ahead, delete it now please", ago: 0, isLocked: true) == "locked")
+        #expect(session.confirmID != nil)
+        #expect(try await type("Yes, delete it", ago: 0) == "accepted")
+        #expect(await risky.value)
         PhoneLink.confirmSeconds = 0.6
         let next = Task { await session.confirm("Delete it", seconds: 0.6) }
         while session.confirmID == nil { try await Task.sleep(for: .milliseconds(10)) }

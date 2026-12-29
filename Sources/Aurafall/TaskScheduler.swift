@@ -11,7 +11,8 @@ final class TaskScheduler: ObservableObject {
     static let maxWaiting = 20, keptOver = 20, handsOff: TimeInterval = 3
     private static let key = "scheduledTasks", tick: Duration = .seconds(2)
     /// For the whole action, and for agents that go on after it.
-    static let actionLimit: TimeInterval = 25 * 60, followLimit: TimeInterval = 3 * 3600
+    static var actionLimit: TimeInterval = 25 * 60   // tests don't wait that long
+    static let followLimit: TimeInterval = 3 * 3600
     /// A condition that was true this long ago is looked at again before anything is done about it.
     private static let staleAfter: TimeInterval = 120
 
@@ -362,15 +363,26 @@ final class TaskScheduler: ObservableObject {
         let isSite = Self.isOnSite(typed, of: message)
         guard isSite || Self.isApp(typed.app, message.app) else { return nil }
         let hasWords = Self.isSame(typed.text, message.text)
-        let isThere = message.isForNewChat ? typed.isNewChat : Self.isChat(message.chat, in: typed.title) || isSite && typed.header.contains { Self.isName($0, message.chat) }
+        var isThere = message.isForNewChat ? typed.isNewChat : Self.isChat(message.chat, in: typed.title) || isSite && typed.header.contains { Self.isName($0, message.chat) }
+        if !isThere, !isSite, !message.isForNewChat, hasWords, !acting.messageSent, Self.mayBeChat(message.chat, in: typed.title) {
+            let doubt = Self.doubt(about: message, in: typed.title)
+            isThere = await hands.covers(doubt.agreed, doubt.step)
+            if isThere { isThere = await hands.typed()?.title == typed.title }   // that took a moment
+        }
         // Never what was written or where.
         Self.log.notice("message: sent before \(acting.messageSent), words match \(hasWords), chat matches \(isThere), new chat \(message.isForNewChat)")
         if acting.messageSent { return "that message has been sent already, and it was agreed to once" }
         if !hasWords { return "the field doesn't have exactly the agreed words in it. If something was in it before you typed, that is the user's own draft: take out only your words and don't send. Otherwise empty it, type them and try again" }
         if !isThere, isSite { return nil }   // not every page can be read, so the user is asked
         if !isThere { return message.isForNewChat ? "the open chat isn't an empty one. Open a new chat first" : "the open chat isn't “\(message.chat)”. Open that one first" }
+        guard state(of: acting.id) == .acting else { return "the task is over" }   // cancelled
         self.acting = (acting.id, true, true)
         return ""
+    }
+    /// Asked when the title only has the name in it: people say "Sam" where the app says "Sam Lee", but "Sales report" isn't "Sales".
+    static func doubt(about message: ScheduledTask.Message, in title: String) -> (agreed: String, step: String) {
+        ("Send one message in the chat “\(message.chat)” in \(message.app). (If that is a person, the chat with the same person under a longer name is meant too, such as with a surname, a job or “mobile” added. A chat with more people in it, or about something, isn't.)",
+         "Send that message in the chat that is open now. Its window is called “\(title)”, where apps also put their own name, the workspace and the kind of chat.")
     }
 
     var hasMessage: Bool { acting.flatMap { now in tasks.first { $0.id == now.id } }?.message != nil }
@@ -378,9 +390,19 @@ final class TaskScheduler: ObservableObject {
     /// Whether the title is that of this very chat, and not of one that only has its name in it: "Sales report" isn't "Sales".
     /// Beside the name, apps put their own, the workspace, the number of new messages, # or @ or, in Slack, what kind of chat it is.
     nonisolated static func isChat(_ name: String, in title: String) -> Bool {
-        let name = NSRegularExpression.escapedPattern(for: name.trimmingCharacters(in: .whitespacesAndNewlines))
-        let before = #"(?:^\s*(?:\(\d+\)\s*)?[*!#@\s]*|\s[-–—|]\s+[#@]?)"#, after = #"(?=\s*$|\s+[-–—|]\s|\s+\(\d+\)|\s+\([^()]+\)\s.*Slack\s*$)"#
-        return !name.isEmpty && title.range(of: "(?mi)" + before + name + after, options: .regularExpression) != nil
+        has(name, in: title, before: #"(?:^\s*(?:\(\d+\)\s*)?[*!#@\s]*|\s[-–—|]\s+[#@]?)"#, after: #"(?=\s*$|\s+[-–—|]\s|\s+\(\d+\)|\s+\([^()]+\)\s.*Slack\s*$)"#)
+    }
+    /// Whether the title has the name in it, as words of their own.
+    nonisolated static func mayBeChat(_ name: String, in title: String) -> Bool { has(name, in: title, before: #"(?<![\p{L}\p{N}])"#, after: #"(?![\p{L}\p{N}])"#) }
+
+    private nonisolated static func has(_ name: String, in title: String, before: String, after: String) -> Bool {
+        // Not everybody says the emoji in a name, and some apps put invisible characters around it.
+        func plain(_ text: String) -> String {
+            String(String.UnicodeScalarView(text.unicodeScalars.filter { !($0.value > 0xFF && $0.properties.isEmoji || $0.properties.isDefaultIgnorableCodePoint) })).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), isOnlyEmoji = plain(name).isEmpty
+        let pattern = "(?mi)" + before + NSRegularExpression.escapedPattern(for: isOnlyEmoji ? name : plain(name)) + after
+        return !name.isEmpty && (isOnlyEmoji ? title : plain(title)).range(of: pattern, options: .regularExpression) != nil
     }
 
     /// After the steps that were to send the agreed message: from now on a Return would send something else.
@@ -402,7 +424,7 @@ final class TaskScheduler: ObservableObject {
         let agreed = task.message == nil ? task.action : "\(task.action) (One message is sent by other means. No other message was agreed to.)"
         let isCovered = await hands.covers(agreed, step)
         Self.log.notice("a step was \(isCovered ? "" : "not ", privacy: .public)part of the task")
-        return isCovered && self.acting?.id == acting.id
+        return isCovered && state(of: acting.id) == .acting
     }
 
     static let coverRules = """

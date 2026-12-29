@@ -489,7 +489,8 @@ final class PhoneLink: ObservableObject {
 
     private func isPlainYes(_ text: String) -> Bool {
         let session = Session.shared
-        return !session.asksToStop(text) && (session.confirmsTask && TaskAnswer.read(text) == .yes || ConfirmAnswer.quick(text) == .yes)
+        // "Yes, delete it" is plain only to the strict reading, the one for questions about deleting or money.
+        return !session.asksToStop(text) && (session.confirmsTask && TaskAnswer.read(text) == .yes || [false, true].contains { ConfirmAnswer.quick(text, isStrict: $0) == .yes })
     }
     /// On a locked phone, whatever isn't plainly something else could be a yes from anybody.
     private func mayBeYes(_ text: String) -> Bool {

@@ -145,10 +145,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
             let longest = Duration.seconds(5 + left.reduce(0) { $0 + $1.speechString.count } / 2)
             let limit = Task { try await Task.sleep(for: longest); tell.finish() }
             defer { limit.cancel() }
-            for await id in said {
-                left.removeAll { ObjectIdentifier($0) == id }
-                if left.isEmpty { break }
-            }
+            var ids = said.makeAsyncIterator()
+            while !left.isEmpty, let id = await ids.next() { left.removeAll { ObjectIdentifier($0) == id } }   // nothing to wait for after only an emoji
             if !left.isEmpty, !Task.isCancelled { synthesizer.stopSpeaking(at: .immediate) }
             try? await Task.sleep(for: Self.echoTail)
             guard !Task.isCancelled else { return }   // stopped, or a newer reply is playing
