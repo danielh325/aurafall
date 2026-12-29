@@ -86,7 +86,7 @@ enum Tools {
             "from_x": prop("number", ""), "from_y": prop("number", ""),
             "to_x": prop("number", ""), "to_y": prop("number", ""),
         ], required: ["from_x", "from_y", "to_x", "to_y"]),
-        tool("scroll", "Scroll at a point. Positive dy scrolls down, positive dx scrolls right (in lines).", xy.merging([
+        tool("scroll", "Scroll at a point. Positive dy scrolls down, positive dx scrolls right (in lines). The page has come to rest by the next step or screenshot, so no wait after it.", xy.merging([
             "dx": prop("integer", "horizontal lines"), "dy": prop("integer", "vertical lines"),
         ]) { a, _ in a }, required: ["x", "y"]),
         tool("type_text", "Type text into the focused field. In a terminal, or a chat on a website, a line break sends what is there so far. In a form, a tab in the text goes on to the next text box, list or date, past checkboxes and buttons, so one call can fill them all: a list takes the entry to choose, a date is written as its field shows it, such as 03/15/2027, and nothing between two tabs leaves one as it is.", ["text": prop("string", "Text to type")], required: ["text"]),
@@ -230,6 +230,7 @@ enum Tools {
         case "scroll":
             session.phase = .acting("Scrolling")
             try await control.scroll(at: try await point(a, "x", "y"), dx: int(a["dx"]) ?? 0, dy: int(a["dy"]) ?? 0)
+            try await Task.sleep(for: .seconds(glide))
         case "type_text":
             let text = try string(a, "text")
             let app = await frontApp()
@@ -420,6 +421,8 @@ enum Tools {
     /// Set while do_steps runs: actions skip their own screenshot and only the last step looks.
     @TaskLocal static var batching = false
     static let batchSettle: TimeInterval = 0.12
+    /// Chrome glides for up to 0.2 s after a scroll, and what Claude saw on the way there would be somewhere else by the time it clicks.
+    private static let glide: TimeInterval = 0.15
     static let maxSteps = 20
 
     /// Lets the UI settle after a state change, then returns a fresh screenshot.

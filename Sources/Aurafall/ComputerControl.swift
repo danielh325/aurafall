@@ -258,7 +258,7 @@ enum KeyCodes {
     }
 
     static func code(for key: String) -> CGKeyCode? {
-        if let c = named[key] { return c }
+        if let c = named[key.replacingOccurrences(of: "_", with: "")] { return c }   // Claude writes Page_Down too
         if key.count == 1, let c = chars[Character(key)] { return c }
         return nil
     }
