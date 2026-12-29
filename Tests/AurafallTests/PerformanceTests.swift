@@ -69,6 +69,26 @@ extension SharedAgentTests {
         #expect(sent == [.keyDown, .keyUp])
     }
 
+    /// Safari can hand a page the release before its press when both come at once. Then a box isn't ticked, and nobody notices.
+    @MainActor @Test func aClickHoldsTheButtonAndAlwaysLetsGo() async throws {
+        var sent: [(type: CGEventType, at: ContinuousClock.Instant)] = [], whenPressed = {}
+        let control = ComputerControl { event in
+            guard event.type != .mouseMoved else { return }
+            sent.append((event.type, .now))
+            if event.type == .rightMouseDown { whenPressed() }
+        }
+        try await control.click(at: .zero, count: 2)
+        #expect(sent.map(\.type) == [.leftMouseDown, .leftMouseUp, .leftMouseDown, .leftMouseUp])
+        #expect(zip(sent, sent.dropFirst()).allSatisfy { $0.at.duration(to: $1.at) > .milliseconds(92) })   // the longest that a press has taken to get there
+        for isCancelled in [false, true] {   // somebody takes the mouse, or presses Stop
+            sent = []
+            let click = Task { try await control.click(at: .zero, button: .right, count: 2) }
+            whenPressed = { isCancelled ? click.cancel() : control.interruptInput() }
+            await #expect(throws: CancellationError.self) { try await click.value }
+            #expect(sent.map(\.type) == [.rightMouseDown, .rightMouseUp])
+        }
+    }
+
     @MainActor @Test func verifiedBatchSkipsOnlyFastDelay() async throws {
         let settings = AppSettings.shared, old = settings.actionSpeedRaw
         defer { settings.actionSpeedRaw = old }

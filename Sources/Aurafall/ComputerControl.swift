@@ -86,21 +86,27 @@ final class ComputerControl {
         }
     }
 
+    /// How long a click holds the button, as a hand does. While a text field has the cursor, Safari first asks the input method about every event,
+    /// and a release right behind its press could reach the page before it, so that the click was lost (WebKit bug 329642). A press has taken up to 92 ms to get there.
+    static let hold: Duration = .milliseconds(100)
+
     func click(at p: CGPoint, button: CGMouseButton = .left, count: Int = 1) async throws {
         guard count >= 1 else { return }
         let startGeneration = generation
         try check(startGeneration)
         try await move(to: p)
-        await BarController.shared.stepAside(from: CGRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2))
-        try check(startGeneration)
+        await BarController.shared.stepAside(from: CGRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2), for: 0.4 * Double(count))
         let (down, up): (CGEventType, CGEventType) = button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
         for n in 1...count {
+            try check(startGeneration)
             for type in [down, up] {
                 let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button)
                 e?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
                 post(e)
+                if type == down || n < count { try? await Task.sleep(for: Self.hold) }   // even after a stop the release has to come
             }
         }
+        try check(startGeneration)
     }
 
     func drag(from a: CGPoint, to b: CGPoint) async throws {
