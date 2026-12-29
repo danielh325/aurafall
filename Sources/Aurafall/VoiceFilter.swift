@@ -34,11 +34,12 @@ struct VoiceFilter: @unchecked Sendable {   // Core ML models can be used from s
     }
 
     /// Works on these steps of a recording, one after the other. Beyond its ends there is silence.
-    private func hear(_ recording: [Float], _ steps: Range<Int>, _ memory: [String: MLMultiArray], _ key: Key) throws -> (frames: [Float], memory: [String: MLMultiArray]) {
+    /// `offset`: where in the steps the recording begins.
+    private func hear(_ recording: [Float], at offset: Int = 0, _ steps: Range<Int>, _ memory: [String: MLMultiArray], _ key: Key) throws -> (frames: [Float], memory: [String: MLMultiArray]) {
         var frames: [Float] = [], memory = memory
         for index in steps {
             let sound = (0..<Self.step + Self.overlap).map { i in
-                let at = index * Self.step + i - Self.lead
+                let at = index * Self.step + i - Self.lead - offset
                 return recording.indices.contains(at) ? recording[at] : 0
             }
             let input = key.voice.merging(memory) { $1 }.merging(["sound": Self.array(sound, [1, sound.count])]) { $1 }
@@ -62,21 +63,27 @@ struct VoiceFilter: @unchecked Sendable {   // Core ML models can be used from s
         private let filter: VoiceFilter, key: Key
         private var memory: [String: MLMultiArray]
         private var clean: [Float] = [], open = [Float](repeating: 0, count: overlap)   // finished, and the end that the next answers still add to
-        private var steps = 0
+        private var steps = 0, base = 0   // `base`: where the first step begins
         /// Far behind, it works on this many parts at once, each of a second or more.
         private static let atOnce = 4, partSteps = 5
 
         init(_ filter: VoiceFilter, _ key: Key) { (self.filter, self.key, memory) = (filter, key, key.memory) }
 
         /// The whole recording so far in, as much of that person's voice out. It only has to work on what is new.
-        func hear(_ recording: [Float]) async throws -> [Float] {
-            let end = recording.count + lead, ready = max(steps, (end - overlap) / step)
+        /// `start`: where in all that was heard the recording begins, if its beginning gets forgotten as it goes on.
+        func hear(_ recording: [Float], from start: Int = 0) async throws -> [Float] {
+            if start < base || start > max(base, base + steps * step - lead) {   // something in between is missing
+                (clean, open, memory, steps, base) = ([], [Float](repeating: 0, count: overlap), key.memory, 0, start)
+            }
+            let old = min(steps, (start - base) / step)
+            if old > 0 { (clean, steps, base) = (Array(clean.dropFirst(old * step)), steps - old, base + old * step) }
+            let offset = start - base, end = offset + recording.count + lead, ready = max(steps, (end - overlap) / step)
             let parts = min(Self.atOnce, max(1, (ready - steps) / Self.partSteps)), first = steps, count = ready - steps
             let heard = try await withThrowingTaskGroup(of: (Int, [Float], [String: MLMultiArray]).self) { [filter, key, memory] group in
                 for part in 0..<parts {
                     group.addTask {
                         // All but the first begin with the memory the key came with.
-                        let part = (part, try filter.hear(recording, first + count * part / parts..<first + count * (part + 1) / parts, part == 0 ? memory : key.memory, key))
+                        let part = (part, try filter.hear(recording, at: offset, first + count * part / parts..<first + count * (part + 1) / parts, part == 0 ? memory : key.memory, key))
                         return (part.0, part.1.frames, part.1.memory)
                     }
                 }
@@ -85,8 +92,8 @@ struct VoiceFilter: @unchecked Sendable {   // Core ML models can be used from s
             let new = Self.join(heard.flatMap(\.1), after: open)
             (clean, open, memory, steps) = (clean + new.done, new.open, heard.last!.2, ready)
             // The rest counts as if silence came after it, until there is more.
-            let rest = try filter.hear(recording, steps..<(end + step - 1) / step, memory, key)
-            return Array((clean + Self.join(rest.frames, after: open).done)[lead..<end])
+            let rest = try filter.hear(recording, at: offset, steps..<(end + step - 1) / step, memory, key)
+            return Array((clean + Self.join(rest.frames, after: open).done)[(lead + offset)..<end])
         }
 
         /// Each sample is the sum of four answers that overlap. `done`: those that have all four.

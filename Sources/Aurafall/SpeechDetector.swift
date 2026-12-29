@@ -18,6 +18,8 @@ final class SpeechDetector {
     private var memory = (hidden: MLShapedArray<Float>(repeating: 0, shape: [1, 128]), cell: MLShapedArray<Float>(repeating: 0, shape: [1, 128]))
     private(set) var hearsVoice = false
 
+    static var works: Bool { model != nil }
+
     /// Loads it, which takes a tenth of a second the first time.
     static func prepare() { _ = model }
 

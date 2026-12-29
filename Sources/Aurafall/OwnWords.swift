@@ -44,16 +44,18 @@ final class OwnWords {
     /// So much of others' talking makes a difference, and so long a silence of one's own ends a request while they go on.
     private static let someTalk = 0.3, ownPause = 0.6
 
-    init(_ check: VoiceCheck? = nil, isRest: Bool = false) { (self.check, self.isRest) = (check ?? .shared, isRest) }
+    /// `former`: looked at an earlier part of the same sound, so what it filtered needn't be filtered again.
+    init(_ check: VoiceCheck? = nil, isRest: Bool = false, following former: OwnWords? = nil) { (self.check, self.isRest, ears) = (check ?? .shared, isRest, former?.ears) }
 
-    func pick(from samples: [Float]) async -> Heard {
+    /// `start`: where in all that was heard the samples begin.
+    func pick(from samples: [Float], at start: Int = 0) async -> Heard {
         guard check.isOn else { isOwner = true; return Heard() }
         guard await check.load() else { isOwner = false; return Heard(who: .unsure) }
-        return await listen(to: samples)
+        return await listen(to: samples, at: start)
     }
 
     /// The same, also while everyone counts.
-    func listen(to samples: [Float]) async -> Heard {
+    func listen(to samples: [Float], at start: Int = 0) async -> Heard {
         if ears == nil {
             var new: [Ear] = []
             for person in check.people { new.append(Ear(guest: person.guest, stream: await check.stream(for: person.profiles))) }
@@ -62,7 +64,7 @@ final class OwnWords {
         let levels = AudioTap.levels(samples), loud = VoiceCheck.loud(levels: levels), second = Int(Dictation.sampleRate), frame = AudioTap.frame
         let talk = Self.talk(in: 0..<samples.count, levels: levels, loud: loud)
         var found: [Found] = []
-        do { for ear in ears ?? [] { found.append(try await share(of: ear, in: samples, talk, levels: levels, over: loud)) } } catch {
+        do { for ear in ears ?? [] { found.append(try await share(of: ear, in: samples, at: start, talk, levels: levels, over: loud)) } } catch {
             NSLog("Aurafall voice check: \(error)")
             isOwner = false
             return Heard(who: .unsure)
@@ -158,9 +160,9 @@ final class OwnWords {
     }
 
     /// What this person says in it, and whether it is them after all. `talk`: parts where anybody speaks, and how much.
-    private func share(of ear: Ear, in samples: [Float], _ talk: [(range: Range<Int>, count: Int)], levels: [Float], over loud: Float) async throws -> Found {
+    private func share(of ear: Ear, in samples: [Float], at start: Int, _ talk: [(range: Range<Int>, count: Int)], levels: [Float], over loud: Float) async throws -> Found {
         typealias Speech = (voice: [Float], count: Int)
-        var sound = try await ear.stream?.hear(samples) ?? samples, own: [Speech] = [], others = own, strangers: [Range<Int>] = [], here: [Float]?
+        var sound = try await ear.stream?.hear(samples, from: start) ?? samples, own: [Speech] = [], others = own, strangers: [Range<Int>] = [], here: [Float]?
         let rest = zip(samples, sound).map(-), enough = Int(Dictation.sampleRate / 2), total = Double(talk.reduce(0) { $0 + $1.count }) / Dictation.sampleRate
         func voice(_ sound: [Float], _ range: Range<Int>, _ kind: Kind) async throws -> [Float] {
             let part = Part(guest: kind == .original ? nil : ear.guest, range: range, kind: kind)

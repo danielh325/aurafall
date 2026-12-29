@@ -50,6 +50,53 @@ import Testing
     #expect(Microphone.name(of: own)?.isEmpty == false && Microphone.name(of: nil) == AVCaptureDevice.default(for: .audio)?.localizedName)
 }
 
+@Test func waitingForItsNameLetsTheMacSleep() {
+    defer { Microphone.letMacSleep(false); Microphone.savePower(false) }
+    #expect(Microphone.letMacSleep(true) && Microphone.savePower(true))
+    #expect(AwayCalls.lidClosed() || !Microphone.isShutIn())
+}
+
+@MainActor @Test func theMacStaysAwakeWhileTheyTalkToIt() {
+    let session = Session.shared, before = session.micOn
+    defer { session.micOn = before }
+    session.micOn = true
+    #expect(!Voice.mayMacSleep(onCharger: false))
+    session.micOn = false
+    #expect(Voice.mayMacSleep(onCharger: false) == !session.isBusy && !Voice.mayMacSleep(onCharger: true))
+}
+
+@MainActor @Test func itSleepsUntilThereCanBeSomethingToHear() {
+    let pause = Voice.looks[1]
+    func sleeps(_ quiet: Double, seen: Bool = false, next: Double = 1.5) -> Double { Voice.untilNextLook(quiet: quiet, seen: seen, givenUp: 0.8, next: next) }
+    #expect(sleeps(0) == pause)                        // still talking: a pause can't come sooner
+    #expect(abs(sleeps(0.1) - (pause - 0.1)) < 0.001)  // quiet already, so it is ready the moment the pause is long enough
+    #expect(sleeps(0, next: 0.1) == 0.1)
+    #expect(sleeps(0.3, seen: true) == pause)          // whoever goes on must first pause again
+    #expect(abs(sleeps(0.7, seen: true) - 0.1) < 0.001)
+    #expect(sleeps(5) == 0.03 && sleeps(5, seen: true) == 0.03)
+}
+
+@Test func noiseIsNoReasonToLookForItsName() async throws {
+    await record([("Samantha", 175, "Hi Jarvis")])
+    let format = AVAudioFormat(standardFormatWithSampleRate: Dictation.sampleRate, channels: 1)!
+    func hears(_ sound: [Float]) throws -> Bool {
+        let tap = AudioTap(), size = 1600
+        tap.keepEverything()
+        for start in stride(from: 0, to: sound.count - size, by: size) {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(size)))
+            buffer.frameLength = AVAudioFrameCount(size)
+            for i in 0..<size { buffer.floatChannelData![0][i] = sound[start + i] }
+            tap.ingest(buffer)
+        }
+        tap.keepLast(4)
+        return tap.hasHeardVoice
+    }
+    #expect(try !hears((0..<48_000).map { _ in Float.random(in: -0.1...0.1) }))
+    #expect(try hears(spoken("Hi Jarvis", by: "Samantha") + [Float](repeating: 0, count: 8000)))
+    #expect(try !hears(spoken("Hi Jarvis", by: "Samantha") + (0..<80_000).map { _ in Float.random(in: -0.1...0.1) }))   // long ago
+    #expect(try hears(spoken("Hi Jarvis", by: "Samantha").map { $0 * 0.05 } + [Float](repeating: 0, count: 8000)))   // from across the room
+}
+
 /// "Hi Jarvis" to "bye" without a button, through the live pipeline, by several speakers. Without Claude. Opt-in: AURAFALL_E2E=1 swift test --filter e2eWakeByName
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eWakeByName() async throws {
@@ -531,4 +578,91 @@ func e2eNameWhileAwake() async throws {
     }
     print("AWAKE\tanswered \(answered) of 9")
     #expect(answered >= 8)
+}
+
+@Test func isolationKeepsTheLatestTurnAndRejectsDistantTails() throws {
+    func sound(_ frames: Int, _ level: Float) -> [Float] {
+        [Float](repeating: level, count: frames * AudioTap.frame)
+    }
+    let greeting = sound(32, 0.15), far = sound(20, 0.015), pause = sound(50, 0)
+    #expect(AudioTap.hasDistantTail(greeting + far))
+    let isolated = try #require(AudioTap.closeRequest(greeting + far))
+    #expect(isolated.suffix(AudioTap.frame * 12).allSatisfy { $0 == 0 })
+    #expect(isolated[AudioTap.frame * 10] == greeting[AudioTap.frame * 10])
+    #expect(AudioTap.closeRequest(greeting + far + greeting) == nil)
+    #expect(!AudioTap.hasDistantTail(greeting + far + sound(4, 0.08)))
+    #expect(!AudioTap.hasDistantTail(sound(1, 0.6) + far + far))
+    #expect(AudioTap.latestOnset(AudioTap.levels(greeting + pause + far)) == greeting.count + pause.count - AudioTap.onset)
+    #expect(AudioTap.latestOnset(AudioTap.levels(greeting + sound(18, 0) + far)) == 0)
+}
+
+@Test func isolationOnlyRetriesPlausibleQuietFarewells() throws {
+    let name = WakeName("Jarvis")
+    #expect(name.needsNameCheck(["Bajajas.", nil]))
+    #expect(name.isNameAlone("Jarvis.") && name.isNameAlone("Javis"))
+    for phrase in ["Buy jeans", "Bye Jarvis open Notes", "Bajadas please", "Bad Jarvis", "Hi Jarvis", "JavaScript", ""] {
+        #expect(!name.needsNameCheck([phrase]))
+        #expect(!name.isNameAlone(phrase))
+    }
+    #expect(!WakeName("Friday").needsNameCheck(["Bajavas"]))
+    func sound(_ frames: Int, _ level: Float) -> [Float] {
+        [Float](repeating: level, count: frames * AudioTap.frame)
+    }
+    let clip = sound(10, 0.03) + sound(2, 0.001) + sound(20, 0.012) + sound(10, 0)
+    let suffix = try #require(AudioTap.nameAfterFarewell(in: clip))
+    #expect(abs((suffix.max() ?? 0) - 0.12) < 0.001)
+    #expect(AudioTap.nameAfterFarewell(in: sound(40, 0.015)) == nil)
+    #expect(AudioTap.nameAfterFarewell(in: []) == nil)
+}
+
+/// Somebody else talks without end and only the owner counts: how much work that is, and whether the owner is still heard. Opt-in: AURAFALL_E2E=1 swift test --filter e2eOthersCostLittle
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+func e2eOthersCostLittle() async throws {
+    let session = Session.shared, voice = Voice.shared, settings = AppSettings.shared, before = VoiceCheck.shared, check = try await ownersCheck()
+    VoiceCheck.shared = check
+    (settings.onlyMyVoice, settings.wakeByName, settings.speakReplies, session.phase) = (true, true, false, .idle)
+    (Voice.isScreenLocked, Away.isUserGone) = ({ false }, { false })
+    defer {
+        (settings.onlyMyVoice, settings.wakeByName, settings.speakReplies, VoiceCheck.shared) = (false, false, true, before)
+        voice.stop()
+        for profile in check.profiles { try? check.forget(profile) }
+    }
+    #expect(await Dictation.shared.load())
+    #expect(await voice.prepare())
+    voice.stop()
+    voice.waitForName()
+    let far = try audio([("So the series isn't really about the war, it is about something more fundamental.", silence: 0.4), ("And then she went home, because nobody had told her what happened.", silence: 0.3),
+                         ("The weather will stay dry until Thursday, and temperatures go up again at the weekend.", silence: 0.5)], by: "Daniel").samples
+    let call = try audio([("Hi Jarvis", silence: 0)], by: "Samantha").samples   // whose voice ownersCheck() knows
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 2400
+    func work() -> Double { var use = rusage(); getrusage(RUSAGE_SELF, &use); return Double(use.ru_utime.tv_sec + use.ru_stime.tv_sec) + Double(use.ru_utime.tv_usec + use.ru_stime.tv_usec) / 1e6 }
+    var at = 0
+    /// Plays the talk in real time, with the owner calling over it if asked to. True as soon as the bar listens.
+    func play(_ seconds: Double, calling: Bool) async throws -> Bool {
+        let began = Date()
+        for n in 0..<Int(seconds * 24_000) / frames {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+            buffer.frameLength = AVAudioFrameCount(frames)
+            for i in 0..<frames {
+                let own = n * frames + i
+                buffer.floatChannelData![0][i] = far[at % far.count] * 0.4 + (calling && call.indices.contains(own) ? call[own] : 0) + Float.random(in: -0.001...0.001)
+                at += 1
+            }
+            voice.tap.ingest(buffer)
+            if session.micOn { return true }
+            try await Task.sleep(for: .seconds(max(0.001, Double((n + 1) * frames) / 24_000 - Date().timeIntervalSince(began))))
+        }
+        return false
+    }
+    _ = try await play(4, calling: false)   // the models load
+    let start = work()
+    #expect(try await !play(25, calling: false), "nobody called it")
+    let share = (work() - start) / 25
+    var heard = 0
+    for _ in 0..<16 {
+        if try await play(5, calling: true) { heard += 1; voice.stop(); voice.waitForName() }
+        _ = try await play(1.3, calling: false)
+    }
+    print(String(format: "OTHERS %.1f %% of a core, called %d of 16", share * 100, heard))
+    #expect(heard >= 10)
 }

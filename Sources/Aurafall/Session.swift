@@ -345,7 +345,7 @@ final class Session: ObservableObject {
     }
 
     /// Something is under way that "stop" can end, if only a question, a check of the last result or background agents.
-    private var isBusy: Bool { !isFree || Agent.shared.isChecking || !AgentJobs.shared.running.isEmpty }
+    var isBusy: Bool { !isFree || Agent.shared.isChecking || !AgentJobs.shared.running.isEmpty }
 
     /// "No, that's wrong. Stop." counts too, but only while there is something to stop.
     func asksToStop(_ text: String) -> Bool {
