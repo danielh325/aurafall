@@ -175,7 +175,7 @@ extension SharedAgentTests {
         #expect(try await say(scene, phone.token, "zh", text: "可以。").status == 200)
         #expect(await answer.value)
 
-        for (said, isRequest) in [("不可以", false), ("取消", false), ("不好的", true), ("好像不对", true), ("可以，但是先改标题", true), ("嗯", true)] {
+        for (said, isRequest) in [("不可以", false), ("取消", false), ("不好的", false), ("好像不对", false), ("可以，但是先改标题", true)] {
             answer = try await begin()
             let before = scene.requests.count
             #expect(try await say(scene, phone.token, "zh", text: said).status == 200)

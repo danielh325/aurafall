@@ -365,7 +365,7 @@ final class PhoneLink: ObservableObject {
             if named == nil { language = said.unicodeScalars.contains(where: \.properties.isIdeographic) ? .zh : .en }
             let session = Session.shared, isWaiting = session.confirmID != nil
             // A no is as harmless as a stop, so both count from anyone.
-            if !who.isObeyed, !session.asksToStop(said), !(isWaiting && Self.isNo(said)) { return .json(["status": "notYou", "heard": ""]) }
+            if !who.isObeyed, !session.asksToStop(said), !(isWaiting && ConfirmAnswer.quick(said) == .no) { return .json(["status": "notYou", "heard": ""]) }
             if Unlock.asks(WakeName(AppSettings.shared.wakeName).rest(of: said) ?? said) {
                 byOwner = await mayUnlock(samples)
                 guard session.stops == stopsBefore else { return .json(["status": "stopped", "heard": ""]) }   // said while this was being looked at
@@ -396,10 +396,11 @@ final class PhoneLink: ObservableObject {
         }
 
         // Whoever is near a locked phone can say "Hi Jarvis", so a yes has to wait for its owner.
-        if r.headers["x-locked"] != nil, Session.shared.confirmID != nil, Self.isYes(text) || Session.shared.confirmsTask && TaskAnswer.read(text) == .yes { return .json(["status": "locked", "heard": text]) }
+        if r.headers["x-locked"] != nil, Session.shared.confirmID != nil, mayBeYes(text) { return .json(["status": "locked", "heard": text]) }
         if let during { SaidOnce.shared.did(text, by: .phone(phone), during: during) }
-        if settlesConfirm(text, from: phone) { return .json(["status": "accepted", "heard": text]) }
+        if await settlesConfirm(text, from: phone) { return .json(["status": "accepted", "heard": text]) }
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
+        session.isPhoneLocked = r.headers["x-locked"] != nil
         session.submit(text, from: phone, note: note, byOwner: byOwner)
         heard = text
         update()
@@ -435,23 +436,29 @@ final class PhoneLink: ObservableObject {
         return true
     }
 
-    /// While the Mac waits for a yes, anything but a yes is a no, and more than "no" is a new request. True if the text was only an answer.
+    /// While the Mac waits, what a phone says is an answer, a new request, or both unclear and asked again. True if the text was only an answer.
     /// A phone that isn't shown what is waiting can't say yes to it.
-    func settlesConfirm(_ text: String, from phone: UUID? = nil) -> Bool {
+    func settlesConfirm(_ text: String, from phone: UUID) async -> Bool {
         let session = Session.shared
         guard session.confirmID != nil, !session.asksToStop(text) else { return false }
-        if session.keepComment(text) { return true }   // "too long" is neither
-        if session.confirmsTask, phone == nil || phone == origin {
-            let answer = TaskAnswer.read(text)
-            if answer == .unclear { Speaker.shared.say(language.own(TaskScheduler.unclear)) } else { session.resolveConfirm(answer == .yes) }
-            return answer != .change   // that goes to Claude, who reads the changed task back
+        guard phone == origin else {
+            session.resolveConfirm(false)
+            return ConfirmAnswer.quick(text) == .no
         }
-        let isYes = Self.isYes(text) && (phone == nil || phone == origin)
-        session.resolveConfirm(isYes)
-        return isYes || Self.isNo(text)
+        if Voice.isGoodbye(text) { session.resolveConfirm(false); return false }
+        if let isOnlyAnswer = session.settles(text) { return isOnlyAnswer }
+        if session.isReadingAnswer { session.resolveConfirm(false); return false }   // they went on talking, so it was more than an answer
+        return await session.settlesOnceUnderstood(text)
     }
 
-    /// Only a plain yes counts. "Okay" doesn't, as a mere noise can be heard as that.
+    /// On a locked phone, whatever isn't plainly something else could be a yes from anybody.
+    private func mayBeYes(_ text: String) -> Bool {
+        if Session.shared.asksToStop(text) { return false }
+        if Session.shared.confirmsTask, TaskAnswer.read(text) == .yes { return true }
+        return switch ConfirmAnswer.quick(text) { case .yes: true; case .no, .change, .unclear: false; case nil: text.split(separator: " ").count <= 6 }
+    }
+
+    /// The plainest yes. What else people say for it is in `ConfirmAnswer`.
     static func isYes(_ text: String) -> Bool { Chinese.isYes(text) || isOnly(text, #"yes(?: please)?|(?:yes )?(?:go ahead|do it|send it|continue|confirm|approve)(?: please)?"#) }
     static func isNo(_ text: String) -> Bool { Chinese.isNo(text) || isOnly(text, #"(?:no|nope|don't|cancel|no thanks|no thank you|(?:no )?(?:don't(?: do it| send it)?|cancel(?: it| that)?))"#) }
     private static func isOnly(_ text: String, _ pattern: String) -> Bool {

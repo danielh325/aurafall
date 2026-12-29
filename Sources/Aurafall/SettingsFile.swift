@@ -16,7 +16,7 @@ enum SettingsFile {
         var id: Self { self }
         var detail: String {
             switch self {
-            case .general: "Shortcut, speeds, pause before sending, bar and reply colors"
+            case .general: "Shortcut, speeds, confirmations, bar and reply colors"
             case .voice: "Voices, talking speed, wake name, sounds, Chinese"
             case .ai: "Which AI and model, without its key"
             case .teach: "Your answers, what it learned from them, and learning from reactions"
@@ -87,10 +87,19 @@ enum SettingsFile {
         choice("replyText", "Reply text", \.replyTextHex, show: { $0.isEmpty ? "Standard" : $0.capitalized }, isValid: isColor),
         choice("barPosition", "Bar position", \.barAnchor, .bar) { ["left", "center", "right"].contains($0) },
     ]) + items(.general, isByName: false, [
-        item("pauseBeforeSending", "Pause before sending or deleting", \.confirmSeconds, show: { "\(Int($0)) s" }, note: { $1 < $0 ? "You then have less time to cancel." : nil }) { raw in
+        item("pauseBeforeSending", "Countdown before it goes ahead", \.confirmSeconds, show: { "\(Int($0)) s" }, note: { $1 < $0 ? "You then have less time to cancel." : nil }) { raw in
             guard let seconds = whole(raw), AppSettings.confirmRange.contains(Double(seconds)) else { return nil }
             return Double(seconds)
         },
+        item("confirmations", "Confirmations", \.confirmLevels, show: levels,
+             write: { levels in Dictionary(uniqueKeysWithValues: levels.map { ($0.key.rawValue, $0.value.rawValue) }) },
+             note: { old, new in ConfirmKind.allCases.contains { (new[$0] ?? .ask) < (old[$0] ?? .ask) } ? "It then asks you less than now." : nil }) { raw in
+            guard let given = raw as? [String: String] else { return nil }
+            let levels = given.compactMap { kind, level in ConfirmKind(rawValue: kind).flatMap { k in ConfirmKind.Level(rawValue: level).map { (k, $0) } } }
+            guard levels.count == given.count else { return nil }
+            return Dictionary(uniqueKeysWithValues: ConfirmKind.allCases.map { ($0, $0.usual) }).merging(Dictionary(uniqueKeysWithValues: levels)) { $1 }
+        },
+        flag("alwaysAskAway", "Always ask when I'm on my phone or away", \.confirmsAway),
         flag("keepScreenFrame", "Keep a recent screen frame during tasks", \.liveFrames, .frames),
     ]) + items(.voice, [
         flag("sendVoiceWhenIPause", "Send voice requests when I pause", \.voiceAutoSend),
@@ -132,6 +141,10 @@ enum SettingsFile {
         items.map { var item = $0; (item.part, item.isByName) = (part, isByName); return item }
     }
     private static func names(_ apps: Set<ChatApp>) -> String { apps.isEmpty ? "None" : ChatApp.allCases.filter(apps.contains).map(\.name).joined(separator: ", ") }
+    private static func levels(_ levels: [ConfirmKind: ConfirmKind.Level]) -> String {
+        let own = ConfirmKind.allCases.filter { levels[$0] != $0.usual }.map { "\($0.title): \((levels[$0] ?? $0.usual).title)" }
+        return own.isEmpty ? "Standard" : own.joined(separator: ", ")
+    }
     private static func whole(_ raw: Any) -> Int? { bool(raw) == nil ? raw as? Int : nil }
 
     private static func isColor(_ text: String) -> Bool { text.isEmpty || text.count <= 20 && Color(hex: text) != nil }

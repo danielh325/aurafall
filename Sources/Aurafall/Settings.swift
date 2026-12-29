@@ -42,6 +42,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("customInstructions", store: .app) var customInstructions = ""
     @AppStorage("confirmSeconds", store: .app) var confirmSeconds: Double = 10
     static let confirmRange = 2.0...15
+    @AppStorage("confirmsAway", store: .app) var confirmsAway = true           // on a phone or with nobody at the Mac, a countdown waits for a yes instead
     @AppStorage("replyBackground", store: .app) var replyBackgroundHex = ""      // empty = glass
     @AppStorage("replyText", store: .app) var replyTextHex = ""                  // empty = primary
     @AppStorage("voiceAutoSend", store: .app) var voiceAutoSend = true

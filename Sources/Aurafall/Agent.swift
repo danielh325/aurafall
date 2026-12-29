@@ -95,7 +95,7 @@ final class Agent {
     Do the same for what they then say to others, until they ask you for something again.
     - If you need information only the user has (e.g. what an email should say), call ask_user.
     - ALWAYS call confirm_action right before: sending a message/email/post/comment, submitting a \
-    purchase or payment, or permanently deleting files/data. Give it the steps that do it: they run the moment it is approved, and never otherwise. If it returns cancelled, don't do it.
+    purchase or payment, or permanently deleting files/data, and say which kind it is. The app knows what the user wants to be asked about. Give it the steps that do it: they run the moment it is approved, and never otherwise. If it returns cancelled, don't do it.
     - If an action reports the user is using the mouse/keyboard, stop and let them drive; they come first.
     - If the user asks to change reply colors, call set_reply_style; for bigger text pass size to show_text.
     - When the user states a lasting preference, or you learn a project's folder, dev command or deploy page, save it with remember \

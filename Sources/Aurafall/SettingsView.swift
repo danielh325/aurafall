@@ -7,15 +7,18 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralSettings() }
+            Tab("Confirmations", systemImage: "checkmark.shield") { ConfirmSettings() }
             Tab("My voice", systemImage: "person.wave.2") { VoiceCheckSettings() }
             Tab("Teach", systemImage: "graduationcap") { TeachingSettings() }
             Tab("Appearance", systemImage: "paintpalette") { AppearanceSettings() }
             Tab("Phone", systemImage: "iphone") { PhoneSettings() }
             Tab("Stay awake", systemImage: "cup.and.saucer") { StayAwakeSettings() }
             Tab("Tasks", systemImage: "clock.badge.checkmark") { TaskSettings() }
-            Tab("Permissions", systemImage: "lock.shield") { ScrollView { PermissionsView().padding(20) }.settingsPage("Permissions") }
-            Tab("Usage", systemImage: "chart.bar") { UsageView() }
-            Tab("Backup", systemImage: "externaldrive") { Form { BackupSettings() }.settingsPage("Backup") }
+            Group {   // a view takes ten at most
+                Tab("Permissions", systemImage: "lock.shield") { ScrollView { PermissionsView().padding(20) }.settingsPage("Permissions") }
+                Tab("Usage", systemImage: "chart.bar") { UsageView() }
+                Tab("Backup", systemImage: "externaldrive") { Form { BackupSettings() }.settingsPage("Backup") }
+            }
         }
         .tabViewStyle(.sidebarAdaptable)
         .frame(width: 680, height: 480)
@@ -51,7 +54,6 @@ struct GeneralSettings: View {
                 LabeledContent("Mouse speed") {
                     HStack { Image(systemName: "tortoise"); Slider(value: $settings.mouseSpeed, in: 0...1); Image(systemName: "hare") }
                 }
-                LabeledContent("Pause before sending or deleting") { Stepper("\(Int(settings.confirmSeconds)) s", value: $settings.confirmSeconds, in: AppSettings.confirmRange) }
                 Toggle("Keep a recent screen frame during tasks", isOn: $settings.liveFrames)
                     .onChange(of: settings.liveFrames) { _, on in if !on { ScreenCapture.shared.stopStream() } }
             }
