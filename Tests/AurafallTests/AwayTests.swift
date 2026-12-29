@@ -716,18 +716,23 @@ private struct SeededNumbers: RandomNumberGenerator {
         w.close()
     }
     // macOS itself decides, so ask it. Inside the camera notch, where no pixel exists, nothing of this is ever seen.
-    guard let notch = NSScreen.screens.lazy.compactMap(\.cameraNotch).first else {
-        print("COVER\tno camera notch here, so how macOS sees it wasn't checked")
+    guard UnlockHardware.isLocked() != true, NSScreen.screens.contains(where: { $0.cameraNotch != nil }) else {
+        print("COVER\tthis Mac is locked or has no camera notch, so how macOS sees it wasn't checked")
         return
     }
+    // In a process of its own: once events were handled by hand, a later one stops the main loop, and that ends all tests as if they had passed.
+    await #expect(processExitsWith: .exitCode(7)) { try await askMacOSAboutTheCovers() }
+}
+
+@MainActor private func askMacOSAboutTheCovers() throws -> Never {
+    _ = NSApplication.shared
+    let screen = try #require(NSScreen.screens.first { $0.cameraNotch != nil }), notch = try #require(screen.cameraNotch)
     let spot = NSRect(x: notch.midX - 10, y: notch.minY + 10, width: 20, height: 10)
     let below = NSPanel(contentRect: spot, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    below.isReleasedWhenClosed = false
     below.level = .screenSaver
     below.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     (below.isOpaque, below.backgroundColor, below.hasShadow) = (false, .clear, false)
     below.orderFrontRegardless()
-    defer { below.close() }
     /// macOS tells a window how visible it is with an event, so events have to be handled meanwhile.
     func isSeen(after seconds: Double) -> Bool {
         let end = Date().addingTimeInterval(seconds)
@@ -745,6 +750,7 @@ private struct SeededNumbers: RandomNumberGenerator {
         w.close()
         #expect(isSeen(after: 0.4))
     }
+    exit(7)   // nothing else ends it like this
 }
 
 private extension NSScreen {

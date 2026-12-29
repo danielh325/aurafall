@@ -812,6 +812,7 @@ func e2eEarlyStartWaitsForTheUser() async throws {
 func makeSilentClaude() throws -> URL { try makeClaude("exec cat > /dev/null") }
 
 func makeClaude(_ script: String) throws -> URL {
+    signal(SIGPIPE, SIG_IGN)   // as the app does, or writing to one that has just stopped ends all tests
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("claude-\(UUID().uuidString)")
     try "#!/bin/sh\n\(script)\n".write(to: file, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
