@@ -195,7 +195,7 @@ async function send(next) {
     const answer = await next.send(() => { if (request === next) { doing = "again"; render() } })
     if (request !== next) return
     if (!answer) return askToRepeat()
-    notice = { nothing: "I didn’t hear any words. Try again, a little closer.", notYou: "That didn’t sound like you, so nothing was done.", stopped: "Stopped" }[answer.status] ?? ""
+    notice = { nothing: "I didn’t hear any words. Try again, a little closer.", notYou: "That didn’t sound like you, so nothing was done.", stopped: "Stopped", mac: "Your Mac heard this too, so it answers." }[answer.status] ?? ""
   } catch (problem) {
     if (request !== next) return
     if (problem.status === 401) { forget(); return location.reload() }
