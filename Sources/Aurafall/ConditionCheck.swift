@@ -169,6 +169,47 @@ struct ConditionCheck {
         return AX.string(window, kAXTitleAttribute) ?? ""
     }
 
+    /// The page with the field that has the keyboard.
+    @MainActor private static func page(around field: AXUIElement) -> AXUIElement? {
+        var item: AXUIElement? = field, page: AXUIElement?
+        for _ in 0..<80 {
+            guard let now = item else { break }
+            if AX.string(now, kAXRoleAttribute) == "AXWebArea" { page = now }   // the outermost: a frame inside may be from anybody
+            item = AX.element(now, kAXParentAttribute)
+        }
+        return page
+    }
+    @MainActor private static func focusedField(of app: NSRunningApplication) -> AXUIElement? { AX.element(AX.app(app.processIdentifier, timeout: 0.3), kAXFocusedUIElementAttribute) }
+
+    /// The website the user is typing into, from the browser itself and not from the page's title, which can say anything.
+    @MainActor static func site(of app: NSRunningApplication) -> String? {
+        guard let page = focusedField(of: app).flatMap(page) else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(page, "AXURL" as CFString, &value) == .success, let url = (value as? URL) ?? (value as? String).flatMap(URL.init), url.scheme == "https" else { return nil }
+        return url.host()
+    }
+
+    /// What stands at the top, over the field that has the keyboard: the name of the open chat, but not the list of chats beside it.
+    @MainActor static func header(of app: NSRunningApplication) -> [String] {
+        guard let field = focusedField(of: app), let page = page(around: field), let area = AX.frame(field) else { return [] }
+        let end = ContinuousClock.now + .seconds(2)
+        var pending = [page], visits = 0, found: [(text: String, frame: CGRect)] = []
+        while let item = pending.popLast(), visits < 4000, ContinuousClock.now < end {
+            visits += 1
+            if ["AXStaticText", "AXHeading", "AXLink", "AXButton"].contains(AX.string(item, kAXRoleAttribute) ?? ""), let frame = AX.frame(item) {
+                for text in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].compactMap({ AX.string(item, $0) }) where !text.isEmpty { found.append((text, frame)) }
+            }
+            pending += AX.children(item)
+        }
+        return header(found, over: area)
+    }
+    /// Messages further down can have any name in them, so only the first line counts.
+    nonisolated static func header(_ texts: [(text: String, frame: CGRect)], over field: CGRect) -> [String] {
+        let above = texts.filter { $0.frame.height > 0 && $0.frame.midX > field.minX - 60 && $0.frame.midX < field.maxX + 60 && $0.frame.maxY < field.minY }
+        guard let top = above.map(\.frame.minY).min() else { return [] }
+        return above.filter { $0.frame.minY < top + 50 }.map(\.text)
+    }
+
     /// The text in the field that has the keyboard; nil if it can't be read or it is a password.
     @MainActor static func field(of app: NSRunningApplication) -> String? {
         guard let field = AX.element(AX.app(app.processIdentifier, timeout: 0.3), kAXFocusedUIElementAttribute),

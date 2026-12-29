@@ -23,12 +23,12 @@ class Picture(val tag: String?, val file: ByteArray)
 /** The phone recorded this without a button: where the name ends in it, in ms, if it was said. Whoever talks to a locked phone may be anyone. */
 class ByItself(val nameEnds: Int?, val isLocked: Boolean)
 
-/** Who answers to "Hey Jarvis": this phone, the Mac because it heard it too, or nobody, as it was something or somebody else. */
-enum class Call { PHONE, MAC, NOBODY }
+/** Which device answers a locally detected greeting. */
+enum class Call { PHONE, MAC }
 
 /** Something said to the Mac, perhaps in answer to [confirm]. Keeps its id for every try, so it never runs twice. */
-class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code, val byItself: ByItself? = null, private val saidAt: Long = System.currentTimeMillis()) {
-    val id = UUID.randomUUID().toString()
+class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code, val byItself: ByItself? = null, private val saidAt: Long = System.currentTimeMillis(),
+              val id: String = UUID.randomUUID().toString(), val uploaded: Int = 0) {
     val isSpoken get() = type == WAV
     /** A recording in less space, made once however often it is tried. */
     val smaller: Pair<String, ByteArray>? by lazy { if (isSpoken) compress(body.copyOfRange(44, body.size))?.let { AAC to it } else null }
@@ -81,16 +81,28 @@ class Mac(private val route: Route, private val token: String? = null) {
         return call("POST", "/v1/pair", JSON, body.toString().toByteArray()) { answer(it) { json -> Welcome(json.getString("token"), json.text("mac"), json.text("host")) } }
     }
 
-    suspend fun say(request: Request, left: Long): Answer =
-        call("POST", "/v1/say", request.type, request.body, left, request) {
-            answer(it) { json -> Answer(json.getString("status"), json.text("heard")) }
-        }
+    suspend fun audio(id: String, lang: String, offset: Int, bytes: ByteArray, preview: Boolean) {
+        val headers = mapOf("X-Request-ID" to id, "X-Language" to lang, "X-Offset" to "$offset", "X-Preview" to if (preview) "1" else "0")
+        call("POST", "/v1/audio", "audio/x-jarvis-pcm", bytes, 1_500, headers = headers) { }
+    }
 
-    /** Asks about "Hey Jarvis" in [name]. [isCertain]: this phone has no doubt that it was said. A Mac that is too old refuses with 404. */
-    suspend fun wake(name: Request, isCertain: Boolean, left: Long): Call =
-        call("POST", "/v1/wake", name.type, name.body, left, headers = if (isCertain) mapOf("X-Certain" to "1") else emptyMap(), smaller = { name.smaller }) {
-            answer(it) { json -> when (json.getString("status")) { "yes" -> Call.PHONE; "mac" -> Call.MAC; else -> Call.NOBODY } }
+    suspend fun called(): Call = call("POST", "/v1/called", left = 1_600) {
+        answer(it) { json -> if (json.getString("status") == "mac") Call.MAC else Call.PHONE }
+    }
+
+    suspend fun say(request: Request, left: Long): Answer {
+        fun result(reply: Reply) = answer(reply) { json -> Answer(json.getString("status"), json.text("heard")) }
+        if (request.uploaded > 0) {
+            val tail = request.body.copyOfRange(44 + request.uploaded, request.body.size)
+            try {
+                return call("POST", "/v1/say", "audio/x-jarvis-pcm", tail, left, request,
+                    headers = mapOf("X-Offset" to request.uploaded.toString()), smaller = { null }, read = ::result)
+            } catch (e: Refused) {
+                if (e.status != 409 && e.status != 415) throw e
+            }
         }
+        return call("POST", "/v1/say", request.type, request.body, left, request, read = ::result)
+    }
 
     suspend fun confirm(id: String, approve: Boolean, left: Long) =
         call("POST", "/v1/confirm", JSON, JSONObject().put("id", id).put("approve", approve).toString().toByteArray(), left) { }

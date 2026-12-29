@@ -134,7 +134,7 @@ enum Tools {
         ], required: ["minutes"]),
         tool("agent_results", "Get what the background agents have produced.", ["wait_seconds": prop("number", "wait up to this long for running agents, 0–300 (default 0)"), "ids": ["type": "array", "items": ["type": "integer"], "description": "Only these job numbers"], "first": prop("boolean", "Return as soon as any selected job finishes, then continue with its result")]),
         tool("ask_sentient", "Hand a task to the user's Sentient OS app by typing it into its Sidekick.", ["task": prop("string", "")], required: ["task"]),
-        tool("confirm_action", "REQUIRED before sending any message/email/post, submitting payments or purchases, or permanently deleting anything. Pauses for a few seconds so the user can review and cancel. Returns 'approved' or 'cancelled'.", ["description": prop("string", "What you are about to do, e.g. 'Send email to Alex'"), "steps": ["type": "array", "description": "What to do once it is approved, as in do_steps", "items": ["type": "object"]], "say": prop("string", "as in do_steps")], required: ["description", "steps", "say"]),
+        tool("confirm_action", "REQUIRED before sending any message/email/post, submitting payments or purchases, or permanently deleting anything. The user has chosen what they want to be asked about, so call it every time and never ask yourself. Returns 'approved' or 'cancelled'.", ["description": prop("string", "What you are about to do, e.g. 'Send email to Alex'"), "kind": prop("string", "what it is: sending, money (anything that costs or moves money), deleting, closing (unsaved work), agents, or other"), "steps": ["type": "array", "description": "What to do once it is approved, as in do_steps", "items": ["type": "object"]], "say": prop("string", "as in do_steps")], required: ["description", "kind", "steps", "say"]),
     ]
 
     static func call(_ name: String, _ args: [String: Any]) async -> ToolResult {
@@ -297,7 +297,7 @@ enum Tools {
                     let who = $0.kind.rawValue.capitalized, folder = $0.folder!.lastPathComponent, task = $0.task.prefix(80)
                     return PhoneLink.shared.language.isChinese ? "让 \(who) 在 \(folder) 里工作：\(task)" : "let \(who) work in \(folder): \(task)"
                 }.joined(separator: "; ")
-                guard await session.confirm(what, seconds: AppSettings.shared.confirmSeconds) else { return ToolResult(text: "cancelled — the user stopped this. Nothing was started.", isError: true) }
+                guard await session.confirm(what, kinds: [.agents], seconds: AppSettings.shared.confirmSeconds) else { return ToolResult(text: "cancelled — the user stopped this. Nothing was started.", isError: true) }
                 session.phase = .acting("Starting agents")
             }
             let jobs = try AgentJobs.shared.start(requests, requestedBy: phone, language: language)
@@ -316,7 +316,7 @@ enum Tools {
                 "send this to \(chat.displayAgent) in Orca: “\(message.prefix(100))”"
             var isAgreed = TaskScheduler.shared.isAgreed(message, inOrca: [chat.address, chat.title, chat.workspace].compactMap { $0 })
             if !isAgreed, let problem = TaskScheduler.shared.orcaMismatch { throw ToolError.failed(problem) }
-            if !isAgreed { isAgreed = await session.confirm(what, seconds: AppSettings.shared.confirmSeconds) }
+            if !isAgreed { isAgreed = await session.confirm(what, kinds: [.sending], seconds: AppSettings.shared.confirmSeconds) }
             guard isAgreed else {
                 return ToolResult(text: "Cancelled. The Orca message was not sent.", isError: true)
             }
@@ -345,7 +345,7 @@ enum Tools {
             return ToolResult(text: await AgentJobs.shared.results(waitingUpTo: min(300, max(0, double(a["wait_seconds"]) ?? 0)), ids: (a["ids"] as? [Int]).map { Set($0) }, first: a["first"] as? Bool == true))
         case "ask_sentient":
             let task = try string(a, "task")
-            guard await session.confirm(Sentient.confirmation(task, PhoneLink.shared.language), seconds: AppSettings.shared.confirmSeconds) else { return ToolResult(text: "cancelled by the user.") }
+            guard await session.confirm(Sentient.confirmation(task, PhoneLink.shared.language), kinds: ConfirmKind.all(claimed: .agents, in: task), seconds: AppSettings.shared.confirmSeconds) else { return ToolResult(text: "cancelled by the user.") }
             try await Sentient.ask(task)
             return try await actionResult("Typed the task into Sentient's Sidekick and pressed Return.")
         case "confirm_action":
@@ -353,7 +353,8 @@ enum Tools {
                 if problem.isEmpty { return ToolResult(text: approved) }
                 throw ToolError.failed("Not sent: \(problem). The user isn't asked again. If you can't put it right, reply that it wasn't done and why.")
             }
-            let ok = await session.confirm(try string(a, "description"), seconds: AppSettings.shared.confirmSeconds)
+            let what = try string(a, "description"), claimed = (a["kind"] as? String).flatMap { ConfirmKind(rawValue: $0.lowercased()) } ?? .other
+            let ok = await session.confirm(what, kinds: ConfirmKind.all(claimed: claimed == .shortcuts ? .other : claimed, in: what), seconds: AppSettings.shared.confirmSeconds)
             if !ok, TaskScheduler.shared.isActing { return ToolResult(text: "not approved. The user never agreed to this step, so leave it out, do the rest, and say in your reply what you left out.") }
             return ToolResult(text: ok ? approved : "cancelled — the user stopped this action. Do not perform it; ask what they want instead.")
         default:

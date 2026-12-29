@@ -1,15 +1,12 @@
 <resources>
-    <string name="status_listening">正在用手机的麦克风听</string>
     <string name="status_no_connection">没有连接，正在重试</string>
     <string name="status_mac_not_ready">Mac 还没准备好，正在重试</string>
-    <string name="status_sending">正在发送</string>
     <string name="status_confirm">需要你确认</string>
     <string name="status_question">有问题要问你</string>
     <string name="status_error">出错了</string>
-    <string name="status_working">正在处理</string>
+    <string name="status_pending">处理中</string>
     <string name="status_looking">正在寻找你的 Mac</string>
     <string name="status_not_open">Mac 上没有打开 %1$s</string>
-    <string name="status_ready">准备好了</string>
 
     <string name="pair_no_answer">Mac 没有回应。请检查 Mac 没有睡眠、已经联网，并且开着 %1$s。如果使用 Tailscale，手机和 Mac 上都要打开。</string>
     <string name="pair_not_stored">这部手机无法安全地保存连接。请重启手机，然后使用新的配对码。</string>
@@ -118,7 +115,6 @@
     <string name="steps_vivo">电池：允许后台高耗电。然后打开“自启动”。</string>
     <string name="steps_huawei">应用启动管理：关闭“自动管理”，然后打开全部三个选项。</string>
 
-    <string name="status_listening_headset">正在用耳机的麦克风听</string>
     <string name="unlock_first">请先解锁手机，再确认。</string>
     <string name="automatic">自动识别</string>
     <string name="agree_connect">同意并连接</string>
@@ -138,20 +134,15 @@
     <string name="practice_unknown">不明确。请明确回答是或否。</string>
 
     <!-- “Hey Jarvis” -->
-    <string name="status_active">正在听。说完了就说“Bye Jarvis”</string>
-    <string name="status_say_name">请说“Hey Jarvis”</string>
     <string name="name_title">“Hey Jarvis”唤醒</string>
     <string name="name_switch">听到“Hey Jarvis”就开始</string>
     <string name="name_off">停止聆听</string>
-    <string name="name_text">说“Hey Jarvis”，它会先打个招呼，然后一直听你说话，每次停顿时发送，直到你说“Bye Jarvis”或“拜拜”，或者 2 分钟没有人说话。也可以点按钮来开始和结束。\n\n如果 Mac 也听到了“Hey Jarvis”，就由 Mac 回答，手机保持安静。\n\n麦克风会一直开着，锁屏时也一样。听到名字之前，声音只留在这部手机上。这样会更耗电。手机锁屏时，要先解锁才能确认操作。</string>
+    <string name="name_text">说“Hi Jarvis”或“Hey Jarvis”开始。任何人都可以唤醒手机。手机会发信号与 Mac 协调，由一台设备回应。继续说话时会跳过问候。说“Bye Jarvis”或轻点按钮结束。\n\n即使锁屏，手机也会在本地监听唤醒词。亮起时，手机会实时将语音请求发送到 Mac。声纹验证遵循 Mac 设置。请先解锁手机再确认操作。持续监听会更耗电。</string>
     <string name="name_impossible">这部手机不能识别“Hey Jarvis”。</string>
-    <string name="mac_too_old">要使用“Hey Jarvis”，请先更新 Mac 上的 %1$s。</string>
-    <string name="mac_no_answer">Mac 没有回应。</string>
     <string name="hint_name">说“Hey Jarvis”开始，说“Bye Jarvis”结束</string>
     <string name="begin_talk">开始对话</string>
     <string name="end_talk">结束对话</string>
     <string name="welcome_name">说“Hey Jarvis”，或者点这里的按钮。说完了就说“Bye Jarvis”，或者再点一下。</string>
-    <string name="bar_listening">正在听</string>
     <string name="bar_title">悬浮条</string>
     <string name="bar_on">它会显示在其他应用上面。点一下开始或结束，也可以拖到喜欢的位置。</string>
     <string name="bar_off">想在其他应用上面看到一个小悬浮条，请允许本应用显示在其他应用上层。不开也能用“Hey Jarvis”。</string>
@@ -159,7 +150,7 @@
     <string name="name_background">让它一直运行</string>
     <string name="name_background_text">手机会为了省电关闭应用，那样“Hey Jarvis”就没反应了。手机重启后，请打开一次本应用。</string>
     <string name="tally_title">使用情况</string>
-    <string name="tally_text">已聆听 %1$d 小时 %2$d 分钟。听到名字 %3$d 次，听错 %4$d 次，Mac 没有回应 %5$d 次。</string>
+    <string name="tally_text">已聆听 %1$d 小时 %2$d 分钟。检测到 %3$d 次唤醒，%4$d 次未收到 Mac 的回应。</string>
     <string name="news">结果和提醒</string>
     <string name="news_locked">有新消息。请解锁手机查看。</string>
     <string name="help_name_hold">也可以按住按钮或悬浮条说话，松开就发送。</string>

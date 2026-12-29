@@ -92,18 +92,16 @@ data class Ui(
     /** Says nothing about what was asked. */
     fun publicStatus(text: (Int) -> String) = describe(text, null)
 
+    val glows get() = isActive || isListening
+
     private fun describe(text: (Int) -> String, label: String?) = when {
-        isListening -> text(if (microphone == Sound.Microphone.HEADSET) R.string.status_listening_headset else R.string.status_listening)
         isRetrying -> text(if (isMacReady) R.string.status_no_connection else R.string.status_mac_not_ready)
-        isSending -> text(R.string.status_sending)
+        !isConnected -> text(if (isMacReady) R.string.status_looking else R.string.status_not_open)
         state?.confirm != null -> text(R.string.status_confirm)
         state?.question != null -> text(R.string.status_question)
         state?.phase == "error" -> label ?: text(R.string.status_error)
-        state?.isWorking == true -> label ?: text(R.string.status_working)
-        !isConnected -> text(if (isMacReady) R.string.status_looking else R.string.status_not_open)
-        isActive && (label == null || label == "Ready") -> text(R.string.status_active)
-        waitsForName && (label == null || label == "Ready") -> text(R.string.status_say_name)
-        else -> label?.takeIf { it != "Ready" } ?: text(R.string.status_ready)   // that one is simple enough to say in the phone's language
+        isWaiting || state?.isWorking == true -> text(R.string.status_pending)
+        else -> ""
     }
 }
 
@@ -435,7 +433,7 @@ class Phone(private val context: Context) {
 
     /** The big button, the notification's button and the headset's [key]: starts, and ends early if already listening. */
     fun press(key: Int = KeyEvent.KEYCODE_HEADSETHOOK) {
-        if (mac == null) return
+        val target = mac ?: return
         if (state.value.isListening) return sound.finishRecording()
         if (!HeadsetButton.wantsToTalk(key, state.value.isSpeaking, SystemClock.elapsedRealtime() - sound.connectedAt)) return voice.cancelChildren()
         if (isPressed.value || SystemClock.elapsedRealtime() - talkingEnded < SAME_PRESS_MS) return   // meant to end the recording that just ended
@@ -449,9 +447,11 @@ class Phone(private val context: Context) {
         update { copy(isListening = true, notice = null, unsent = null) }
         talking = scope.launch {
             val pcm = try {
-                sound.record(::hears) { recorded ->
-                    update { copy(isListening = false, level = 0.0) }
-                    send(Request.spoken(recorded, confirm, spokenCode))
+                LiveAudio(this, target, spokenCode).use { live ->
+                    sound.record(live, ::hears) { recorded ->
+                        update { copy(isListening = false, level = 0.0) }
+                        send(live.finish(recorded, confirm))
+                    }
                 }
             } catch (e: SoundBusy) {
                 return@launch update { copy(notice = context.getString(R.string.sound_busy)) }
@@ -534,7 +534,6 @@ class Phone(private val context: Context) {
     private fun leaveToMac() {
         if (!state.value.isActive) return
         fallAsleep()
-        update { copy(notice = context.getString(R.string.mac_listens)) }
         nudges.value++
     }
 
@@ -573,28 +572,45 @@ class Phone(private val context: Context) {
     /** The button may have taken over the microphone by now. */
     private fun hearsNobody() = update { if (isPressed.value) copy(waitsForName = false) else copy(waitsForName = false, isListening = false, level = 0.0) }
 
-    private suspend fun awaitName(word: WakeWord) {
+    private suspend fun awaitName(word: WakeWord) = coroutineScope {
         update { copy(waitsForName = true) }
-        val said = sound.waitForName(word, ::hears) { name, isCertain ->
-            (whoAnswers(name, isCertain, isCall = true) == Call.PHONE && wakeUp()).also { if (it) update { copy(waitsForName = false, isListening = true) } }
+        LiveAudio(this, mac ?: return@coroutineScope, spokenCode).use { live ->
+            val said = sound.waitForName(word, live, ::hears) {
+                if (!wakeUp()) return@waitForName false
+                update { copy(waitsForName = false, isListening = true) }
+                val answer = whoAnswers()
+                tally.heard(answer)
+                if (answer == Call.MAC) {
+                    fallAsleep()
+                    update { copy(waitsForName = true, isListening = false) }
+                }
+                state.value.isActive
+            }
+            update { copy(isListening = false, level = 0.0) }
+            lastTalk = SystemClock.elapsedRealtime()
+            if (said.goesOn) sendInLine(said, live) else greet()
         }
-        update { copy(isListening = false, level = 0.0) }
-        lastTalk = SystemClock.elapsedRealtime()
-        if (said.goesOn) sendInLine(said) else greet()
     }
 
     private suspend fun greet() { try { sound.greet(greeting("hi")) } catch (_: SoundBusy) { } }
 
-    private suspend fun converse(word: WakeWord) {
-        val said = sound.recordNext(word, { hasBegun -> update { copy(isListening = hasBegun) } }, ::hears, ::isOver)
-        if (said == null) {
-            fallAsleep(keepsSound = true)
-            try { sound.mark(false) } catch (_: SoundBusy) { } finally { sound.release() }
-            return
+    private suspend fun converse(word: WakeWord) = coroutineScope {
+        LiveAudio(this, mac ?: return@coroutineScope, spokenCode).use { live ->
+            val said = sound.recordNext(word, live, { hasBegun -> update { copy(isListening = hasBegun) } }, ::hears, ::isOver)
+            if (said == null || said.goodbye) {
+                fallAsleep(keepsSound = true)
+                try {
+                    if (said == null) sound.mark(false) else sound.greet(greeting("bye"))
+                } catch (_: SoundBusy) {
+                } finally { sound.release() }
+                return@coroutineScope
+            }
+            if (said.nameEnds != null) {
+                if (whoAnswers() == Call.MAC) return@coroutineScope fallAsleep()
+                if (!said.goesOn) return@coroutineScope greet()
+            }
+            sendInLine(said, live)
         }
-        // They may have turned to the Mac, which then has the rest of this too.
-        if (said.nameEnds != null && whoAnswers(said.pcm.copyOf((said.nameEnds * SAMPLE_RATE / 1000 * 2).coerceAtMost(said.pcm.size)), false, isCall = false) == Call.MAC) return fallAsleep()
-        sendInLine(said)
     }
 
     /** Nobody has said anything for a while, and the Mac isn't doing something they may want to stop or hear about. */
@@ -604,27 +620,22 @@ class Phone(private val context: Context) {
         return now - lastTalk > QUIET_MS
     }
 
-    /** The Mac listens to the name again. Without an answer nobody is woken, and nothing said meanwhile is sent later. */
-    private suspend fun whoAnswers(name: ByteArray, isCertain: Boolean, isCall: Boolean): Call {
+    /** The name stays local. A missed coordination signal leaves this phone in charge. */
+    private suspend fun whoAnswers(): Call? {
         freshen()
-        val request = Request.spoken(name, null)
-        val began = SystemClock.elapsedRealtime()
-        val answer = try {
-            // Finding a way to the Mac can take longer than it was told to, and nobody stands there waiting for a hello.
-            withTimeoutOrNull(CALL_MS) { untilAnswered(CALL_MS, SystemClock::elapsedRealtime, pauser()) { left -> (mac ?: throw IOException("Not paired")).wake(request, isCertain, left) } }
+        return try {
+            withTimeoutOrNull(1_650) { mac?.called() }
+        } catch (_: IOException) {
+            null
         } catch (e: Refused) {
-            if (e.status == 401) forget(context.getString(R.string.removed)) else if (isCall) tell(if (e.status == 404) context.getString(R.string.mac_too_old, BuildConfig.NAME) else e.message.orEmpty())
-            return Call.NOBODY
+            if (e.status == 401) forget(context.getString(R.string.removed))
+            null
         }
-        Log.i(TAG, "The name: $answer after ${SystemClock.elapsedRealtime() - began} ms, certain: $isCertain")
-        if (isCall) tally.heard(answer)
-        if (answer == null && isCall && isCertain) tell(context.getString(R.string.mac_no_answer))
-        return answer ?: Call.NOBODY
     }
 
     /** One after the other: whoever goes on talking wants the first thing done as well. */
-    private fun sendInLine(said: Sound.Said) {
-        val request = Request.spoken(said.pcm, state.value.state?.confirm, spokenCode, ByItself(said.nameEnds, isLocked), said.at)
+    private fun sendInLine(said: Sound.Said, live: LiveAudio) {
+        val request = live.finish(said.pcm, state.value.state?.confirm, ByItself(said.nameEnds, isLocked), said.at)
         val before = inLine
         inLine = scope.launch {
             before?.join()
@@ -681,6 +692,7 @@ class Phone(private val context: Context) {
             update { copy(unsent = request) }
             return@reach tell(macProblem ?: context.getString(R.string.not_reached), aloud = request.isSpoken)
         }
+        if (answer.status == "accepted" || answer.status == "stopped") sound.buzz()
         val confirm = request.confirm
         val isBye = request.isSpoken && answer.status == "accepted" && isGoodbye(answer.heard)
         when (if (isBye) "bye" else if (request.byItself != null && answer.status in UNHEARD) "noise" else answer.status) {
@@ -939,7 +951,6 @@ class Phone(private val context: Context) {
         /** After this long without a word the conversation is over. */
         const val QUIET_MS = 120_000L
         const val BUSY_MS = 3_000L
-        const val CALL_MS = 6_000L
         const val BY_ITSELF_LIMIT_MS = 20_000L
         val WORKING = setOf("thinking", "acting")
         val UNHEARD = setOf("nothing", "notYou")
@@ -950,11 +961,14 @@ class Phone(private val context: Context) {
 class Tally(private val prefs: SharedPreferences) {
     val time get() = prefs.getLong("time", 0)
     val calls get() = prefs.getInt("calls", 0)
-    val mistakes get() = prefs.getInt("mistakes", 0)
     val unanswered get() = prefs.getInt("unanswered", 0)
 
     fun listened(time: Long) = prefs.edit().putLong("time", this.time + time).apply()
-    fun heard(answer: Call?) = when (answer) { null -> "unanswered" to unanswered; Call.NOBODY -> "mistakes" to mistakes; else -> "calls" to calls }.let { (name, count) -> prefs.edit().putInt(name, count + 1).apply() }
+    fun heard(answer: Call?) {
+        val edit = prefs.edit().putInt("calls", calls + 1)
+        if (answer == null) edit.putInt("unanswered", unanswered + 1)
+        edit.apply()
+    }
     fun clear() = prefs.edit().remove("time").remove("calls").remove("mistakes").remove("unanswered").apply()
 }
 

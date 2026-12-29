@@ -70,17 +70,17 @@ class FloatingBar(private val context: Context, private val phone: Phone) {
     /** Null takes it away. */
     fun show(ui: Ui?) {
         if (ui == null || !Settings.canDrawOverlays(context)) return hide()
-        val isOn = ui.isActive || ui.isListening
-        val status = ui.status { context.getString(if (it == R.string.status_active || it == R.string.status_listening) R.string.bar_listening else it, BuildConfig.NAME) }
-        val showsText = isOn || ui.canStop
+        val isOn = ui.glows
+        val status = ui.status { context.getString(it, BuildConfig.NAME) }
+        val showsText = status.isNotEmpty()
         text.visibility = if (showsText) View.VISIBLE else View.GONE
         if (text.text != status) text.text = status
-        bar.alpha = if (showsText) 1f else 0.72f
-        glass.setColor(if (isOn) 0xF0231713.toInt() else 0xD9201A18.toInt())
+        bar.alpha = if (isOn || showsText) 1f else 0.72f
+        glass.setColor(if (isOn) 0xF0231713.toInt() else 0xD9404040.toInt())
         // Glows while it listens, and more the louder somebody speaks.
         val glow = if (ui.isListening) 2 + (ui.level / 1_000).coerceIn(0.0, 3.0).toInt() else 2
         glass.setStroke(dp(if (isOn) glow else 1), if (isOn) CORAL else 0x55FFFFFF)
-        icon.imageTintList = ColorStateList.valueOf(if (isOn) CORAL else Color.WHITE)
+        icon.imageTintList = ColorStateList.valueOf(if (isOn) CORAL else Color.LTGRAY)
         bar.contentDescription = "$status. " + context.getString(if (ui.isActive) R.string.end_talk else R.string.begin_talk)
         if (!isShown) try {
             windows.addView(bar, place)

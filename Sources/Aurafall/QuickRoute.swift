@@ -406,6 +406,11 @@ enum QuickRoute: Equatable {
         default: return nil
         }
     }
+    /// What is typed may be anything, so Return counts as sending.
+    func confirmKinds(_ what: String) -> Set<ConfirmKind> {
+        if case .askSentient(let task) = self { return ConfirmKind.all(claimed: .agents, in: task) }
+        return ConfirmKind.all(claimed: .sending, in: what)
+    }
     /// With any modifiers, as ⌘⏎ sends too; to a terminal ⌃M and ⌃J are the same key.
     static func isReturn(_ keys: String) -> Bool {
         let parts = keys.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }

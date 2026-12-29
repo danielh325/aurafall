@@ -127,9 +127,19 @@ final class Session: ObservableObject {
     /// `note`: what Claude should know besides. `byOwner`: it was their voice for sure, which is what unlocking takes.
     func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false, isSpokenHere: Bool = false) {
         LiveGuide.shared.cancel()
-        if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
+        if confirmID != nil, !Voice.isGoodbye(text) {   // also about what a phone asked for
+            switch settles(text) {
+            case true?: return
+            case nil where isReadingAnswer: resolveConfirm(false)   // they went on talking, so it was more than an answer
+            case nil:
+                Task { if await !settlesOnceUnderstood(text) { submit(text, from: phone, note: note, byOwner: byOwner, isSpokenHere: isSpokenHere) } }
+                return
+            case false?: break
+            }
+        }
         (phoneAsked, headStartJoined) = (phone != nil || isPhoneWork, .distantPast)
         PhoneLink.shared.origin = phone
+        if phone == nil { isPhoneLocked = false }
         ReactionLog.shared.heard(text, from: phone)
         if obeyStop(text) { return }
         if Voice.isGoodbye(text) { return leave(aloud: isSpokenHere) }
@@ -211,6 +221,8 @@ final class Session: ObservableObject {
 
     /// A phone's request is part of the work under way, so whoever asks for something meanwhile, every confirmation takes a yes until all of it is over.
     private var phoneAsked = false
+    /// The last request came through a locked phone, which anybody near it could have said. Then it always asks, whatever is chosen, and a yes takes the phone's owner.
+    var isPhoneLocked = false
     private var isPhoneWork: Bool { phoneAsked && (!isFree || Agent.shared.isAtWork || Date() < max(phoneWorkMayGoOn, headStartJoined)) }
     /// Until then Claude may still begin on a message, although nothing shows it.
     var phoneWorkMayGoOn = Date.distantPast
@@ -302,7 +314,7 @@ final class Session: ObservableObject {
                     }
                     if phoneAsked, let what = step.needsYes(PhoneLink.shared.language) {
                         let asked = lastRequest
-                        guard await confirm(what, seconds: AppSettings.shared.confirmSeconds) else {
+                        guard await confirm(what, kinds: step.confirmKinds(what), seconds: AppSettings.shared.confirmSeconds) else {
                             Agent.shared.note("\"\(text)\" → the user didn't agree to this, so it was not done: \(what)")
                             guard lastRequest == asked, phase == .thinking else { return }   // stopped, or on to something else
                             finish(text, (done + [PhoneLink.shared.language.own("Okay, I didn't do it.")]).joined(separator: " "))
@@ -448,14 +460,21 @@ final class Session: ObservableObject {
     private(set) var confirmsTask = false
 
     /// `takesYes`: true if only a yes will do, false if it may go ahead by itself, whoever asked. `spoken`: the question as it is said, if not "Should I go ahead?" and the description.
-    func confirm(_ description: String, seconds: Double, takesYes: Bool? = nil, asTask: Bool = false, spoken: String? = nil) async -> Bool {
+    /// `kinds`: what it is, so that the user's own choice in Settings › Confirmations counts.
+    func confirm(_ description: String, kinds: Set<ConfirmKind> = [], seconds: Double, takesYes: Bool? = nil, asTask: Bool = false, spoken: String? = nil) async -> Bool {
+        let settings = AppSettings.shared, level = kinds.isEmpty ? .countdown : settings.confirmLevel(for: kinds)
         if takesYes == nil, TaskScheduler.shared.isActing, await TaskScheduler.shared.isCovered(description) { return true }   // agreed to when it was scheduled
+        let mustAskFar = settings.confirmsAway || isPhoneLocked, isFar = phoneAsked || PhoneLink.shared.origin != nil || Away.isUserGone()
+        // A task that has one agreed message may send no other, whatever is chosen.
+        if takesYes == nil, level == .never, TaskScheduler.shared.isActing ? !TaskScheduler.shared.hasMessage : !(isFar && mustAskFar) { return true }
         if takesYes == nil, TaskScheduler.shared.isActing, !isTalkedTo() { return false }   // nobody has woken it, so it doesn't start asking
         resolveConfirm(false)   // only one at a time
         confirmsTask = asTask
         let isTask = TaskScheduler.shared.isActing
-        let needsYes = takesYes ?? (isTask || phoneAsked || PhoneLink.shared.origin != nil) || Away.isUserGone(), seconds = !needsYes ? seconds : isTask ? TaskScheduler.confirmSeconds : PhoneLink.confirmSeconds
+        let isUnseen = Away.isUserGone() && settings.confirmsAway
+        let needsYes = takesYes ?? (isTask || level == .ask || isFar && mustAskFar) || isUnseen, seconds = !needsYes ? seconds : isTask ? TaskScheduler.confirmSeconds : PhoneLink.confirmSeconds
         (confirmLimit, confirmNeedsYes, confirmID, confirmAsked) = (seconds, needsYes, UUID(), Date())
+        (confirmsStrictly, isReadingAnswer) = (kinds.contains(where: \.isStrict), false)
         phase = .confirming(description)
         confirmRemaining = seconds
         if needsYes { Speaker.shared.say(spoken ?? "\(Language.of(description, expecting: PhoneLink.shared.language).own("Should I go ahead?")) \(description)") }
@@ -466,18 +485,55 @@ final class Session: ObservableObject {
             while let self, self.confirmRemaining > 0 {
                 try? await Task.sleep(for: .milliseconds(100))
                 if Task.isCancelled { return }
-                self.confirmRemaining = max(0, self.confirmRemaining - 0.1)
+                if !self.isReadingAnswer { self.confirmRemaining = max(0, self.confirmRemaining - 0.1) }
             }
-            self?.resolveConfirm(!needsYes && !Away.isUserGone())
+            self?.resolveConfirm(!needsYes && !(Away.isUserGone() && AppSettings.shared.confirmsAway))
         }
         return await withCheckedContinuation { confirmContinuation = $0 }
+    }
+
+    /// Only a plain yes counts for what waits, see `ConfirmKind.isStrict`.
+    private(set) var confirmsStrictly = false
+    /// Claude is being asked what the user meant. Nothing counts down meanwhile.
+    @Published private(set) var isReadingAnswer = false
+
+    /// What somebody says while a step waits. True if that was only an answer, false if there is a request in it (then the step is off), nil if it takes longer to tell.
+    func settles(_ text: String) -> Bool? {
+        guard confirmID != nil, !asksToStop(text) else { return false }
+        if keepComment(text) { return true }   // "too long" is neither
+        if confirmsTask {
+            let answer = TaskAnswer.read(text)
+            if answer == .yes, !confirmsStrictly || ConfirmAnswer.quick(text, isStrict: true) == .yes { return settle(.yes) }
+            if answer == .no || answer == .change { return settle(answer == .no ? .no : .change) }
+        }
+        return ConfirmAnswer.quick(text, isStrict: confirmsStrictly).map(settle)
+    }
+
+    /// The same for what isn't plain. The step may be over by then, and what was said with it.
+    func settlesOnceUnderstood(_ text: String) async -> Bool {
+        guard let id = confirmID, case .confirming(let step) = phase else { return false }
+        isReadingAnswer = true
+        let answer = await ConfirmAnswer.read(text, about: step, isStrict: confirmsStrictly)
+        guard confirmID == id else { return answer != .change }
+        isReadingAnswer = false
+        return settle(answer)
+    }
+
+    private func settle(_ answer: ConfirmAnswer) -> Bool {
+        switch answer {
+        case .yes: resolveConfirm(true)
+        case .no: resolveConfirm(false)
+        case .change: resolveConfirm(false); return false
+        case .unclear: if confirmNeedsYes { Speaker.shared.say(PhoneLink.shared.language.own(TaskScheduler.unclear)) }   // a countdown just goes on
+        }
+        return true
     }
 
     func resolveConfirm(_ approved: Bool) {
         confirmTask?.cancel()
         Hotkey.shared.setTabCaptured(false)
         guard let c = confirmContinuation else { return }
-        (confirmContinuation, confirmID) = (nil, nil)
+        (confirmContinuation, confirmID, isReadingAnswer) = (nil, nil, false)
         PhoneLink.shared.questionIsOver()
         phase = approved ? .acting("Continuing") : .thinking
         c.resume(returning: approved)

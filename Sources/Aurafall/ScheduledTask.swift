@@ -241,10 +241,10 @@ enum TaskAnswer: Equatable {
         return answer == .yes && isQuestion(text) ? .change : answer
     }
 
-    private static func isQuestion(_ text: String) -> Bool {
+    static func isQuestion(_ text: String) -> Bool {
         let said = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return said.hasSuffix("?") || said.hasSuffix("？") || said.last(where: { !$0.isPunctuation }) == "吗"
-            || said.range(of: #"^(?:are|is|will|does|can|could|would|should|how|why|when|which|where|who)\b"#, options: .regularExpression) != nil   // heard without punctuation
+            || said.range(of: #"^(?:are|is|will|does|can|could|would|should|how|why|when|which|where|who)\b(?!['’])"#, options: .regularExpression) != nil   // heard without punctuation; "can't hurt" asks nothing
     }
 
     @MainActor private static func meaning(of text: String) -> TaskAnswer {

@@ -35,6 +35,40 @@ class MacTest {
 
     @After fun tearDown() = server.stop(0)
 
+    @Test fun `a wake signal contains no recording and an expired stream falls back once`() = runBlocking {
+        serve {
+            when (it.requestURI.path) {
+                "/v1/called" -> it.answer(200, """{"status":"mac"}""")
+                "/v1/audio" -> it.sendResponseHeaders(204, -1)
+                else -> if (it.requestHeaders.containsKey("X-Offset")) it.answer(409, """{"error":"Missing"}""")
+                        else it.answer(200, """{"status":"accepted"}""")
+            }
+        }
+        assertEquals(Call.MAC, mac.called())
+        assertEquals("0", requests.single().requestHeaders.getFirst("Content-Length"))
+        val live = LiveAudio(this, mac, Request.AUTO)
+        val end = EndOfSpeech(20.0, warmUp = 0)
+        val frame = ByteArray(FRAME_SAMPLES * 2)
+        repeat(8) {
+            end.hear(800.0)
+            live.write(frame, end)
+        }
+        withTimeout(3000) { while (synchronized(requests) { requests.size } < 2) delay(10) }
+        assertEquals("/v1/audio", requests.last().requestURI.path)
+        repeat(EndOfSpeech.PAUSE_MS / FRAME_MS) {
+            end.hear(20.0)
+            live.write(frame, end)
+            delay(10)
+        }
+        val request = live.finish(ByteArray(28 * frame.size), null, ByItself(null, true))
+        assertEquals(14 * frame.size, request.uploaded)
+        assertEquals("accepted", mac.say(request, 2000).status)
+        val final = requests.takeLast(2)
+        assertEquals(listOf("audio/x-jarvis-pcm", "audio/wav"), final.map { it.requestHeaders.getFirst("Content-Type") })
+        assertTrue(final.all { it.requestHeaders.getFirst("X-Locked") == "1" })
+        assertTrue(requests.drop(1).all { it.requestHeaders.getFirst("X-Request-ID") == request.id })
+    }
+
     @Test fun `tries again with the same id until the Mac answers`() = runBlocking {
         serve { if (requests.size < 3) it.close() else it.answer(200, """{"status":"accepted","heard":"open chrome"}""") }
         val request = Request.typed("open chrome")

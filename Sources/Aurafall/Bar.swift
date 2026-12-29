@@ -572,7 +572,7 @@ struct ConfirmCard: View {
                 .frame(width: 22, height: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.confirmsTask ? description : "About to: \(description)").font(.system(size: 12, weight: .semibold))
-                    Text(session.confirmsTask ? "Say “yes”, or click Continue" : session.confirmNeedsYes ? (PhoneLink.shared.origin == nil ? "Waiting for your yes" : "Waiting for a yes, here or on the phone") : "Continuing automatically · Tab to do it now").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(session.isReadingAnswer ? "One moment…" : session.confirmsTask && session.confirmNeedsYes ? "Say “yes”, or click Continue" : session.confirmNeedsYes ? (PhoneLink.shared.origin == nil ? "Waiting for your yes" : "Waiting for a yes, here or on the phone") : "Continuing automatically · Tab to do it now").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
             HStack {

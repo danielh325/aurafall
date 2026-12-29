@@ -6,7 +6,7 @@ import os
 final class TaskScheduler: ObservableObject {
     static let shared = TaskScheduler()
     /// How long a step nobody agreed to beforehand waits for a yes. Without one it isn't done.
-    static let confirmSeconds: Double = 600
+    static let confirmSeconds: Double = 120
     nonisolated static let unclear = "Please say yes or no."
     static let maxWaiting = 20, keptOver = 20, handsOff: TimeInterval = 3
     private static let key = "scheduledTasks", tick: Duration = .seconds(2)
@@ -52,7 +52,8 @@ final class TaskScheduler: ObservableObject {
         var pause: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     }
     var hands = Hands()
-    struct Typed { var text: String, app: String, title: String, isNewChat = false }
+    /// `site`: the website in front in a browser, and `header`: what stands over the chat there, as its title rarely names the chat.
+    struct Typed { var text: String, app: String, title: String, isNewChat = false, site: String? = nil, header: [String] = [] }
 
     private let defaults: UserDefaults
     private var loop: Task<Void, Never>?
@@ -358,22 +359,27 @@ final class TaskScheduler: ObservableObject {
     func mismatch(in app: String?) async -> String? {
         guard let acting, let message = tasks.first(where: { $0.id == acting.id })?.message else { return nil }
         guard let typed = await hands.typed() else { return app.map { Self.isApp($0, message.app) } == true ? "the message field couldn't be read. Click into it, type the words and try again" : nil }
-        guard Self.isApp(typed.app, message.app) else { return nil }
-        let hasWords = Self.isSame(typed.text, message.text), isThere = message.isForNewChat ? typed.isNewChat : Self.isChat(message.chat, in: typed.title)
+        let isSite = Self.isOnSite(typed, of: message)
+        guard isSite || Self.isApp(typed.app, message.app) else { return nil }
+        let hasWords = Self.isSame(typed.text, message.text)
+        let isThere = message.isForNewChat ? typed.isNewChat : Self.isChat(message.chat, in: typed.title) || isSite && typed.header.contains { Self.isName($0, message.chat) }
         // Never what was written or where.
         Self.log.notice("message: sent before \(acting.messageSent), words match \(hasWords), chat matches \(isThere), new chat \(message.isForNewChat)")
         if acting.messageSent { return "that message has been sent already, and it was agreed to once" }
         if !hasWords { return "the field doesn't have exactly the agreed words in it. If something was in it before you typed, that is the user's own draft: take out only your words and don't send. Otherwise empty it, type them and try again" }
+        if !isThere, isSite { return nil }   // not every page can be read, so the user is asked
         if !isThere { return message.isForNewChat ? "the open chat isn't an empty one. Open a new chat first" : "the open chat isn't “\(message.chat)”. Open that one first" }
         self.acting = (acting.id, true, true)
         return ""
     }
 
+    var hasMessage: Bool { acting.flatMap { now in tasks.first { $0.id == now.id } }?.message != nil }
+
     /// Whether the title is that of this very chat, and not of one that only has its name in it: "Sales report" isn't "Sales".
-    /// Beside the name, apps put their own, the workspace, the number of new messages or, in Slack, what kind of chat it is.
+    /// Beside the name, apps put their own, the workspace, the number of new messages, # or @ or, in Slack, what kind of chat it is.
     nonisolated static func isChat(_ name: String, in title: String) -> Bool {
         let name = NSRegularExpression.escapedPattern(for: name.trimmingCharacters(in: .whitespacesAndNewlines))
-        let before = #"(?:^\s*(?:\(\d+\)\s*)?[*!#\s]*|\s[-–—|]\s+#?)"#, after = #"(?=\s*$|\s+[-–—|]\s|\s+\(\d+\)|\s+\([^()]+\)\s.*Slack\s*$)"#
+        let before = #"(?:^\s*(?:\(\d+\)\s*)?[*!#@\s]*|\s[-–—|]\s+[#@]?)"#, after = #"(?=\s*$|\s+[-–—|]\s|\s+\(\d+\)|\s+\([^()]+\)\s.*Slack\s*$)"#
         return !name.isEmpty && title.range(of: "(?mi)" + before + name + after, options: .regularExpression) != nil
     }
 
@@ -383,10 +389,11 @@ final class TaskScheduler: ObservableObject {
         guard let before = acting, before.mayPressReturn else { return }   // Return was pressed, or this wasn't about the message
         acting?.mayPressReturn = false
         guard early, let message = tasks.first(where: { $0.id == before.id })?.message, let typed = await hands.typed(), acting?.id == before.id else { return }
-        if Self.isApp(typed.app, message.app), Self.isSame(typed.text, message.text) { acting?.messageSent = false }
+        if Self.isOnSite(typed, of: message) || Self.isApp(typed.app, message.app), Self.isSame(typed.text, message.text) { acting?.messageSent = false }
     }
 
     private static func isSame(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .whitespacesAndNewlines) == b.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private static func isOnSite(_ typed: Typed, of message: ScheduledTask.Message) -> Bool { typed.site.map { isSite($0, message.app) } ?? false }
 
     /// For any other step that sends, buys or deletes: it was agreed to if it is part of the task as the user confirmed it.
     func isCovered(_ step: String) async -> Bool {
@@ -442,6 +449,20 @@ final class TaskScheduler: ObservableObject {
         return "Not sent: the user agreed to exactly “\(message.text)” for the chat “\(message.chat)” in Orca, once. If that can't be done, reply that it wasn't done and why."
     }
 
+    /// "Instagram" is instagram.com, and no other address with that word in it.
+    static func isSite(_ host: String, _ wanted: String) -> Bool {
+        let host = host.lowercased(), name = wanted.lowercased().filter { $0.isLetter || $0.isNumber }
+        let known = ["gmail": "mail.google.com", "x": "x.com", "twitter": "x.com", "messenger": "messenger.com", "facebookmessenger": "messenger.com", "googlechat": "chat.google.com", "outlook": "outlook.live.com", "claude": "claude.ai", "telegram": "web.telegram.org"]
+        guard let site = known[name] ?? (name.isEmpty ? nil : "\(name).com") else { return false }
+        return host == site || host.hasSuffix(".\(site)")
+    }
+    /// The page may leave out emoji, or say them in words of its own. Nothing else may differ.
+    static func isName(_ shown: String, _ chat: String) -> Bool {
+        func letters(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let name = letters(chat)
+        return name.isEmpty ? shown.trimmingCharacters(in: .whitespaces) == chat.trimmingCharacters(in: .whitespaces) : letters(shown) == name
+    }
+
     static func isApp(_ app: String, _ wanted: String) -> Bool {
         if app.caseInsensitiveCompare(wanted) == .orderedSame { return true }
         let name = NSRunningApplication.runningApplications(withBundleIdentifier: app).first?.localizedName
@@ -453,7 +474,8 @@ final class TaskScheduler: ObservableObject {
         guard let front = NSWorkspace.shared.frontmostApplication, let app = front.bundleIdentifier else { return nil }
         let last = Tools.lastTyped.flatMap { !$0.isLeft && $0.app == app ? $0.text : nil }
         guard let text = ConditionCheck.field(of: front) ?? last else { return nil }
-        return Typed(text: text, app: app, title: ConditionCheck.title(of: front), isNewChat: await ChatWatch.shared.isNewChat(in: front))
+        return Typed(text: text, app: app, title: ConditionCheck.title(of: front), isNewChat: await ChatWatch.shared.isNewChat(in: front),
+                     site: Browser(rawValue: app) == nil ? nil : ConditionCheck.site(of: front), header: Browser(rawValue: app) == nil ? [] : ConditionCheck.header(of: front))
     }
 
     // MARK: By voice and phone

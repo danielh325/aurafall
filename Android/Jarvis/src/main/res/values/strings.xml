@@ -1,16 +1,13 @@
 <resources>
     <!-- What the phone is doing. %1$s is this app's name unless noted. -->
-    <string name="status_listening">Listening with this phone\'s microphone</string>
     <string name="status_no_connection">No connection. Trying again</string>
     <string name="status_mac_not_ready">Your Mac isn\'t ready yet. Trying again</string>
-    <string name="status_sending">Sending</string>
     <string name="status_confirm">Needs your yes or no</string>
     <string name="status_question">Has a question for you</string>
     <string name="status_error">Something went wrong</string>
-    <string name="status_working">Working</string>
+    <string name="status_pending">Pending</string>
     <string name="status_looking">Looking for your Mac</string>
     <string name="status_not_open">%1$s isn\'t open on your Mac</string>
-    <string name="status_ready">Ready</string>
 
     <!-- Shown, and mostly also said aloud -->
     <string name="pair_no_answer">Your Mac didn\'t answer. Check that it is awake and online, and that %1$s is open there. If you use Tailscale, it has to be on, here and on the Mac.</string>
@@ -125,7 +122,6 @@
     <string name="steps_vivo">Battery: allow high background power use. Then switch on Autostart.</string>
     <string name="steps_huawei">App launch: turn off “Manage automatically” and switch on all three options.</string>
 
-    <string name="status_listening_headset">Listening with your headset\'s microphone</string>
     <string name="unlock_first">Unlock your phone first to say yes.</string>
     <string name="automatic">Automatic</string>
     <string name="agree_connect">Agree and connect</string>
@@ -145,20 +141,15 @@
     <string name="practice_unknown">Unclear. Try a clear yes or no.</string>
 
     <!-- “Hey Jarvis” -->
-    <string name="status_active">Listening. Say “Bye Jarvis” when you\'re done</string>
-    <string name="status_say_name">Say “Hey Jarvis”</string>
     <string name="name_title">“Hey Jarvis”</string>
     <string name="name_switch">Listen for “Hey Jarvis”</string>
     <string name="name_off">Stop listening</string>
-    <string name="name_text">Say “Hey Jarvis”. It says hi, and then listens to everything you say and sends it at each pause, until you say “Bye Jarvis” or nobody has said anything for 2 minutes. You can also tap the button to begin and to end.\n\nIf your Mac hears “Hey Jarvis” too, the Mac answers and this phone stays quiet.\n\nThe microphone stays on, also while the phone is locked. What it hears stays on this phone until it notices the name. It uses more battery. While the phone is locked, a yes has to wait until you unlock it.</string>
+    <string name="name_text">Say “Hi Jarvis” or “Hey Jarvis” to begin. Anyone can wake the phone. It checks which device should answer with a signal. If you keep talking, it skips the greeting. Say “Bye Jarvis” or tap to end.\n\nThe phone listens locally for its name, even when locked. While glowing, it streams requests to your Mac. Voice checks follow your Mac settings. Unlock the phone before approving an action. Listening uses more battery.</string>
     <string name="name_impossible">This phone can\'t listen for “Hey Jarvis”.</string>
-    <string name="mac_too_old">Update %1$s on your Mac to use “Hey Jarvis”.</string>
-    <string name="mac_no_answer">Your Mac didn\'t answer.</string>
     <string name="hint_name">Say “Hey Jarvis”, and “Bye Jarvis” when you\'re done</string>
     <string name="begin_talk">Begin talking</string>
     <string name="end_talk">End the conversation</string>
     <string name="welcome_name">Say “Hey Jarvis”, or tap the button here. Say “Bye Jarvis” or tap again when you\'re done.</string>
-    <string name="bar_listening">Listening</string>
     <string name="bar_title">Floating bar</string>
     <string name="bar_on">It shows over other apps. Tap it to begin or end, and drag it where you like.</string>
     <string name="bar_off">To see a small bar over other apps, allow this app to show over them. “Hey Jarvis” works without it too.</string>
@@ -166,7 +157,7 @@
     <string name="name_background">Keep it running</string>
     <string name="name_background_text">Phones close apps to save battery, and then “Hey Jarvis” stops. After a restart, open this app once.</string>
     <string name="tally_title">How it has worked</string>
-    <string name="tally_text">Listened for %1$d h %2$d min. Heard its name %3$d times, mistook something else for it %4$d times, and got no answer from your Mac %5$d times.</string>
+    <string name="tally_text">Listened for %1$d h %2$d min. Detected %3$d greetings. Your Mac did not answer %4$d times.</string>
     <string name="news">Results and alerts</string>
     <string name="news_locked">There is news. Unlock your phone to read it.</string>
     <string name="help_name_hold">You can also hold the button or the bar while you talk, and let go to send.</string>

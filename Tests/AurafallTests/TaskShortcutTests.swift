@@ -120,7 +120,9 @@ extension SharedAgentTests {
     @MainActor @Test func aShortcutStartsAfterOneYes() async throws {
         let session = Session.shared, scheduler = TaskScheduler.shared, store = TaskShortcuts.shared, hands = scheduler.hands, wait = PhoneLink.confirmSeconds
         AppSettings.shared.speakReplies = false
+        AppSettings.shared.confirmLevels[.shortcuts] = .ask
         defer {
+            AppSettings.shared.confirmLevels = [:]
             (scheduler.hands, PhoneLink.confirmSeconds, session.phase, session.reply, AppSettings.shared.speakReplies) = (hands, wait, .idle, nil, true)
             scheduler.tasks.forEach { scheduler.remove($0.id) }
             store.replace(with: [])
@@ -231,7 +233,8 @@ extension SharedAgentTests {
     /// The phone needs nothing new: it sends the words, and the Mac asks. A yes from a locked phone doesn't count.
     @MainActor @Test func aPhoneStartsAShortcutButNotWhileLocked() async throws {
         let scene = try await PhoneScene(), scheduler = TaskScheduler.shared, store = TaskShortcuts.shared, hands = scheduler.hands
-        defer { scheduler.hands = hands; scheduler.tasks.forEach { scheduler.remove($0.id) }; store.replace(with: []); scene.end() }
+        AppSettings.shared.confirmLevels[.shortcuts] = .ask
+        defer { AppSettings.shared.confirmLevels = [:]; scheduler.hands = hands; scheduler.tasks.forEach { scheduler.remove($0.id) }; store.replace(with: []); scene.end() }
         (scheduler.hands.holdAwake, scheduler.hands.ticks) = ({ _ in }, false)
         PhoneLink.confirmSeconds = 20
         let phone = try scene.pair()
@@ -245,6 +248,49 @@ extension SharedAgentTests {
         #expect(try await scene.say("Yes, start it.", phone.token).json["status"] as? String == "accepted")
         #expect(await AppControl.waitUntil(3) { scheduler.waiting.count == 1 })
         #expect(scheduler.waiting.first?.phone == phone.id && scheduler.waiting.first?.at != nil && scene.agent.isAtWork == false)
+    }
+}
+
+extension SharedAgentTests {
+    /// The user made it, so at first its number is enough. Not so if it costs money, or if anybody could have said it into a locked phone.
+    @MainActor @Test func aShortcutsNumberIsEnough() async throws {
+        let scene = try await PhoneScene(), scheduler = TaskScheduler.shared, store = TaskShortcuts.shared, hands = scheduler.hands, session = scene.session
+        defer { scheduler.hands = hands; scheduler.tasks.forEach { scheduler.remove($0.id) }; store.replace(with: []); scene.end() }
+        (scheduler.hands.holdAwake, scheduler.hands.ticks) = ({ _ in }, false)
+        PhoneLink.confirmSeconds = 20
+        AppSettings.shared.speakReplies = false
+        let phone = try scene.pair()
+        try store.save(TaskShortcut(number: 42, when: .at(hour: 23, minute: 59), action: "Turn on Do Not Disturb", giveUpMinutes: 30))
+        try store.save(TaskShortcut(number: 43, when: .at(hour: 23, minute: 59), action: "Order a pizza from Luigi's", giveUpMinutes: 30))
+        func clear() { scheduler.tasks.forEach { scheduler.remove($0.id) }; session.stop(); (session.phase, session.reply) = (.idle, nil) }
+
+        session.submit("42")
+        #expect(await AppControl.waitUntil(3) { scheduler.waiting.count == 1 } && session.confirmID == nil)
+        clear()
+        #expect(try await scene.say("42", phone.token).json["status"] as? String == "accepted")
+        #expect(await AppControl.waitUntil(3) { scheduler.waiting.count == 1 } && session.confirmID == nil)
+        clear()
+        _ = try await scene.ask("POST", "/v1/say", phone.token, ["X-Request-ID": UUID().uuidString, "X-Locked": "1"], try JSONSerialization.data(withJSONObject: ["text": "42"]))
+        #expect(await AppControl.waitUntil(3) { session.confirmID != nil } && scheduler.tasks.isEmpty)
+        clear()
+        session.submit("43")
+        #expect(await AppControl.waitUntil(3) { session.confirmID != nil && session.confirmsStrictly } && scheduler.tasks.isEmpty)
+        session.submit("Okay.")
+        #expect(session.confirmID != nil)
+        session.submit("Yes, start it.")
+        #expect(await AppControl.waitUntil(3) { scheduler.waiting.count == 1 })
+        clear()
+
+        // Whatever is chosen, what comes through a locked phone waits for its owner.
+        (AppSettings.shared.confirmLevels, AppSettings.shared.confirmsAway) = ([.sending: .never], false)
+        defer { (AppSettings.shared.confirmLevels, AppSettings.shared.confirmsAway) = ([:], true) }
+        for isLocked in [false, true] {
+            _ = try await scene.ask("POST", "/v1/say", phone.token, ["X-Request-ID": UUID().uuidString, "X-Locked": isLocked ? "1" : ""], try JSONSerialization.data(withJSONObject: ["text": "tell Sam I'm late"]))
+            let answer = Task { await session.confirm("Send “I'm late” to Sam", kinds: [.sending], seconds: 0.1) }
+            if isLocked { #expect(await AppControl.waitUntil(3) { session.confirmID != nil } && session.confirmNeedsYes); session.resolveConfirm(false) }
+            #expect(await answer.value == !isLocked)
+            clear()
+        }
     }
 }
 
