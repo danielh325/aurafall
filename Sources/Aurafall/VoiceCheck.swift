@@ -62,9 +62,9 @@ final class VoiceCheck: ObservableObject {
     /// Everyone whose voice was recorded, the owner first.
     private var names: [String?] { profiles.map(\.guest).reduce(into: [nil]) { if !$0.contains($1) { $0.append($1) } } }
     var guests: [String] { names.compactMap(\.self) }
-    /// Those who count now, with how they sound through each microphone.
+    /// Those who count now, with how they sound through each microphone. Guests don't once the owner has left the Mac.
     var people: [(guest: String?, profiles: [Profile])] {
-        names.filter { $0 == nil || AppSettings.shared.alsoGuests }.map { name in (name, profiles.filter { $0.guest == name }) }
+        names.filter { $0 == nil || AppSettings.shared.alsoGuests && !Away.isUserGone() }.map { name in (name, profiles.filter { $0.guest == name }) }
     }
 
     var listensTo: String {
@@ -129,7 +129,7 @@ final class VoiceCheck: ObservableObject {
     func verdict(_ samples: [Float]) async -> Verdict { isOn ? await judge(samples) : .off }
     /// The same, also while everyone counts.
     func judge(_ samples: [Float]) async -> Verdict {
-        guard await load() else { return .off }
+        guard await load() else { return cannotTell }
         let speech = Self.stretches(in: samples).flatMap { samples[$0] }
         guard !speech.isEmpty else { return .unsure }
         do {
@@ -137,9 +137,11 @@ final class VoiceCheck: ObservableObject {
             return each.first(where: \.isObeyed) ?? (each.contains(.unsure) ? .unsure : .someoneElse)
         } catch {
             NSLog("Aurafall voice check: \(error)")
-            return .off
+            return cannotTell
         }
     }
+    /// If the model doesn't work, everyone counts, but not at a Mac that its owner has left.
+    private var cannotTell: Verdict { Away.isUserGone() ? .someoneElse : .off }
 
     /// Whether somebody who counts may be talking in it while others do: then it sounds like them, but less than usual.
     func mayBeMixed(_ samples: [Float]) async -> Bool {

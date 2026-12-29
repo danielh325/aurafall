@@ -27,10 +27,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private var maySpeak: Bool {
-        AppSettings.shared.speakReplies && !Away.isUserGone() && !(Session.shared.micOn && !Session.shared.input.isEmpty)   // never talk over the user
+        AppSettings.shared.speakReplies && isSomeoneHere && !(Session.shared.micOn && !Session.shared.input.isEmpty)   // never talk over the user
     }
 
-    var answersToItsName: Bool { AppSettings.shared.greetsBack && AppSettings.shared.speakReplies && !Away.isUserGone() }
+    private var isSomeoneHere: Bool { !Away.isUserGone() || Voice.shared.isCalledWhileGone }
+
+    var answersToItsName: Bool { AppSettings.shared.greetsBack && AppSettings.shared.speakReplies && isSomeoneHere }
 
     /// Answers to its name, so that whoever said it knows it is listening.
     func greet() {

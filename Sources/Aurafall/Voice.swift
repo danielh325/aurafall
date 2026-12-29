@@ -97,7 +97,7 @@ final class Voice {
 
     func openMicrophone(forName: Bool = false) throws {
         closeMicrophone()
-        isForName = forName
+        (isForName, openedClosed) = (forName, AwayCalls.lidClosed())
         Microphone.savePower(forName)
         Microphone.letMacSleep(forName && Self.mayMacSleep())
         let engine = AVAudioEngine()   // a used one keeps the last device's format, which crashes with another device
@@ -116,6 +116,9 @@ final class Voice {
             Task { @MainActor in await Voice.shared.reopenMicrophone() }
         }
     }
+
+    /// Whether the lid was closed then: that decides which microphone waits for its name.
+    private var openedClosed = false
 
     private func closeMicrophone() {
         if let deviceChange { NotificationCenter.default.removeObserver(deviceChange) }
@@ -251,7 +254,7 @@ final class Voice {
             await makePartials()?.cancel()   // the first one takes a second or two, which "Hi Jarvis" shouldn't
             // Sleep, or having no microphone for a while, ends the recording without a word.
             while !Task.isCancelled {
-                if engine?.isRunning != true || isForName && Microphone.isShutIn() { openForName() }
+                if engine?.isRunning != true || isForName && (AwayCalls.lidClosed() != openedClosed || Microphone.isShutIn()) { openForName() }
                 if isForName { Microphone.letMacSleep(Self.mayMacSleep()) }
                 try? await Task.sleep(for: .seconds(5), tolerance: .seconds(1))
             }
@@ -265,8 +268,15 @@ final class Voice {
         do { try openMicrophone(forName: true) } catch { NSLog("Aurafall voice: can't wait for its name: \(error)") }
     }
 
-    /// On battery the Mac sleeps as if nobody listened, and then doesn't hear its name. On the charger it goes on listening.
-    static func mayMacSleep(onCharger: Bool = AwayCalls.power().charger) -> Bool { !onCharger && !Session.shared.micOn && !Session.shared.isBusy }
+    /// A sleeping Mac can't hear its name, so it stays awake for that, on battery until it is as low as chosen for Stay awake. The screen may turn off.
+    static func mayMacSleep(_ power: (percent: Int?, charger: Bool) = AwayCalls.power()) -> Bool {
+        !power.charger && (power.percent ?? 0) <= AppSettings.shared.awayBattery && !Session.shared.micOn && !Session.shared.isBusy
+    }
+
+    /// With nobody at the Mac, as with a closed lid, only the owner's own voice counts. Without one recorded, nobody's does.
+    private static func mayBeCalled() -> Bool { !LiveGuide.shared.active && (!Away.isUserGone() || VoiceCheck.shared.isOn) }
+    /// The owner has called it since they left, so they hear what it says.
+    var isCalledWhileGone = false
 
     /// Everything but the microphone itself.
     func waitForName() { tap.onVoice = { Task { @MainActor in Voice.shared.follow() } } }
@@ -287,7 +297,7 @@ final class Voice {
             let isPause = tap.quietTime >= Self.looks[1]
             guard isPause ? lookedAt != voiceEnd : Date() > nextLook else { continue }
             nextLook = Date().addingTimeInterval(Self.nameLookEvery)
-            let isLocked = Self.isScreenLocked(), mayWake = !LiveGuide.shared.active && !Away.isUserGone() && (!isLocked || Session.shared.unlocker.isOn && VoiceCheck.shared.isOn)
+            let isLocked = Self.isScreenLocked(), mayWake = Self.mayBeCalled() && (!isLocked || Session.shared.unlocker.isOn && VoiceCheck.shared.isOn)
             tap.keepLast(isLocked ? Self.unlockWindow : Self.nameWindow)
             guard isPause || !isLocked else { continue }   // there only the whole request counts
             // An in-progress read can be missing the final consonant even if
@@ -343,7 +353,7 @@ final class Voice {
                (part.start == 0 ? who : await check.verdict(Array(heard[part.start...]))).isObeyed,
                !Task.isCancelled, tap.lastLoud == voiceEnd,
                let retry = await Dictation.shared.transcribe(part.samples),
-               !Task.isCancelled, tap.lastLoud == voiceEnd, !Self.isScreenLocked(), !LiveGuide.shared.active, !Away.isUserGone() {
+               !Task.isCancelled, tap.lastLoud == voiceEnd, !Self.isScreenLocked(), Self.mayBeCalled() {
                 if Session.shared.isOpen && Self.name.isNamedGoodbye(retry) { return sayBye(retry) }
                 if Self.name.rest(of: retry) == "" {
                     tap.drop(offset + part.start)   // measure proximity from the greeting alone
@@ -407,7 +417,7 @@ final class Voice {
     /// Whether the name that a phone has just heard was said to this Mac too. Then this one answers and the phone doesn't, or everything would be done twice.
     func isCalledToo() async -> Bool {
         let asked = Date()
-        while AppSettings.shared.wakeByName, !Self.isScreenLocked(), !Away.isUserGone(), !LiveGuide.shared.active {
+        while AppSettings.shared.wakeByName, !Self.isScreenLocked(), Self.mayBeCalled() {
             if asked.timeIntervalSince(calledAt) < Self.sameCall { return true }
             // Somebody is or was just talking here, and it may still be making out what.
             guard follower != nil || tap.quietTime < Self.justSaid, Date().timeIntervalSince(asked) < Self.makingOut else { break }
@@ -428,6 +438,7 @@ final class Voice {
             return
         }
         heardItsName()
+        isCalledWhileGone = Away.isUserGone()
         let nameEnded = tap.lastLoud
         let isDone = rest.isEmpty && (tap.quietTime >= Self.looks[1] || AudioTap.hasDistantTail(tap.samplesSoFar()))
         tap.followOnlyNear(VoiceCheck.shared.isOn ? 0.1 : 0.2)   // where others are known by their voice, the owner may mumble the rest
@@ -836,6 +847,7 @@ final class Voice {
         let during = lastSaid, isCopy = if case .copy = SaidOnce.shared.hears(text, by: .mac, during: during) { true } else { false }
         if !isCopy { SaidOnce.shared.did(text, by: .mac, during: during) }
         Session.shared.leave(aloud: !isCopy)
+        isCalledWhileGone = false
     }
 
     /// "Wait", "hold on a second": said over a reply it did what it was for, and Claude would only start talking again.

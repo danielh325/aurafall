@@ -49,7 +49,7 @@ extension AwayHardware {
             listen: senses.start, stopListening: senses.stop, hold: hold.set, watchdog: watchdog.tell,
             brightness: AwayCalls.brightness, setBrightness: AwayCalls.setBrightness, cover: covers.show, standInScreen: standIn.set,
             lock: AwayCalls.lock, sleepDisplay: AwayCalls.sleepDisplay, sleepMac: AwayCalls.sleepMac,
-            handOver: { Voice.shared.stop(); PhoneLink.shared.takeOver() }, stopWork: { if !Session.shared.isFree || Agent.shared.isAtWork { Session.shared.stop() } },
+            handOver: { Voice.shared.stop(); Voice.shared.isCalledWhileGone = false; PhoneLink.shared.takeOver() }, stopWork: { if !Session.shared.isFree || Agent.shared.isAtWork { Session.shared.stop() } },
             now: { Date() }, wait: { try? await Task.sleep(for: $0) })
     }()
 }
