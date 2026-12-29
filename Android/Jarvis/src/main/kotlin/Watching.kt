@@ -197,7 +197,7 @@ private fun Controls(glass: Glass, ui: Ui, phone: Phone, onTalk: () -> Unit) {
         if (isAuto) Box(Modifier.size(52.dp)) else Box(Modifier.size(52.dp).glass(glass, CircleShape).clickable(role = Role.Button) { phone.speak(spoken.next) }.semantics { contentDescription = choose }, Alignment.Center) {
             Text(spoken.short, Modifier.clearAndSetSemantics {}, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = MaterialTheme.typography.titleMedium)
         }
-        TalkButton(ui, phone, 76, onTalk, face = Modifier.glass(glass, CircleShape, color = if (ui.isListening) MaterialTheme.colorScheme.primary else null))
+        TalkButton(ui, phone, 76, onTalk, face = Modifier.glass(glass, CircleShape, color = if (ui.glows) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Gray))
         Box(Modifier.size(52.dp)) { if (ui.canStop) RoundGlass(glass, 52, R.drawable.ic_stop, stringResource(R.string.stop_everything), phone::stop) }
     }
 }

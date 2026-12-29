@@ -36,6 +36,7 @@ class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter
     private var total = 0
     private var speech = 0
     private var quiet = 0
+    val quietMs get() = quiet
     val heardSpeech get() = speech >= MIN_SPEECH_MS
     /** The Mac takes no longer recordings. */
     val isFull get() = total >= MAX_MS
@@ -57,7 +58,7 @@ class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter
 
     companion object {
         const val MAX_MS = 60_000
-        const val PAUSE_MS = 900
+        const val PAUSE_MS = 600
         const val NOTHING_MS = 7_000
         const val MIN_SPEECH_MS = 150
         const val WARM_UP_MS = 150

@@ -53,27 +53,21 @@ class Stir {
  * Notices "Hey Jarvis" (and "Hi", "Hello") on this phone. Nothing it hears is kept or leaves the phone unless it does.
  * openWakeWord's models: sound becomes a spectrum, that becomes [FEATURES] numbers every 80 ms, and from the last 16 of those the last model says how sure it is.
  */
-class WakeWord private constructor(private val env: OrtEnvironment, private val spectrum: OrtSession, private val features: OrtSession, private val name: OrtSession) : AutoCloseable {
+class WakeWord private constructor(private val env: OrtEnvironment, private val spectrum: OrtSession, private val features: OrtSession, private val name: OrtSession, private val greetings: GreetingModel) : AutoCloseable {
     private val lately = Lately(LOOK_BACK * STEP + OVERLAP)
     private val stir = Stir()
     private var wasStirring = false
     private var bands = FloatArray(0)   // 32 for each 10 ms
     private var seen = FloatArray(0)
     val background get() = stir.background
-    /** How sure it was at the last step. */
-    var sureness = 0f; private set
-    val isCertain get() = sureness >= CERTAIN
-    /** Something close to the name, but not close enough. */
-    val isAlmost get() = sureness in ALMOST..<SURE
-
-    /** Takes the next [STEP] samples. True if they end the name. */
-    fun hear(samples: ShortArray): Boolean {
+    /** Takes the next [STEP] samples. */
+    fun hear(samples: ShortArray): Greeting? {
         lately.add(samples)
         val isStirring = stir.hear(loudness(samples, samples.size))
-        sureness = 0f
-        if (!isStirring) { wasStirring = false; return false }
+        if (!isStirring) { wasStirring = false; return null }
         if (wasStirring) return step(lately.last(STEP + OVERLAP))
         wasStirring = true
+        greetings.reset()
         // Catches up on what it skipped. Only the last few looks can have more than quiet in them, and the others would take a slow phone up to a second.
         val all = lately.last()
         bands = FloatArray(0)
@@ -81,12 +75,12 @@ class WakeWord private constructor(private val env: OrtEnvironment, private val 
         val steps = (all.size - OVERLAP) / STEP
         if (steps < LOOK_BACK) for (i in 0 until LOOKS) seen += quiet   // it has only just begun to listen
         else for (i in 0 until LOOKS - CATCH_UP) seen += quiet
-        var isName = false
+        var found: Greeting? = null
         for (i in steps - 1 downTo 0) {
             val end = all.size - i * STEP
-            isName = step(all.copyOfRange(end - STEP - OVERLAP, end), looks = i < CATCH_UP) || isName
+            found = step(all.copyOfRange(end - STEP - OVERLAP, end), looks = i < CATCH_UP) ?: found
         }
-        return isName
+        return found
     }
 
     /** What a look at a quiet room gives. */
@@ -100,16 +94,20 @@ class WakeWord private constructor(private val env: OrtEnvironment, private val 
 
     fun reset() {
         lately.clear()
+        // A voice can begin immediately after a reply. Supply the missing quiet history
+        // so the first syllable is present in the very first embedding.
+        lately.add(ShortArray(LOOK_BACK * STEP + OVERLAP))
         wasStirring = false
     }
 
-    private fun step(samples: ShortArray, looks: Boolean = true): Boolean {
-        if (samples.size < STEP + OVERLAP) return false
+    private fun step(samples: ShortArray, looks: Boolean = true): Greeting? {
+        if (samples.size < STEP + OVERLAP) return null
         bands = (bands + bands(FloatArray(samples.size) { samples[it].toFloat() })).lastOnes(FRAMES * BANDS)
-        if (!looks || bands.size < FRAMES * BANDS) return false
+        if (!looks || bands.size < FRAMES * BANDS) return null
         seen = (seen + run(features, bands, longArrayOf(1, FRAMES.toLong(), BANDS.toLong(), 1))).lastOnes(LOOKS * FEATURES)
-        if (seen.size == LOOKS * FEATURES) sureness = maxOf(sureness, run(name, seen, longArrayOf(1, LOOKS.toLong(), FEATURES.toLong()))[0])
-        return sureness >= SURE
+        if (seen.size != LOOKS * FEATURES) return null
+        val jarvis = run(name, seen, longArrayOf(1, LOOKS.toLong(), FEATURES.toLong()))[0]
+        return greetings.classify(seen, jarvis)
     }
 
     private fun FloatArray.lastOnes(count: Int) = if (size <= count) this else copyOfRange(size - count, size)
@@ -123,11 +121,6 @@ class WakeWord private constructor(private val env: OrtEnvironment, private val 
     companion object {
         const val STEP = 1_280
         const val STEP_MS = STEP * 1_000 / SAMPLE_RATE
-        /** With this, one false alarm in about two hours of people talking without a break. The Mac listens again before it does anything. */
-        private const val SURE = 0.2f
-        /** No false alarm in those five hours, but it misses many who are further away. */
-        private const val CERTAIN = 0.5f
-        private const val ALMOST = 0.05f
         private const val OVERLAP = 480
         private const val FRAMES = 76
         private const val BANDS = 32
@@ -143,7 +136,8 @@ class WakeWord private constructor(private val env: OrtEnvironment, private val 
             val (spectrum, features, name) = listOf("melspectrogram", "embedding_model", "hey_jarvis").map { file ->
                 env.createSession(context.assets.open("wake/$file.onnx").use { it.readBytes() }, options)
             }
-            WakeWord(env, spectrum, features, name).also { it.quiet }
+            val greetings = GreetingModel(context.assets.open("greetings.bin").use { it.readBytes() })
+            WakeWord(env, spectrum, features, name, greetings).also { it.quiet }
         } catch (e: OrtException) { cannot(e) } catch (e: IOException) { cannot(e) } catch (e: LinkageError) { cannot(e) }
 
         private fun cannot(e: Throwable): WakeWord? {

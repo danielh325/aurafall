@@ -1,6 +1,5 @@
 package local.aurafall.phone
 
-import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.animateContentSize
@@ -55,7 +54,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,7 +72,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -104,7 +101,6 @@ fun Aurafall(
     var showsHelp by rememberSaveable { mutableStateOf(false) }
     var isWatching by rememberSaveable { mutableStateOf(false) }
     var showsName by rememberSaveable { mutableStateOf(false) }
-    Vibration(ui)
     if (isWatching && ui.macName != null && link.isEmpty()) return Watching(ui, phone, onTalk) { isWatching = false }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.safeDrawingPadding(), Alignment.TopCenter) {
@@ -257,7 +253,7 @@ private fun Conversation(ui: Ui, phone: Phone, modifier: Modifier) = Column(
     val state = ui.state
     val reply = state?.question ?: state?.reply
     ui.notice?.let { Notice(it, ui.unsent?.let { phone::sendAgain }) }
-    if (state?.heard == null && reply == null && state?.confirm == null && ui.notice == null) {
+    if (!ui.glows && state?.heard == null && reply == null && state?.confirm == null && ui.notice == null) {
         Text(stringResource(R.string.welcome), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
         val listens by phone.listensForName.collectAsState()
         Text(stringResource(if (listens) R.string.welcome_name else R.string.welcome_text),
@@ -312,9 +308,9 @@ fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifie
     val action = stringResource(if (ui.isListening && !listens) R.string.action_send else R.string.action_talk)
     val ask by rememberUpdatedState(onAsk)
     Box(Modifier.size((size * 1.5f).dp), Alignment.Center) {
-        if (face == null || ui.isListening || ui.isActive) Box(Modifier.size((size + 8).dp).scale(loudness).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), CircleShape))
+        if (ui.glows) Box(Modifier.size((size + 8).dp).scale(loudness).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), CircleShape))
         Box(
-            Modifier.size(size.dp).then(face ?: Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+            Modifier.size(size.dp).then(face ?: Modifier.clip(CircleShape).background(if (ui.glows) MaterialTheme.colorScheme.primary else Color.Gray))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown().consume()
@@ -338,7 +334,7 @@ fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifie
             Alignment.Center,
         ) {
             Icon(painterResource(if (listens) (if (ui.isActive) R.drawable.ic_off else R.drawable.ic_mic) else if (ui.isListening) R.drawable.ic_send else R.drawable.ic_mic), null,
-                Modifier.size((size * 0.4f).dp), tint = if (face != null) Color.White else MaterialTheme.colorScheme.onPrimary)
+                Modifier.size((size * 0.4f).dp), tint = if (face != null || !ui.glows) Color.White else MaterialTheme.colorScheme.onPrimary)
         }
     }
 }
@@ -346,14 +342,6 @@ const val HOLD_MS = 350L
 
 /** Until the finger is up, also if it slides off the button. */
 private suspend fun AwaitPointerEventScope.awaitRelease() { do { val event = awaitPointerEvent(); event.changes.forEach { it.consume() } } while (event.changes.any { it.pressed }) }
-
-/** A short buzz when the microphone is really on, so the first word isn't lost. */
-@Composable
-private fun Vibration(ui: Ui) {
-    val view = LocalView.current
-    val hears = ui.isListening && ui.level > 0 && !ui.isActive
-    LaunchedEffect(hears) { if (hears) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
-}
 
 @Composable
 private fun TypeField(onSend: (String) -> Unit, modifier: Modifier) {

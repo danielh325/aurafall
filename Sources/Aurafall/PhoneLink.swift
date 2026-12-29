@@ -38,6 +38,7 @@ final class PhoneLink: ObservableObject {
 
     private var ways: AnyCancellable?
     private var speeches: [PhoneSpeech] = []
+    private let audio = PhoneAudio()
     private var answers: [String: (at: Date, work: Task<PhoneAnswer, Never>)] = [:]
     private struct Stream { let connection: PhoneConnection, phone: UUID; var last: NSDictionary?, isStuck = false }
     private var streams: [Stream] = []
@@ -155,6 +156,7 @@ final class PhoneLink: ObservableObject {
     }
 
     func close() {
+        audio.close()
         server.stop()
         ScreenWatch.shared.end()
         pulse?.cancel()
@@ -168,6 +170,7 @@ final class PhoneLink: ObservableObject {
     /// Forgets a phone, closes what it has open and ends what it had asked for.
     func remove(_ id: UUID) {
         if let device = phones.all.first(where: { $0.id == id })?.device { direct.drop(device) }
+        audio.discard(id)
         phones.remove(id)
         followers.remove(id)
         if agentAlerts.removeValue(forKey: id) != nil { agentAlertsChanged() }
@@ -187,6 +190,7 @@ final class PhoneLink: ObservableObject {
     /// What can be asked for, and how large its body may be.
     private static let routes: [String: (method: String, limit: Int)] = [
         "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/wake": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
+        "/v1/audio": ("POST", 96_000), "/v1/called": ("POST", 0),
         "/v1/agent-alert/ack": ("POST", 512),
         "/v1/events": ("GET", 0), "/v1/state": ("GET", 0), "/v1/screen": ("GET", 0), "/v1/screen/video": ("GET", 0),
     ]
@@ -263,6 +267,10 @@ final class PhoneLink: ObservableObject {
         phones.noteUse(of: phone.id)
         switch r.path {
         case "/v1/say": return await say(r, by: phone.id)
+        case "/v1/called": return .json(["status": await isCalledToo() ? "mac" : "yes"])
+        case "/v1/audio":
+            let named = isAuto(r) ? nil : language(of: r)
+            return audio.append(r, from: phone.id, language: named) { [self] in try await transcribe($0, in: named) }
         case "/v1/wake": return await wake(r)
         case "/v1/events": await follow(on: connection, phone.id); return nil
         case "/v1/state": return .json(numbered(state(for: phone.id)))
@@ -309,8 +317,12 @@ final class PhoneLink: ObservableObject {
         let key = "\(phone) \(id)"
         answers = answers.filter { Date().timeIntervalSince($0.value.at) < Self.answersKept }
         if let known = answers[key] { return await known.work.value }
+        var complete = r
+        var preview: PhoneAudio.Preview?
+        if r.headers["content-type"] == "audio/x-jarvis-pcm",
+           !audio.finish(&complete, from: phone, id: id, preview: &preview) { return PhoneAudio.missing }
         lastSaid = Date()
-        let work = Task { await run(r, by: phone) }
+        let work = Task { await run(complete, by: phone, preview: preview) }
         answers[key] = (Date(), work)
         let answer = await work.value
         if answer.status != 200 { answers[key] = nil }   // nothing was done, so trying again is fine
@@ -333,7 +345,8 @@ final class PhoneLink: ObservableObject {
     private static var names: [WakeName] { [WakeName(AppSettings.shared.wakeName), WakeName(WakeName.standard)] }
     var isCalledToo: () async -> Bool = { await Voice.shared.isCalledToo() }
 
-    private func run(_ r: HTTPRequest, by phone: UUID) async -> PhoneAnswer {
+    private func run(_ r: HTTPRequest, by phone: UUID, preview: PhoneAudio.Preview?) async -> PhoneAnswer {
+        defer { preview?.text.cancel() }
         let said: String, came = Date(), isByItself = r.headers["x-by-itself"] != nil
         var during: ClosedRange<Date>?   // when it was said, if the phone knows
         var language = language(of: r)
@@ -350,7 +363,13 @@ final class PhoneLink: ObservableObject {
             if named?.isChinese == true, let problem = await chineseProblem() { return .error(503, problem) }
             let who: VoiceCheck.Verdict
             do {
-                let heard = try await words(samples) { [self] in try await transcribe($0, in: named) }   // only from the voices that count, so nobody else decides on the language
+                // Always run the voice check on the complete request. A filtered speaker, a
+                // changed language or another word after a pause needs a fresh transcript.
+                let heard = try await words(samples) { [self] speech in
+                    if let preview, preview.language == named, preview.samples == speech,
+                       let text = try? await preview.text.value { return text }
+                    return try await transcribe(speech, in: named)
+                }
                 var text = heard.text ?? ""
                 // "Hey Jarvis" in the middle of Mandarin becomes some other word, so then what comes after it is heard on its own.
                 if let end = r.headers["x-name-ends"].flatMap(Int.init).map({ min(max($0, 0) * 16, samples.count) }), end > 0, text.unicodeScalars.contains(where: \.properties.isIdeographic),

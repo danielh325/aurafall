@@ -45,16 +45,21 @@ class WakeWordTest {
         }
     }
 
-    @Test fun `shows what it listens for, unless there is something more important`() {
-        fun shown(ui: Ui) = ui.status(Texts.english)
-        val waiting = Ui("Mac", isConnected = true, waitsForName = true, state = MacState(1, "idle", label = "Ready"))
-        assertEquals("Say “Hey Jarvis”", shown(waiting))
-        assertEquals("Listening. Say “Bye Jarvis” when you're done", shown(waiting.copy(waitsForName = false, isActive = true)))
-        assertEquals("Mac 已锁定", shown(waiting.copy(state = MacState(1, "idle", label = "Mac 已锁定"))))
-        assertEquals("Looking for your Mac", shown(waiting.copy(isConnected = false)))
-        assertEquals("Opening Chrome", shown(waiting.copy(isActive = true, state = MacState(1, "acting", label = "Opening Chrome"))))
-        assertEquals("Listening with this phone's microphone", shown(waiting.copy(isActive = true, isListening = true)))
-        assertEquals("Ready", shown(waiting.copy(waitsForName = false)))
+    @Test fun `only a pending request or an actionable problem needs text`() {
+        val idle = Ui("Mac", isConnected = true, waitsForName = true)
+        assertEquals(false, idle.glows)
+        assertEquals("", idle.status(Texts.english))
+        val active = idle.copy(isActive = true)
+        assertTrue(active.glows)
+        assertEquals("", active.status(Texts.english))
+        assertEquals("", active.copy(isListening = true).status(Texts.english))
+        assertEquals("Looking for your Mac", idle.copy(isConnected = false).status(Texts.english))
+        for (phase in listOf("thinking", "acting")) {
+            val working = active.copy(state = MacState(1, phase, label = "Opening Chrome"))
+            assertEquals("Pending", working.status(Texts.english))
+            assertTrue(working.glows)
+        }
+        assertEquals("Pending", active.copy(isWaiting = true).status(Texts.english))
     }
 
     @Test fun `a short word in a conversation is enough, a click isn't`() {
