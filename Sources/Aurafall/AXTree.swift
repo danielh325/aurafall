@@ -13,6 +13,9 @@ enum AX {
     /// Per-call timeout so one hung app cannot stall a whole tree walk.
     static let messagingTimeout: Float = 0.1
 
+    /// For all that has no limit of its own. The one of an app doesn't hold for what is in it, and macOS itself would wait 6 seconds, with the whole of Jarvis.
+    static func limitWaiting() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5) }
+
     static func app(_ pid: pid_t, timeout: Float = 1.5) -> AXUIElement {
         let el = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(el, timeout)

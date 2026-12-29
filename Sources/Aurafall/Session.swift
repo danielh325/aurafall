@@ -450,7 +450,7 @@ final class Session: ObservableObject {
     }
 
     /// Whether the user has asked for something, if only by typing, since the scheduled task under way began.
-    private var hasAskedMeanwhile = false
+    private(set) var hasAskedMeanwhile = false
     /// Whether somebody is in the middle of a conversation with it, at the Mac or on a phone.
     lazy var isTalkedTo: () -> Bool = { [unowned self] in micOn || hasAskedMeanwhile || PhoneLink.shared.isTalkedTo }
 

@@ -26,7 +26,7 @@ nonisolated struct EndOfSpeech {
 
     static let frame = 30
     static let longest = 60_000   // the Mac takes no longer recordings
-    static let pause = 1_300
+    static let pause = 900
     static let nothing = 7_000
     private static let shortestSpeech = 150
     private static let warmUp = 150

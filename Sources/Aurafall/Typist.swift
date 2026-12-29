@@ -147,10 +147,8 @@ struct Typist {
     static func look() async -> TypingBox {
         guard AXIsProcessTrusted() else { return TypingBox() }
         // Asked of the whole Mac, as panels such as Spotlight have the keyboard without being the front app.
-        let everything = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(everything, 0.25)
         let front = NSWorkspace.shared.frontmostApplication
-        var focused = AX.element(everything, kAXFocusedUIElementAttribute)
+        var focused = AX.element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
         if focused == nil, let front {
             AXTree.enableManualAccessibility(front)
             focused = AX.element(AX.app(front.processIdentifier, timeout: 0.25), kAXFocusedUIElementAttribute)

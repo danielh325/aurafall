@@ -77,9 +77,9 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
         var parts: [String]
         switch trigger {
         case .condition(let text):
-            let every = every ?? 0
-            parts = zh ? ["当：\(text)", "就：\(action)", "每 \(StayAwakeRequest.spoken(every, inChinese: true))检查一次", "最晚到：\(until)"]
-                : ["When: \(text)", "Then: \(action)", "Check: every \(every == 1 ? "minute" : StayAwakeRequest.spoken(every, inChinese: false))", "Give up: \(until)"]
+            let every = every ?? 0, look = place.map { [$0.readBack(inChinese: zh)] } ?? []
+            parts = zh ? ["当：\(text)", "就：\(action)"] + look + ["每 \(StayAwakeRequest.spoken(every, inChinese: true))检查一次", "最晚到：\(until)"]
+                : ["When: \(text)", "Then: \(action)"] + look + ["Check: every \(every == 1 ? "minute" : StayAwakeRequest.spoken(every, inChinese: false))", "Give up: \(until)"]
         case .at(let date):
             let time = Self.clock(date, now: now, inChinese: zh)
             parts = zh ? ["时间：\(time)", "做：\(action)", "如果当时不行，最晚到：\(until)"] : ["When: \(time)", "Then: \(action)", "Give up: \(until)"]

@@ -12,6 +12,7 @@ struct PairScreen: View {
     @State private var isScanning = false
     @State private var showsHelp = false
     @State private var isWrongLink = false
+    @State private var isForAndroid = false
 
     var body: some View {
         NavigationStack {
@@ -48,6 +49,7 @@ struct PairScreen: View {
             scanned = nil
         }) { ScanScreen { if scanned == nil { scanned = $0 } } }
         .alert("This Isn’t a Link from Aurafall", isPresented: $isWrongLink) {} message: { Text("The right one ends in #pair= and a code.") }
+        .alert("Couldn’t Connect", isPresented: $isForAndroid) {} message: { Text(PairingLink.forAndroid) }
     }
 
     private var buttons: some View {
@@ -58,7 +60,10 @@ struct PairScreen: View {
             .buttonStyle(.glassProminent)
             .disabled(isConnecting)
             PasteButton(payloadType: String.self) { texts in
-                Task { @MainActor in if let link = texts.lazy.compactMap({ PairingLink(in: $0) }).first { ask(link) } else { isWrongLink = true } }
+                Task { @MainActor in
+                    if let link = texts.lazy.compactMap({ PairingLink(in: $0) }).first { return ask(link) }
+                    if texts.contains(where: PairingLink.isForAndroid) { isForAndroid = true } else { isWrongLink = true }
+                }
             }
             .buttonBorderShape(.capsule)
             .tint(.gray)

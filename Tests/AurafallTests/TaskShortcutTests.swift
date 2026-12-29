@@ -41,7 +41,7 @@ private func gpt(_ number: Int = 27) -> TaskShortcut {
     let made = try TaskShortcut.read(full, number: 27, language: .en)
     #expect(made == { var same = gpt(); same.id = made.id; return same }())
     let heard = made.readBack(in: .en)
-    for part in ["Shortcut 27.", "When: my GPT usage has reset.", "Then: Send Continue in my ChatGPT chat.", "Check: every 5 minutes.", "Give up: after 2 hours.", "It sends “Continue” to “Sales report” in ChatGPT.", "stays awake"] {
+    for part in ["Shortcut 27.", "When: my GPT usage has reset.", "Then: Send Continue in my ChatGPT chat.", "Look in: ChatGPT usage.", "Check: every 5 minutes.", "Give up: after 2 hours.", "It sends “Continue” to “Sales report” in ChatGPT.", "stays awake"] {
         #expect(heard.contains(part), "\(part)")
     }
     #expect(made.readBack(in: .en, starting: true).contains("without asking again") && made.readBack(in: .zh).hasPrefix("27 号快捷任务。当：my GPT usage has reset。"))

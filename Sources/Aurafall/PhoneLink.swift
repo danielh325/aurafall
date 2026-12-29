@@ -30,7 +30,9 @@ final class PhoneLink: ObservableObject {
     var language: Language { phones.language(of: origin) }
     private var heard: String?
     /// What the phone was told last. Without `speech`, it reads the text itself.
-    private var reply: (text: String, speech: String?)? { didSet { update() } }
+    private var reply: (text: String, speech: String?)? { didSet { unseen = reply?.text; update() } }
+    /// What of that hasn't reached the phone yet, as its app is closed.
+    private var unseen: String?
 
     private static let agentAlertsKey = "pendingAgentAlerts"
     private var agentAlerts: [UUID: [AgentAlert]] = UserDefaults.app.data(forKey: PhoneLink.agentAlertsKey)
@@ -280,7 +282,9 @@ final class PhoneLink: ObservableObject {
             return audio.append(r, from: phone.id, language: named) { [self] in try await transcribe($0, in: named) }
         case "/v1/wake": return await wake(r)
         case "/v1/events": await follow(on: connection, phone.id); return nil
-        case "/v1/state": return .json(numbered(state(for: phone.id)))
+        case "/v1/state":
+            if phone.id == origin { unseen = nil }
+            return .json(numbered(state(for: phone.id)))
         case "/v1/confirm": return confirm(r.body)
         case "/v1/agent-alert/ack":
             guard let id = (Self.object(r.body)?["id"] as? String).flatMap(UUID.init(uuidString:)) else {
@@ -636,10 +640,12 @@ final class PhoneLink: ObservableObject {
             while origin == phone, !Session.shared.canAnnounceAgentAlert { try? await Task.sleep(for: .milliseconds(150)) }
             guard phones.contains(phone) else { return }
             guard origin == phone else { return AgentJobs.shared.queue(alert, for: nil) }
-            let text = alert.spoken(AgentJobs.shared.ongoing(for: phone))
+            // It only shows the last reply, so with its app closed, what it has missed goes along.
+            let missed = unseen.map { $0 + " " } ?? "", text = missed + alert.spoken(AgentJobs.shared.ongoing(for: phone))
             AgentAlert.log.notice("\(alert.tag, privacy: .public) sent to the phone as a reply")
             Session.shared.reply = text
             say(text)
+            unseen = missed + alert.text   // without what else was still running by then
         }
     }
 
@@ -751,6 +757,7 @@ final class PhoneLink: ObservableObject {
             let state = state(for: stream.phone), now = state as NSDictionary
             guard now != stream.last else { continue }
             streams[i].last = now
+            if stream.phone == origin { unseen = nil }
             guard let data = try? JSONSerialization.data(withJSONObject: numbered(state)) else { continue }
             Task {
                 await stream.connection.send(Data("event: state\ndata: ".utf8) + data + Data("\n\n".utf8))

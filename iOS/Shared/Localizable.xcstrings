@@ -826,6 +826,16 @@
         }
       }
     },
+    "This is for Android phones. On your Mac, choose “iPhone or browser” above the code." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这是给安卓手机用的。请在 Mac 上的二维码上方选择“iPhone or browser”。"
+          }
+        }
+      }
+    },
     "This Isn’t a Link from Aurafall" : {
       "localizations" : {
         "zh-Hans" : {
@@ -998,6 +1008,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mac 没有回应。请检查 iPhone 和 Mac 上的 Tailscale 都已打开，并且 Mac 上开着 Aurafall。"
+          }
+        }
+      }
+    },
+    "Your Mac heard this too, so it answers." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Mac 也听到了，由它来回答。"
           }
         }
       }

@@ -94,6 +94,31 @@ private func pieces(_ text: String) -> [String] {
     short.add("One. Two and three and four.")
     #expect(short.text == "Twelve chars One." && short.isWhole)
     #expect(Script("No end in sight", limit: 6).text == "No end")
+    // Nobody can read out an emoji by itself, and trying would make another voice begin all over again.
+    let party = Script()
+    ["Done.", "🎉", "…", "All 3 tests passed 🎉."].forEach(party.add)
+    #expect(party.text == "Done. All 3 tests passed 🎉.")
+}
+
+/// The output can change while the rest of a reply is still being made, and then nobody should hear it all again.
+@MainActor @Test func whatWasHeardIsCountedFromTheStart() async {
+    let (events, signal) = AsyncStream<Void>.makeStream(), heard = NaturalVoice.Heard()
+    var isRunning = true
+    let counting = Task { await heard.follow(events) { isRunning } }
+    signal.yield()
+    signal.yield()
+    #expect(await AppControl.waitUntil(2) { heard.count == 2 })
+    isRunning = false   // the output has changed, and now all that is left is reported as played
+    signal.yield()
+    await counting.value
+    #expect(heard.count == 2)
+
+    let (others, end) = AsyncStream<Void>.makeStream(), all = NaturalVoice.Heard()
+    all.total = 1
+    let whole = Task { await all.follow(others) { true } }
+    end.yield()
+    await whole.value
+    #expect(all.count == 1)
 }
 
 extension SharedAgentTests {
@@ -171,5 +196,13 @@ extension SharedAgentTests {
         scene.session.stop()
         try await Task.sleep(for: .milliseconds(100))
         #expect(said == ["One."])
+
+        // If the connection to Claude breaks off, that was all of it, and nobody waits for more.
+        try await ask(phone.token)
+        begin(); write("One. Two")
+        #expect(await settled(["One."]))
+        let cut = try #require(shown(phone.id).speech)
+        agent.handle(["type": "result", "is_error": true, "api_error": "no_response", "result": "API Error: No response"])
+        #expect(try await scene.ask("GET", "/v1/speech/\(cut)", phone.token).body.count == 44 + 2)
     }
 }

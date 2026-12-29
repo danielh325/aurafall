@@ -17,7 +17,7 @@ import Testing
     for text in ["已打开 Safari。", "已打开 Google Chrome 和 Visual Studio Code。", "好", "已在 Terminal 里运行 npm test，12 个测试通过。", "816"] { #expect(Language.of(text, expecting: .zh) == .zh, "\(text)") }
     for text in ["Opened Safari.", "Done.", "The channel is called 设计 and has 3 new messages."] { #expect(Language.of(text, expecting: .zh) == .en, "\(text)") }
     for text in ["Opened Safari.", "I typed 你好 into Notes.", "816", ""] { #expect(Language.of(text) == .en, "\(text)") }
-    for text in ["已打开 Safari。", "Claude: 所有测试都通过了。"] { #expect(Language.of(text) == .zh, "\(text)") }
+    for text in ["已打开 Safari。", "Claude: 所有测试都通过了。", "已打开 Google Chrome。", "VS Code 已打开。"] { #expect(Language.of(text) == .zh, "\(text)") }
     #expect(Language.zh.own("Opening Safari") == "正在打开 Safari" && Language.zh.own("Something new") == "Something new" && Language.en.own("Ready") == "Ready")
 }
 

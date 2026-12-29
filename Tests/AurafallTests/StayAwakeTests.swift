@@ -32,6 +32,7 @@ import Testing
     #expect(StayAwakeRequest(kind: .on, hasNoLimit: true).plan(over: chosen).minutes == nil)
     #expect(StayAwakeRequest(kind: .away, minutes: 180).plan(over: chosen) == .away(minutes: 180))
     #expect(StayAwakeRequest(kind: .away).plan(over: chosen) == .away(minutes: Int(AppSettings.shared.awayHours * 60)))
+    #expect(StayAwakeRequest(kind: .away, hasNoLimit: true).plan(over: chosen) == .away(minutes: nil))
     #expect(AwakeTime.clock(6130) == "1:42:10" && AwakeTime.clock(65) == "1:05" && AwakeTime.short(6130) == "1 h 43 min" && AwakeTime.short(20) == "1 min" && AwakeTime.short(7200) == "2 h")
     #expect(StayAwakeRequest.spoken(150, inChinese: false) == "2 hours and 30 minutes" && StayAwakeRequest.spoken(60, inChinese: false) == "1 hour" && StayAwakeRequest.spoken(90, inChinese: true) == "1 小时 30 分钟")
 }

@@ -92,6 +92,7 @@ private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSqu
     #expect(looks(["i'd like", "i'd like to know"], every: 3) == [false, false])
     #expect(looks(["i'd like", "i'd like to know", "i'd like to know when"], isSure: false) == [false, false, false] && looks(["no wait open the calendar"], isSure: false) == [true])
     #expect(looks(["wait"]) == [true] && looks(["no"]) == [true] && looks(["stop talking"], isStop: true) == [true])
+    #expect(looks(["等 一 下"]) == [true] && looks(["别 说 了"]) == [true] && looks(["好 的"]) == [false])
     #expect(looks(["the meeting to three no"]) == [false])   // mostly its own
     #expect(Voice.onlyAsksForQuiet("Hold on a second.") && Voice.onlyAsksForQuiet("Wait, wait.") && !Voice.onlyAsksForQuiet("No.") && !Voice.onlyAsksForQuiet("Wait, open Notes.") && !Voice.onlyAsksForQuiet(""))
 }

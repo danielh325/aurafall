@@ -23,6 +23,12 @@ enum Place: Codable, Equatable {
         case .folder(let path): (path as NSString).lastPathComponent
         }
     }
+
+    /// As the user hears it before saying yes.
+    func readBack(inChinese zh: Bool) -> String {
+        guard case .page(_, reload: true) = self else { return zh ? "查看：\(name)" : "Look in: \(name)" }
+        return zh ? "查看：\(name)，每次重新载入" : "Look in: \(name), loaded again each time"
+    }
 }
 
 struct ConditionCheck {

@@ -53,6 +53,8 @@ nonisolated enum Watched {
     private var lastReply: Line?
     /// The last request was spoken, so the reply is too, wherever the phone is.
     private var isAloud = false
+    /// iOS stopped the app since then. Whoever opens it later may not expect to hear anything, so the reply keeps to the silent switch.
+    private var hasSlept = false
     /// Why the Mac couldn't answer the last try, if it said so.
     private var macProblem: String?
 
@@ -82,10 +84,20 @@ nonisolated enum Watched {
     }
 
     private func keepRunning(_ on: Bool) {
-        if on && lease == .invalid { lease = UIApplication.shared.beginBackgroundTask { [weak self] in self?.keepRunning(false) } }
+        if on && lease == .invalid { lease = UIApplication.shared.beginBackgroundTask { [weak self] in self?.fallAsleep() } }
         if !on && lease != .invalid {
             UIApplication.shared.endBackgroundTask(lease)
             lease = .invalid
+        }
+    }
+
+    /// That's only for about half a minute. From then on the Lock Screen says that the reply takes opening the app.
+    private func fallAsleep() {
+        hasSlept = true
+        if isAloud, let activity = ui.activity { island.show(activity, isLast: true) }
+        Task {
+            try? await Task.sleep(for: .seconds(1))   // so that iOS gets to see it
+            keepRunning(false)
         }
     }
 
@@ -222,7 +234,7 @@ nonisolated enum Watched {
             $0.isConnected = true
             $0.canRepeat = lastReply != nil && lastReply?.text == new.reply && new.confirm == nil
         }
-        if let line, isExpected || !sound.othersPlay { speak(line, isExpected && isAloud ? .aloud : .discreet) }
+        if let line, isExpected || !sound.othersPlay { speak(line, isExpected && isAloud && !hasSlept ? .aloud : .discreet) }
         waitForReply()
     }
 
@@ -273,7 +285,7 @@ nonisolated enum Watched {
                 }
                 if let samples { send(Request(spoken: samples, confirm: confirm, lang: language)) } else { tell(String(localized: "I didn’t hear anything.")) }
             } catch {
-                if error is SoundBusy { ui.notice = Notice(text: String(localized: "Something else is using the sound right now.")) }
+                if !(error is CancellationError) { ui.notice = Notice(text: String(localized: "Something else is using the sound right now.")) }
             }
             talkingEnded = uptime()
             level = 0
@@ -323,6 +335,8 @@ nonisolated enum Watched {
 
     private func send(_ request: Request) {
         isAloud = request.isSpoken
+        hasSlept = false
+        if !isAloud { sound.isPrivate = false }
         ui.notice = nil
         reach { [self] in
             if request.confirm == nil || !narrator.isWaiting { narrator.sent() }
@@ -339,6 +353,9 @@ nonisolated enum Watched {
                 if request.confirm == nil { narrator.giveUp() }
                 tell(answer.status == "notYou" ? String(localized: "That didn’t sound like you, so I left it.") : String(localized: "I didn’t catch that."), aloud: isAloud)
                 if let confirm = request.confirm { askAgain(confirm, aloud: isAloud) }
+            case "mac":   // its own microphone was first, and something else has been asked for since
+                if request.confirm == nil { narrator.giveUp() }
+                ui.notice = Notice(text: String(localized: "Your Mac heard this too, so it answers."))
             default:
                 if let confirm = request.confirm { try await settle(confirm, answer.heard) } else if let line = narrator.accepted(answer.heard) { speak(line, isAloud ? .aloud : .discreet) }
             }
@@ -447,6 +464,7 @@ nonisolated enum Watched {
     /// Says the last reply once more, from the start.
     func playAgain() {
         hush()
+        sound.isPrivate = false
         if let lastReply { speak(lastReply, .aloud) }
     }
 

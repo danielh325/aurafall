@@ -35,10 +35,10 @@ struct AudioTests {
     @Test func endsAfterAPause() {
         let (verdict, time) = listen([(20, 600)] + sentence + [(20, 5000)])
         #expect(verdict == .finished)
-        #expect(4700 ... 5000 ~= time)
+        #expect(4300 ... 4600 ~= time)
     }
 
-    @Test func aShortPauseToThinkIsNotTheEnd() { #expect(listen([(20, 600), (900, 900), (20, 1000), (900, 900)]).0 == .listening) }
+    @Test func aShortPauseToThinkIsNotTheEnd() { #expect(listen([(20, 600), (900, 900), (20, 700), (900, 900)]).0 == .listening) }
 
     @Test func worksOnANoisyStreetAndWhenTalkingAtOnce() {
         #expect(listen([(250, 900), (2500, 900), (250, 90), (2500, 1500), (250, 3000)]).0 == .finished)

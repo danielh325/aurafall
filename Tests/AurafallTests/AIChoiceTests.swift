@@ -1,7 +1,27 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 import Testing
 @testable import Aurafall
+
+/// It looks every second whether something has changed, so nothing of it may stay behind.
+@MainActor @Test func theSetupGoesAwayWithItsWindow() async {
+    let window = SetupWindow(Text("Setup"))
+    weak var shown = window.contentView
+    #expect(shown != nil)
+    window.close()
+    #expect(await AppControl.waitUntil(5) { shown == nil })
+}
+
+@Test func aShortcutThatMacOSUsesItselfIsTaken() {
+    func key(_ code: Int, _ modifiers: Int, isOn: Bool = true) -> [String: Any] {
+        [kHISymbolicHotKeyCode: code, kHISymbolicHotKeyModifiers: modifiers, kHISymbolicHotKeyEnabled: isOn]
+    }
+    let keys = [key(kVK_Space, controlKey), key(kVK_Space, cmdKey | shiftKey, isOn: false), key(kVK_ANSI_A, optionKey)]
+    func taken(_ keyboards: Int) -> [ShortcutPreset] { ShortcutPreset.allCases.filter { $0.isTaken(by: keys, keyboards: keyboards) } }
+    #expect(taken(2) == [.controlSpace])
+    #expect(taken(1).isEmpty)   // with one keyboard there is none to switch to
+}
 
 @MainActor @Test func anAIIsReadyOnlyWithWhatItNeeds() {
     let deepseek = Service(address: "https://api.deepseek.com/anthropic", model: "deepseek-flash"), local = Service(address: "http://localhost:11434", model: "m")

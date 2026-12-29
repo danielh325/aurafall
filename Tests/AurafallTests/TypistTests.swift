@@ -95,10 +95,10 @@ extension SharedAgentTests {
         start.fates = [{ String($0.dropFirst(16)) }]
         #expect(try await start.typist.type(text) == .arrived && start.value == text && start.selectedAll == 1)
 
-        // Next to words of the user's own nothing is selected or replaced.
+        // Next to words of the user's own nothing is selected or replaced, so Claude has to look.
         let draft = PretendBox("Dear all, ")
         draft.fates = [{ String($0.dropFirst(16)) }]
-        #expect(try await draft.typist.type(text) == .unchecked && draft.selectedAll == 0 && draft.sent.count == 1)
+        #expect(try await draft.typist.type(text) == .doubtful && draft.selectedAll == 0 && draft.sent.count == 1)
         let more = PretendBox("Dear all, ")
         more.fates = [{ String($0.prefix(20)) }]
         #expect(try await more.typist.type(text) == .arrived && more.value == "Dear all, " + text)
@@ -125,6 +125,15 @@ extension SharedAgentTests {
         let list = PretendBox()
         list.fates = [{ _ in "1. one" }]
         #expect(try await list.typist.type("one\ntwo") != .doubtful && list.sent.count == 1)   // several lines are left alone
+        let cut = PretendBox()
+        cut.fates = [{ _ in "one" }]
+        #expect(try await cut.typist.type("one\ntwo") == .doubtful && cut.sent.count == 1)   // but it is told if a part of them is missing
+        // Some boxes make a bubble of each name, and a picture of ":tada:".
+        for (text, shown) in [("anna@example.com, ben@example.com", "ben@example.com"), ("Well done :tada:", "Well done 🎉")] {
+            let box = PretendBox()
+            box.fates = [{ _ in shown }]
+            #expect(try await box.typist.type(text) == .doubtful && box.sent == [text] && box.selectedAll == 0, "\(text)")
+        }
     }
 
     @MainActor @Test func theLogNeverHasTheText() async throws {
@@ -162,6 +171,11 @@ extension SharedAgentTests {
     #expect(state("Hello Sam", "Dear  all", "Dear Hello all") == .missing(" Sam") || state("Hello Sam", "Dear  all", "Dear Hello all") == .missing("Sam"))
     #expect(state("Hello Sam", "", "Sam") == .gaps && state("Hello Sam", "", "Bonjour") == .other && state("Hello Sam", "a draft", "") == .other)
     #expect(TypedText.added(from: "ab", to: "aXb") == "X" && TypedText.added(from: "ab", to: "cd") == nil)
+}
+
+@Test func whatABoxTurnsIntoSomethingElseIsKnown() {
+    for (typed, shown) in [("Anna, Ben", "Ben"), ("a@example.com; b@example.com", "b@example.com"), ("Well done :tada:", "Well done 🎉"), (":+1: thanks", "👍 thanks")] { #expect(TypedText.isConverted(typed, to: shown), "\(typed)") }
+    for (typed, shown) in [("Hello, Sam", "Hello"), ("Hello, Sam", ""), ("at 10:30: lunch", "at 10"), ("Dear Sam", "Dear")] { #expect(!TypedText.isConverted(typed, to: shown), "\(typed)") }
 }
 
 @MainActor @Test func pagesThatDrawTheirTextAreLeftAlone() {

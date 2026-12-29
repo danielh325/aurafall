@@ -220,7 +220,8 @@ final class AwaySenses {
     private var lidPort: IONotificationPortRef?, lidNotice: io_object_t = 0
     private var sources: [CFRunLoopSource] = [], touches: CFMachPort?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = [], timer: Timer?
-    private static let tickEvery: TimeInterval = 1   // while displays change, macOS can clear the lid switch without any event
+    /// While displays change, macOS can clear the lid switch without any event. With neither that nor a black screen, only the time and the battery matter.
+    private static func tickEvery(_ attention: Away.Attention) -> TimeInterval { attention == .time ? 10 : 1 }
     private static let lidMessage: UInt32 = 0xE003_4100   // kIOPMMessageClamshellStateChange, a macro Swift can't import
 
     func start(_ attention: Away.Attention, _ tell: @escaping (Away.Event) -> Void) -> String? {
@@ -237,7 +238,8 @@ final class AwaySenses {
         observe(workspace, NSWorkspace.didWakeNotification, .slept)
         if attention == .little { return nil }
         guard attention == .time || listenToTouches(me) else { stop(); return "Couldn't watch for touches. Allow \(AppName.current) under Accessibility in System Settings, then try again." }
-        let timer = Timer(timeInterval: Self.tickEvery, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tell?(.tick) } }
+        let timer = Timer(timeInterval: Self.tickEvery(attention), repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tell?(.tick) } }
+        timer.tolerance = timer.timeInterval / 10   // so that macOS can do it together with other things
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         return nil

@@ -87,6 +87,10 @@ nonisolated struct PairingLink: Equatable {
 
     static func address(of host: String) -> String { (isThisComputer(host) ? "http://" : "https://") + host }
 
+    /// The Mac has another code for Android phones, which find it without Tailscale.
+    static func isForAndroid(_ text: String) -> Bool { text.contains(/(aurafall|jarvis):\/\/pair\/?\?link=/) }
+    static let forAndroid: LocalizedStringResource = "This is for Android phones. On your Mac, choose “iPhone or browser” above the code."
+
     private static func isThisComputer(_ host: String) -> Bool { host.wholeMatch(of: /127\.0\.0\.1:\d{1,5}/) != nil }
 }
 

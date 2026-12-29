@@ -40,7 +40,10 @@ private let noon = Date(timeIntervalSince1970: 1_798_372_800)   // Sunday 2026-1
     let task = try ScheduledTask.read(full.merging(["message": "Continue", "message_app": "ChatGPT", "message_chat": "Sales report"]) { $1 }, language: .en, now: noon)
     #expect(task.place == .usage && task.every == 5 && task.giveUp == noon + 7200 && task.keepsAwake)
     let heard = task.readBack(now: noon)
-    for part in ["When: my GPT usage has reset.", "Then: send Continue.", "Check: every 5 minutes.", "Give up: ", "“Continue” to “Sales report” in ChatGPT without asking", "stays awake"] { #expect(heard.contains(part), "\(part)") }
+    for part in ["When: my GPT usage has reset.", "Then: send Continue.", "Look in: ChatGPT usage.", "Check: every 5 minutes.", "Give up: ", "“Continue” to “Sales report” in ChatGPT without asking", "stays awake"] { #expect(heard.contains(part), "\(part)") }
+
+    let page = try ScheduledTask.read(full.merging(["page_url": "https://example.com/status", "reload": true]) { $1 }, language: .en, now: noon)
+    #expect(page.readBack(now: noon).contains("Look in: example.com, loaded again each time."))
 
     // Changing keeps what isn't mentioned.
     let longer = try ScheduledTask.read(["give_up_minutes": 180], over: task, language: .en, now: noon)
@@ -121,7 +124,7 @@ private let noon = Date(timeIntervalSince1970: 1_798_372_800)   // Sunday 2026-1
 @MainActor @Test func peopleSayYesInTheirOwnWords() {
     for yes in ["Yes, go ahead. Establish scheduled task.", "Yes. Oh, I have to say yes.", "What? Yes.", "yes", "Yeah.", "Yep, that's right", "Sure, go ahead", "Okay, yes", "yes yes yes", "Sounds good, do it", "I said yes", "Yes please set it up", "是的，设置吧", "好的，可以", "没问题", "可以"] { #expect(TaskAnswer.read(yes) == .yes, "\(yes)") }
     for no in ["no", "No, cancel that", "nope", "Don't do it", "never mind", "stop", "不要", "算了吧", "取消"] { #expect(TaskAnswer.read(no) == .no, "\(no)") }
-    for change in ["Yes, but three hours", "yes but check every 10 minutes", "No, make it 4 hours", "Actually send it to Sam instead", "Yes, only if the tests pass", "yes until 6", "Yes, don't send it", "Open Notes and write buy milk", "可以，但是改成三小时", "等 3 小时"] { #expect(TaskAnswer.read(change) == .change, "\(change)") }
+    for change in ["Yes, but three hours", "yes but check every 10 minutes", "No, make it 4 hours", "Actually send it to Sam instead", "Yes, only if the tests pass", "yes until 6", "Yes, don't send it", "Are you sure?", "Will it do it while I'm asleep", "可以吗？", "Open Notes and write buy milk", "可以，但是改成三小时", "等 3 小时"] { #expect(TaskAnswer.read(change) == .change, "\(change)") }
     for unclear in ["Okay.", "What?", "Hmm", "", "嗯"] { #expect(TaskAnswer.read(unclear) == .unclear, "\(unclear)") }
 }
 
@@ -335,6 +338,30 @@ private let noon = Date(timeIntervalSince1970: 1_798_372_800)   // Sunday 2026-1
     #expect(orca == [false, false, true, false])
 }
 
+@Test func aChatIsKnownByItsWholeName() {
+    for title in ["Sales", "(3) Sales", "ChatGPT\nSales", "* Sales | Acme - Slack", "@sales - Discord", "#sales | Acme - Discord", "Sales (Channel) - Acme - Slack"] { #expect(TaskScheduler.isChat("Sales", in: title), "\(title)") }
+    for title in ["", "Sales report", "ChatGPT\nOld Sales", "Pre-Sales | Acme", "Sales report - Slack"] { #expect(!TaskScheduler.isChat("Sales", in: title), "\(title)") }
+}
+
+@MainActor @Test func aMessageOnAWebsiteIsSentOnceAndOnlyToTheRightChat() async throws {
+    let stage = Stage(), message = ScheduledTask.Message(text: "On my way", app: "Instagram", chat: "Sam")
+    var results: [String?] = []
+    stage.during = {
+        for (site, header) in [("example.com", ["Sam"]), ("www.instagram.com", ["Maya"]), ("www.instagram.com", ["Sam", "Active now"])] {
+            stage.typed = .init(text: message.text, app: "com.apple.Safari", title: "Messages", site: site, header: header)
+            results.append(await stage.scheduler.mismatch(in: "com.apple.Safari"))
+        }
+        await stage.scheduler.sendingEnded(early: true)   // that went wrong, and the words are still there
+        results.append(await stage.scheduler.mismatch(in: "com.apple.Safari"))
+        await stage.scheduler.sendingEnded(early: false)
+        results.append(await stage.scheduler.mismatch(in: "com.apple.Safari"))
+    }
+    _ = try await stage.add { $0.trigger = .at(stage.now + 10); $0.message = message }
+    await stage.step(after: 10)
+    #expect(results.dropLast() == [nil, nil, "", ""])   // nil: the user is asked
+    #expect(results.last??.contains("sent already") == true)
+}
+
 @MainActor @Test func aTaskCanStartRightAway() async throws {
     let stage = Stage()
     stage.isFree = false
@@ -367,7 +394,55 @@ private let noon = Date(timeIntervalSince1970: 1_798_372_800)   // Sunday 2026-1
     #expect(again.tasks.count == 2)
     again.start()
     #expect(again.tasks.first { $0.id == id }?.state == .waiting && again.tasks.first { $0.id == running }?.state == .failed)   // never done a second time
+    #expect(stage.told.map { $0.contains("was closed while doing “Open the film”") } == [true])
     stopped = true
+}
+
+/// Stopping silences everything, so without this nobody would hear of it.
+@MainActor @Test func aTaskThatTookTooLongIsNews() async throws {
+    let stage = Stage(), id = try await stage.add { $0.trigger = .at(noon + 5) }, news = TaskScheduler.tookTooLong(try #require(stage.task(id)))
+    stage.outcome = (.failed, news)
+    await stage.step(after: 5)
+    #expect(stage.told == [news] && stage.task(id)?.state == .failed)
+}
+
+@MainActor @Test func cancellingTheFormStartsNothing() async throws {
+    let stage = Stage(), task = ScheduledTask(id: 0, trigger: .condition("the download is done"), action: "Open the film", every: 5, giveUp: noon + 7200, place: .app("Safari"))
+    var isLooking = false
+    stage.scheduler.hands.look = { _ in
+        isLooking = true
+        try? await Task.sleep(for: .seconds(5))   // ends at once when cancelled
+        return .init(text: "Downloading 50%")
+    }
+    let starting = Task { try await stage.scheduler.checkAndAdd(task) }
+    #expect(await AppControl.waitUntil(3) { isLooking })
+    starting.cancel()
+    await #expect(throws: CancellationError.self) { try await starting.value }
+    #expect(stage.scheduler.tasks.isEmpty)
+}
+
+/// Otherwise what has happened since would pass for how it was before, and never be noticed.
+@MainActor @Test func changingTheRestOfATaskKeepsWhatItShowedAtFirst() async throws {
+    let stage = Stage(), id = try await stage.add()
+    (stage.now, stage.shows) = (noon + 600, "Downloaded")
+    var changed = try #require(stage.task(id))
+    changed.giveUp = noon + 9000
+    let later = try await stage.scheduler.prepared(changed)
+    #expect(later.before == "Downloading 50%" && later.made == noon && later.giveUp == noon + 9000 && stage.looks == 1)
+    changed.trigger = .condition("the upload is done")
+    #expect(try await stage.scheduler.prepared(changed).before == "Downloaded")
+}
+
+@MainActor @Test func aTaskCancelledDuringTheLookForAnotherIsLeftAlone() async throws {
+    let stage = Stage(), first = try await stage.add(), second = try await stage.add()
+    var looks = 0
+    stage.scheduler.hands.look = { _ in
+        looks += 1
+        stage.scheduler.cancel(second)
+        return .init(text: "Downloading 50%")
+    }
+    await stage.step()
+    #expect(looks == 1 && stage.asked == 1 && stage.task(first)?.state == .waiting && stage.task(second)?.state == .stopped)
 }
 
 @MainActor @Test func thereIsAnEndToWhatIsKept() async throws {

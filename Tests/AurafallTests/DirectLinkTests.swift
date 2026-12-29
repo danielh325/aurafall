@@ -162,6 +162,9 @@ extension SharedAgentTests {
         link.phones.newCode()
         let shown = try #require(link.pairingLink), parts = try #require(shown.firstMatch(of: #/^aurafall://pair\?link=(endpoint[a-z0-9]+)&code=([a-z0-9]{10})$/#))
         // iPhones and browsers can't take that way, so there is one through Tailscale too, with the same code.
+        let tailscale = PretendTailscale()
+        link.tailscale.run = { tailscale.run($0) }
+        await link.look().value
         #expect(link.tailscaleLink?.wholeMatch(of: ##/https://[^/]+/#pair=(.+)/##)?.output.1 == parts.output.2)
         let phone = try await DirectPhone(String(parts.output.1)), stranger = try await DirectPhone(String(parts.output.1))
         func pairing(_ code: String) -> Data { scene.bytes("POST", "/v1/pair", nil, ["Host": ""], Data(#"{"code":"\#(code)","name":"Pixel","platform":"android"}"#.utf8)) }

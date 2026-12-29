@@ -36,6 +36,9 @@ struct GeneralSettings: View {
                     ForEach(ShortcutPreset.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 }
                 .onChange(of: settings.shortcutRaw) { _, _ in Hotkey.shared.register(settings.shortcut) }
+                if settings.shortcut.isTaken {
+                    Text("macOS uses \(settings.shortcut.rawValue) as well, so it may not open \(AppName.current).\(ShortcutPreset.free.map { " \($0.rawValue) is free." } ?? "")").font(.caption).foregroundStyle(.secondary)
+                }
                 LoginItem()
             }
             Section("AI") {

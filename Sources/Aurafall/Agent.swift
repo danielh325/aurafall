@@ -211,6 +211,7 @@ final class Agent {
     private var timesOffline = 0
 
     private func carryOn() {
+        aloud?.script?.end()   // or its reading would wait for more, and nobody would be listened to
         turnActive = true
         timesOffline += 1
         Session.shared.phase = Self.reconnecting
@@ -911,6 +912,7 @@ final class Agent {
             headStart = nil
             recordUsage(e, seconds: Date().timeIntervalSince(turnStart))
             if told != nil, e["is_error"] as? Bool != true {   // checked, and right
+                aloud?.script?.end()
                 told = nil
                 if callsInTurn == 1, let routine { Routine.learn(routine, front: requestFront) }
                 recycleIfLarge()

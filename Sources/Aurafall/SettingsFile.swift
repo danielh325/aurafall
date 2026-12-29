@@ -157,14 +157,11 @@ enum SettingsFile {
         guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
         return number.boolValue
     }
-    /// Without characters that can't be seen, which could tell Claude something the user isn't shown. Joiners stay: emoji and some languages need them.
+    /// Without characters that can't be seen, which could tell Claude something the user isn't shown. A few stay, as emoji and some languages need them.
     static func cleaned(_ text: String) -> String {
         String(String.UnicodeScalarView(text.unicodeScalars.filter { c in
-            switch c.properties.generalCategory {
-            case .control: c == "\n" || c == "\t"
-            case .format: c == "\u{200D}" || c == "\u{200C}"
-            default: true
-            }
+            if ["\u{200C}", "\u{200D}", "\u{FE0E}", "\u{FE0F}", "\n", "\t"].contains(c) { return true }
+            return !c.properties.isDefaultIgnorableCodePoint && ![.control, .format].contains(c.properties.generalCategory)
         }))
     }
 

@@ -20,7 +20,7 @@ final class Script {
 
     /// Past the limit, it ends with a whole sentence.
     func add(_ text: String) {
-        guard !isWhole, !text.isEmpty else { return }
+        guard !isWhole, text.contains(where: { $0.isLetter || $0.isNumber }) else { return }   // Kokoro fails on an emoji by itself, and another voice would begin all over again
         let left = limit - parts.reduce(0) { $0 + $1.count }
         let fits = PhoneLink.shortened(text, to: left)
         if text.count <= left || parts.isEmpty || fits.last.map(".!?。！？".contains) == true { parts.append(fits) }

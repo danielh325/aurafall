@@ -177,7 +177,8 @@ extension SharedAgentTests {
     /// What becomes part of Claude's instructions is shown exactly as it will be saved, without anything that can't be seen.
     @MainActor @Test func instructionsAreShownInFull() throws {
         try withCleanSettings { settings, teaching, importing in
-            let hidden = "Be brief.\u{E0041}\u{E0042}\u{202E}\u{200B}\u{7}", long = String(repeating: "word ", count: 1500)
+            for shown in ["❤️‍🔥 1️⃣ ☎︎", "می‌خواهم", "a\n\tb"] { #expect(SettingsFile.cleaned(shown) == shown) }
+            let hidden = "Be brief.\u{E0041}\u{E0042}\u{202E}\u{200B}\u{7}\u{FE01}\u{E0101}\u{3164}", long = String(repeating: "word ", count: 1500)
             let found = try SettingsFile.read(file(["teach": ["guide": hidden, "answers": [["situation": 4, "wanted": "Mine\u{200B}"]]], "notes": ["customInstructions": long, "memory": String(repeating: "x", count: 4001)]]))
             #expect(found.changes.filter(\.isInstruction).map(\.title) == ["Teach answers", "What Teach learned", "Custom instructions"])
             #expect(found.changes[0].new.hasSuffix("→ Mine") && found.changes[1].new == "Be brief." && found.changes[2].new == long && found.skipped == ["Memory: not text, or too long"])

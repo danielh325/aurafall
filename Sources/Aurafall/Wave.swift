@@ -48,7 +48,8 @@ enum Wave {
         return await Task.detached(priority: .userInitiated) {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).aac")
             defer { try? FileManager.default.removeItem(at: url) }
-            guard (try? data.write(to: url, options: .completeFileProtection)) != nil, let file = try? AVAudioFile(forReading: url),
+            // Stricter, and nothing a phone says could be read while the Mac is locked, not even to unlock it.
+            guard (try? data.write(to: url, options: .completeFileProtectionUntilFirstUserAuthentication)) != nil, let file = try? AVAudioFile(forReading: url),
                   file.length > 0, Double(file.length) / file.processingFormat.sampleRate <= Double(maxSeconds) + 1,
                   let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)), (try? file.read(into: buffer)) != nil else { return nil }
             return Dictation.resample(buffer)

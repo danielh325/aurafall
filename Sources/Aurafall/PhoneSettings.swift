@@ -8,7 +8,7 @@ struct PhoneSettings: View {
     @ObservedObject private var session = Session.shared
     @State private var handoff: String?
     @State private var leaving: PairedPhone?
-    private static let recheck: Duration = .seconds(4)
+    fileprivate static let recheck: Duration = .seconds(4)
 
     var body: some View {
         Form {
@@ -160,6 +160,7 @@ private struct PairingCard: View {
             Text("Or type this code: \(Text(Self.spaced(code)).monospaced().bold())").textSelection(.enabled)
         } else {
             ConnectionRow(state: link.connection, isSecond: true)   // says what is missing
+                .task { while !Task.isCancelled { await link.look().value; try? await Task.sleep(for: PhoneSettings.recheck) } }   // the page itself only looks as long as no phone can get here at all
         }
     }
 

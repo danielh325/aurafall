@@ -68,11 +68,12 @@ struct AurafallApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var onboardingWindow: NSWindow?
+    private var onboardingWindow: SetupWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.applicationIconImage = AppIcon.image()
+        AX.limitWaiting()
         do {
             try MCPServer.shared.start()
         } catch {
@@ -91,6 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Hotkey.shared.action = { BarController.shared.toggle() }
         Hotkey.shared.tabAction = { Session.shared.resolveConfirm(true) }
+        // Whoever starts with the app gets one that works. Later it stays as they know it.
+        if !AppSettings.shared.onboarded, AppSettings.shared.shortcut.isTaken, let free = ShortcutPreset.free { AppSettings.shared.shortcutRaw = free.rawValue }
         Hotkey.shared.register(AppSettings.shared.shortcut)
 
         AppSettings.shared.expectChoiceOfAI()
@@ -147,16 +150,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showOnboarding() {
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: OnboardingView {
+        onboardingWindow = SetupWindow(OnboardingView {
             self.onboardingWindow?.close()
             self.showBarOrChoice()
-        }.environmentObject(AppSettings.shared))
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        onboardingWindow = window
+        })
+        onboardingWindow?.show()
     }
 }
