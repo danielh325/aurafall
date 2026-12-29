@@ -73,23 +73,29 @@ private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSqu
     #expect(track.samples == [1, 2, 3, 4])
     track.add([5], at: track.end + 0.5)
     #expect(track.samples.count == 8005 && track.samples.last == 5)
+    track.add([7], at: track.end - 0.015)   // the one before came late: nothing said so far is lost
+    #expect(track.samples.count == 8006 && track.samples.suffix(2) == [5, 7])
     track.forget(before: track.end - 1 / 16_000)
-    #expect(track.samples == [5])
+    #expect(track.samples == [7])
     track.add([6], at: 99)
     #expect(track.samples == [6] && track.start == 99)
+    track.add([8], at: 98)
+    #expect(track.samples == [8] && track.start == 98)
 }
 
 @MainActor @Test func theReplyItselfIsNobodyTalking() {
     let reply = ["moved", "the", "meeting", "to", "three"], start = Date()
-    /// Whether each look in turn, a third of a second apart, would stop the reply.
-    func looks(_ heard: [String], every gap: TimeInterval = 0.33, isStop: Bool = false, isSure: Bool = true) -> [Bool] {
+    /// Whether each look in turn, a third of a second apart, would stop the reply. `taking`: how long each takes.
+    func looks(_ heard: [String], every gap: TimeInterval = 0.33, taking: TimeInterval = 0, isStop: Bool = false, isSure: Bool = true) -> [Bool] {
         var interruption = TalkOver.Interruption()
-        return heard.enumerated().map { interruption.isReal($1.split(separator: " ").map(String.init), over: reply, isStop: isStop, isSure: isSure, at: start + Double($0) * gap) }
+        return heard.enumerated().map { interruption.isReal($1.split(separator: " ").map(String.init), over: reply, isStop: isStop, isSure: isSure, begun: start + Double($0) * gap, at: start + Double($0) * gap + taking) }
     }
     #expect(looks(["", "the meeting", "moved to three", "the meeting"]) == [false, false, false, false])   // its own words
     #expect(looks(["okay", "excuse me", "that's it"]) == [false, false, false])   // what is left of its sound
     #expect(looks(["i'd like", "i'd like to know", "i'd like to know when"]) == [false, true, true])
     #expect(looks(["i'd like", "i'd like to know"], every: 3) == [false, false])
+    #expect(looks(["i'd like", "i'd like to know"], every: 1.5, taking: 1.3) == [false, true])   // a slow Mac
+    #expect(looks(["what", "what about the meeting"]) == [false, true])   // about the reply itself
     #expect(looks(["i'd like", "i'd like to know", "i'd like to know when"], isSure: false) == [false, false, false] && looks(["no wait open the calendar"], isSure: false) == [true])
     #expect(looks(["wait"]) == [true] && looks(["no"]) == [true] && looks(["stop talking"], isStop: true) == [true])
     #expect(looks(["等 一 下"]) == [true] && looks(["别 说 了"]) == [true] && looks(["好 的"]) == [false])
