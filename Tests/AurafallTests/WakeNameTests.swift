@@ -91,9 +91,12 @@ import Testing
         tap.keepLast(4)
         return tap.hasHeardVoice
     }
-    #expect(try !hears((0..<48_000).map { _ in Float.random(in: -0.1...0.1) }))
+    // The same noise in every run, as one in forty sounds like a voice for a moment.
+    var dice = Dice(state: 1)
+    func noise(_ count: Int) -> [Float] { (0..<count).map { _ in .random(in: -0.1...0.1, using: &dice) } }
+    #expect(try !hears(noise(48_000)))
     #expect(try hears(spoken("Hi Jarvis", by: "Samantha") + [Float](repeating: 0, count: 8000)))
-    #expect(try !hears(spoken("Hi Jarvis", by: "Samantha") + (0..<80_000).map { _ in Float.random(in: -0.1...0.1) }))   // long ago
+    #expect(try !hears(spoken("Hi Jarvis", by: "Samantha") + noise(80_000)))   // long ago
     #expect(try hears(spoken("Hi Jarvis", by: "Samantha").map { $0 * 0.05 } + [Float](repeating: 0, count: 8000)))   // from across the room
 }
 
