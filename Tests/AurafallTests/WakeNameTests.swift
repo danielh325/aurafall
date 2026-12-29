@@ -60,9 +60,11 @@ import Testing
     let session = Session.shared, before = session.micOn
     defer { session.micOn = before }
     session.micOn = true
-    #expect(!Voice.mayMacSleep(onCharger: false))
+    let low = AppSettings.shared.awayBattery
+    #expect(!Voice.mayMacSleep((low, false)))
     session.micOn = false
-    #expect(Voice.mayMacSleep(onCharger: false) == !session.isBusy && !Voice.mayMacSleep(onCharger: true))
+    #expect(Voice.mayMacSleep((low, false)) == !session.isBusy && Voice.mayMacSleep((nil, false)) == !session.isBusy)
+    #expect(!Voice.mayMacSleep((low + 1, false)) && !Voice.mayMacSleep((low, true)), "asleep it couldn't hear its name")
 }
 
 @MainActor @Test func itSleepsUntilThereCanBeSomethingToHear() {

@@ -55,7 +55,7 @@ struct StayAwakeSettings: View {
                         }
                     }
                     Toggle("Keep running when I close the lid", isOn: $settings.awakeWithLidClosed)
-                    if settings.awakeWithLidClosed { Hint("Locks when the lid is opened. Don't put it in a bag, it can overheat.", icon: "exclamationmark.triangle") }
+                    if settings.awakeWithLidClosed { Hint("Locks when the lid is opened. Don't put it in a bag, it can overheat.", more: "Closing the lid turns off the Mac's own microphone. With AirPods or another one connected, your recorded voice can still wake it by name.", icon: "exclamationmark.triangle") }
                     Toggle("Black screen when I start", isOn: $settings.awakeBlackScreen)
                     if settings.awakeBlackScreen { Hint("Goes black at once. After \(Int(Away.startGrace)) seconds, any touch locks your Mac.", more: "You then sign in as usual, and Stay awake is over.") }
                 }

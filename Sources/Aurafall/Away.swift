@@ -10,7 +10,7 @@ import Foundation
 @MainActor
 final class Away: ObservableObject {
     static let shared = Away(.real)
-    /// Then whoever speaks at the Mac isn't the user, and nobody there can call off a countdown. (Tests replace this.)
+    /// Then whoever speaks at the Mac isn't the user, unless it is surely their voice, and nobody there can call off a countdown. (Tests replace this.)
     static var isUserGone = { ![.off, .here].contains(shared.phase) }
 
     struct Plan: Equatable {

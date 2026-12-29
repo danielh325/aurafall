@@ -174,7 +174,9 @@ struct WakeName {
 
 enum Microphone {
     /// The Mac's own microphone when the chosen one is Bluetooth: with AirPods' microphone on all day, music would sound like a phone call.
+    /// Not with the lid closed, which disconnects it.
     static func builtInInsteadOfBluetooth() -> AudioDeviceID? {
+        guard !AwayCalls.lidClosed() else { return nil }
         let bluetooth = [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE].map(Int32.init(bitPattern:))
         guard let chosen = AVCaptureDevice.default(for: .audio), bluetooth.contains(chosen.transportType) else { return nil }
         return builtIn()

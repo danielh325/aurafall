@@ -210,6 +210,10 @@ extension SharedAgentTests {
         #expect(await OwnWords().pick(from: theirs).who == .someoneElse)   // known, but only the owner counts
         AppSettings.shared.alsoGuests = true
         #expect(await OwnWords().pick(from: theirs).who == .guest("Sam") && check.listensTo == "Listening to you and Sam")
+        let isGone = Away.isUserGone
+        Away.isUserGone = { true }
+        #expect(check.people.map(\.guest) == [nil], "guests don't count at a Mac that its owner has left")
+        Away.isUserGone = isGone
         ear = OwnWords()
         (text, who) = await ear.words(in: own + tone(0.6, 0) + theirs)
         let lines = text?.split(separator: "\n").map(String.init) ?? []
@@ -394,6 +398,21 @@ extension SharedAgentTests {
         session.isOpen = true
         _ = try await say([("Bye Jarvis", silence: 1.5)], by: owner, isLocked: false)
         #expect(await AppControl.waitUntil(5) { !session.micOn && !session.isOpen })
+
+        // With the lid closed the owner has left an unlocked Mac: their voice still wakes it, and nobody else's does.
+        Away.isUserGone = { true }
+        for (speaker, wakes) in [(others[0], false), (owner, true)] {
+            session.phase = .idle
+            _ = try await say([("Hi Jarvis", silence: 1.5)], by: speaker, isLocked: false)
+            #expect(await AppControl.waitUntil(wakes ? 5 : 0) { session.micOn } == wakes, "\(speaker) with the lid closed")
+            #expect(voice.isCalledWhileGone == wakes)
+        }
+        _ = try await say([("Bye Jarvis", silence: 1.5)], by: owner, isLocked: false)
+        #expect(await AppControl.waitUntil(5) { !session.micOn && !voice.isCalledWhileGone })
+        // Nor does anybody's if it can't tell voices apart.
+        settings.onlyMyVoice = false
+        _ = try await say([("Hi Jarvis", silence: 1.5)], by: owner, isLocked: false)
+        #expect(!session.micOn)
     }
 
     @MainActor @Test func byeAfterARequestDoesItFirst() async throws {
