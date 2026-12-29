@@ -164,11 +164,11 @@ final class Voice {
         guard let reply, reply != Self.greeting, !isLookingWhoTalks else { return }   // that is over in a moment, and what is left of its sound could be a "hey"
         isLookingWhoTalks = true
         defer { isLookingWhoTalks = false }
-        let heard = await OwnWords().words(in: tap.talkOver.words())
+        let begun = Date(), heard = await OwnWords().words(in: tap.talkOver.words())
         guard let now = self.reply, now.hasPrefix(reply), Session.shared.micOn, let text = heard.text.map(HeardNames.correct) else { return }
         let isStop = Session.shared.asksToStop(text)
         let addressed = Self.name.isNamedGoodbye(text) || Self.name.rest(of: text) == ""
-        guard heard.who != .someoneElse || isStop, interruption.isReal(Self.wordsOrCharacters(text), over: Self.wordsOrCharacters(now), isStop: isStop || addressed, isSure: tap.talkOver.knowsTheRoom) else { return }
+        guard heard.who != .someoneElse || isStop, interruption.isReal(Self.wordsOrCharacters(text), over: Self.wordsOrCharacters(now), isStop: isStop || addressed, isSure: tap.talkOver.knowsTheRoom, begun: begun) else { return }
         letThemTalk()
         Speaker.shared.stop()
     }

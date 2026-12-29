@@ -5,13 +5,14 @@ final class TalkOver: @unchecked Sendable {
     /// 16 kHz sound and when it was played or heard.
     struct Track {
         private(set) var start: TimeInterval = 0, samples: [Float] = []
-        private static let inexact = 160, gone = Int(Dictation.sampleRate)   // samples
+        /// `early` still fits the canceller. After a part that came late, the next ones seem to come too early.
+        private static let inexact = 160, early = 3_200, gone = Int(Dictation.sampleRate)   // samples
         var end: TimeInterval { start + Double(samples.count) / Dictation.sampleRate }
 
         /// The clocks of two devices differ a little, and the canceller gets used to that. Moving the sound each time it would not.
         mutating func add(_ new: [Float], at time: TimeInterval) {
             let gap = samples.isEmpty ? Self.gone : Int(((time - end) * Dictation.sampleRate).rounded())
-            if gap >= Self.gone || gap < -Self.inexact { (start, samples) = (time, new) } else {
+            if gap >= Self.gone || gap < -Self.early { (start, samples) = (time, new) } else {
                 samples += [Float](repeating: 0, count: gap > Self.inexact ? gap : 0) + new
             }
         }
@@ -105,21 +106,24 @@ final class TalkOver: @unchecked Sendable {
     private static let audible: Float = 0.003
 
     /// Tells somebody's words from what is left of the reply. Speech recognition finds words in that too, but other ones each time it looks.
-    /// Measured on 36 laptops and phones that played speech for 16 s: one look would stop 10 of them for nothing, two that agree 2.
+    /// Measured on 89 laptops and phones that played speech for 16 s: one look would stop 30 of them for nothing, two that agree 7.
     struct Interruption {
-        private var before: Set<String> = [], lookedAt = Date.distantPast
+        private var before: Set<String> = [], wasTheirs = false, lookedAt = Date.distantPast   // `before`: words the reply doesn't have
         /// What people begin with when they interrupt. The leftovers hardly ever do. Chinese comes character by character.
         private static let atOnce: Set<String> = ["stop", "wait", "no", "nope", "hold", "hey", "enough", "be", "quiet", "shut", "等", "别"], still: TimeInterval = 1
 
         /// `isSure`: it knows how the reply sounds in this room. Before that, only what begins with a word like "stop" or "wait" counts.
-        mutating func isReal(_ words: [String], over reply: [String], isStop: Bool, isSure: Bool, at now: Date = Date()) -> Bool {
+        /// `begun`: when this look began. A slow Mac needs over a second for one, which says nothing about the pause between two.
+        mutating func isReal(_ words: [String], over reply: [String], isStop: Bool, isSure: Bool, begun: Date? = nil, at now: Date = Date()) -> Bool {
             let said = Set(words), new = said.subtracting(reply), isTheirs = !new.isEmpty && new.count * 2 >= said.count
             if isTheirs, isStop || Self.atOnce.contains(words[0]) { return true }
-            let isSaidStill = isTheirs && isLikely(at: now) && !before.isDisjoint(with: said)
-            (before, lookedAt) = (isTheirs && isSure ? said : [], now)
+            // People often talk about the reply ("What about the meeting on Friday?"), so one word of their own is enough if it is heard twice.
+            let isSaidStill = isRecent(at: begun ?? now) && !before.isDisjoint(with: new)
+            (before, wasTheirs, lookedAt) = (isSure ? new : [], isTheirs && isSure, now)
             return isSaidStill
         }
         /// Seen once, a moment ago.
-        func isLikely(at now: Date = Date()) -> Bool { !before.isEmpty && now.timeIntervalSince(lookedAt) < Self.still }
+        func isLikely(at now: Date = Date()) -> Bool { wasTheirs && isRecent(at: now) }
+        private func isRecent(at now: Date) -> Bool { now.timeIntervalSince(lookedAt) < Self.still }
     }
 }
