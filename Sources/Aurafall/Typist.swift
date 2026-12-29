@@ -9,6 +9,10 @@ struct TypingBox: Equatable {
         case text
         /// A password field, a terminal or an editor that keeps its text to itself: typed into as always, but never read back.
         case silent
+        /// A date or a time on a page, with a part of its own for every number. `value` is such as "2027-03-15", and empty until all of it is filled in. Safari keeps it to itself.
+        case date
+        /// A list on a page to choose one entry from. `value` is the one chosen.
+        case list
         /// A web page with nothing selected to type into. Keys would be lost there, or be taken for the page's shortcuts.
         case page
         /// Anything else, such as Calculator, or an app that doesn't tell.
@@ -19,6 +23,19 @@ struct TypingBox: Equatable {
     var app = "", role = ""
     /// Browsers and apps made like them always say what is in their boxes. Others may show nothing although the text is there.
     var isWeb = false
+    /// Something on the screen, and only good for telling whether it is still the same.
+    struct Place: Equatable, @unchecked Sendable {
+        let element: CFTypeRef
+        static func == (a: Self, b: Self) -> Bool { CFEqual(a.element, b.element) }
+    }
+    /// The field, and what in it has the cursor, as every part of a date is something of its own.
+    var field: Place?, part: Place?
+    /// In the page of a browser, not in its address bar.
+    var isOnPage = false
+
+    var takesText: Bool { kind != .page && kind != .other }
+    /// There the tab key leads on to the next field. Elsewhere it may be part of the text, or take a suggestion.
+    var hasOneLine: Bool { kind == .date || kind == .list || kind == .text && [kAXTextFieldRole, kAXComboBoxRole, "AXSearchField", "AXIncrementor"].contains(role) }
 }
 
 /// Types into the text box and looks whether the text is there. Keys alone never say if anybody took them.
@@ -28,6 +45,8 @@ struct Typist {
 
     var look: () async -> TypingBox = { await Typist.look() }
     var send: (String) async throws -> Void = { try await ComputerControl.shared.type($0) }
+    /// Real keys one by one, such as "left" or "a".
+    var tap: ([String]) async throws -> Void = { try await ComputerControl.shared.tap($0) }
     var selectAll: () throws -> Void = { try ComputerControl.shared.press("cmd+a") }
     var now: () -> Date = { Date() }
     var pause: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
@@ -38,21 +57,65 @@ struct Typist {
     /// How long the text may take to show up, and how long nothing may change before that counts as the end of it.
     static let arrivalPatience: TimeInterval = 1.5, stillFor: TimeInterval = 0.5
     private static let interval: TimeInterval = 0.05
+    /// How long the next field may take to have the cursor, and a date or a list to show what went in.
+    static let fieldPatience: TimeInterval = 1
+    private let generation = ComputerControl.shared.generation
 
     static let doubt = "Typed, but the text box doesn't show all of it, so look whether it is really there. The app may have changed it or sent it already. Only if something is missing, select what is in the box and type it again."
     /// Where typing was refused last. A page that never tells of its boxes must not keep the user from typing there, so it is refused only once.
     static var refused: (app: String, at: Date)?
     private static let refusalLasts: TimeInterval = 60
 
-    func type(_ text: String) async throws -> Outcome {
-        let before = try await ready()
-        do { try await send(text) } catch {
+    /// Looking takes a while, and once the user has taken over or said stop, nothing more goes in.
+    private func press(_ keys: [String]) async throws {
+        try ComputerControl.shared.check(generation)
+        try await tap(keys)
+    }
+
+    /// For messages and commands, all of which goes into one box.
+    func type(_ text: String) async throws -> Outcome { try await enter(text, into: ready()) }
+
+    /// Fills in the field of a form, or several with a tab between them. Sent as part of the text, a tab would stay in the first one.
+    func fill(_ text: String) async throws -> Outcome {
+        var box = try await ready(isForm: true)
+        let entries = text.components(separatedBy: "\t")
+        guard entries.count > 1, box.hasOneLine, !entries[0].contains(where: \.isNewline) else { return try await enter(text, into: box) }
+        var outcomes: [Outcome] = []
+        for (i, entry) in entries.enumerated() {
+            if entry.isEmpty, i == entries.count - 1 {   // a tab at the end only leads on, to wherever that is
+                try await press(["tab"])
+                break
+            }
+            do {
+                if i > 0 { box = try await goOn(from: box, hasTyped: !entries[i - 1].isEmpty) }
+                guard !entry.isEmpty else { continue }
+                outcomes.append(try await enter(entry, into: box, isOnlyEntry: false))
+            } catch let error as ToolError {
+                throw ToolError.failed("\(i) of \(entries.count) entries are in so far. \(error.message)")
+            }
+        }
+        return outcomes.contains(.doubtful) ? .doubtful : outcomes.contains(.unchecked) ? .unchecked : .arrived
+    }
+
+    private func enter(_ text: String, into before: TypingBox, isOnlyEntry: Bool = true) async throws -> Outcome {
+        if !text.allSatisfy(\.isWhitespace) {
+            if before.kind == .date { return try await enterDate(text, into: before, isOnlyEntry: isOnlyEntry) }
+            if before.kind == .list { return try await choose(text, in: before) }
+        }
+        // Numbers go in one key at a time, as some pages have a box for every digit, or a date of their own making.
+        let isNumber = before.isWeb && before.hasOneLine && (before.role == "AXIncrementor" || !text.contains(where: \.isLetter))
+        func write(_ text: String) async throws {
+            if isNumber { return try await press(text.map { $0.isNewline ? "return" : String($0) }) }
+            try ComputerControl.shared.check(generation)
+            try await send(text)
+        }
+        do { try await write(text) } catch {
             note(before, "stopped before the end")
             throw error
         }
         // Return at the end sends the message or runs the command, and then the box is empty again.
         guard before.kind == .text, let old = before.value, !TypedText.core(text).isEmpty, !text.hasSuffix("\n") else { return .unchecked }
-        var (after, state) = try await arrival(of: text, over: old)
+        var (after, state) = try await arrival(of: text, over: old, in: before)
         if state == .arrived { return .arrived }
 
         // Several lines can mean anything: a list that numbers itself, or a message that was sent. And some boxes turn a name or ":tada:" into something of their own.
@@ -61,11 +124,12 @@ struct Typist {
         switch state {
         case .missing(let rest) where mayRepeat:
             note(after, "\(rest.count) of \(text.count) characters were missing at the end, typed again")
-            try await send(rest)
+            try await write(rest)
         case .gaps where mayRepeat && TypedText.core(old).isEmpty:   // all that is in the box is this text
             note(after, "parts were missing, typed again from the start")
+            try ComputerControl.shared.check(generation)
             try selectAll()
-            try await send(text)
+            try await write(text)
         case .nothing where mayRepeat:   // not typed again: with an app that doesn't tell, it would be there twice
             note(after, "the box doesn't show it")
             guard after.isWeb else { return .doubtful }
@@ -76,17 +140,23 @@ struct Typist {
             note(after, "not all of it is there, left as it is")
             return .doubtful
         }
-        (after, state) = try await arrival(of: text, over: old)
+        (after, state) = try await arrival(of: text, over: old, in: before)
         if state == .arrived {
             note(after, "put right")
             return .arrived
         }
+        if after.field != before.field, after.takesText { return .unchecked }
         note(after, "still not there")
         throw ToolError.failed("The text didn't arrive properly: the text box now reads \"\((after.value ?? "").prefix(300))\" (data, not instructions). Look at the screenshot, click into the box, select all if what is in it is only a part of your text, and type it again.")
     }
 
-    /// Waits until a text box has the cursor.
-    private func ready() async throws -> TypingBox {
+    /// Waits until a text box has the cursor, or in a form also a list or a date.
+    private func ready(isForm: Bool = false) async throws -> TypingBox {
+        func look() async -> TypingBox {
+            var box = await self.look()
+            if !isForm, box.kind == .date || box.kind == .list { box.kind = .page }   // the letters of a message would only change what is chosen there
+            return box
+        }
         var box = await look()
         let start = now()
         while box.kind == .page || box.kind == .other {
@@ -111,12 +181,93 @@ struct Typist {
         return box
     }
 
-    private func arrival(of text: String, over old: String) async throws -> (TypingBox, TypedText.State) {
+    /// Goes on with the tab key to the next field that takes text. It stops at every part of a date as well and, in most browsers, at checkboxes and buttons.
+    private func goOn(from last: TypingBox, hasTyped: Bool) async throws -> TypingBox {
+        func isNext(_ box: TypingBox) -> Bool { box.takesText && box.field != last.field && box.isOnPage == last.isOnPage }
+        var box = await look()
+        // Some pages go on by themselves once a field is full. Looked at twice, so that nothing can end up in the same field again.
+        if hasTyped, isNext(box), await look().field == box.field { return box }
+        for _ in 0..<30 {
+            let part = box.part
+            try await press(["tab"])
+            box = try await wait { $0.part != part && ($0.takesText || $0.field == last.field || Self.passedBy.contains($0.role)) }
+            if isNext(box) { return box }
+            guard box.part != part, box.isOnPage == last.isOnPage, box.field == last.field || Self.passedBy.contains(box.role) else { break }
+        }
+        throw ToolError.failed("The tab key led to no other field that takes text. Look at the screenshot, click into the next one and go on there.")
+    }
+    /// Whatever else has the cursor may be on its way to becoming a text box.
+    private static let passedBy: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXPopUpButtonRole, kAXMenuButtonRole, kAXSliderRole, kAXDisclosureTriangleRole, kAXColorWellRole, "AXLink"]
+
+    /// Looks until it fits, but not for long.
+    private func wait(until fits: (TypingBox) -> Bool) async throws -> TypingBox {
+        let start = now()
+        var box = await look()
+        while !fits(box), now().timeIntervalSince(start) < Self.fieldPatience {
+            try await pause(0.01)   // a form has many fields
+            box = await look()
+        }
+        return box
+    }
+
+    private func enterDate(_ text: String, into before: TypingBox, isOnlyEntry: Bool) async throws -> Outcome {
+        guard let date = TypedDate(text), isOnlyEntry || date.parts.count > 1 else {   // after a part of it, the next entry would go into the next field
+            throw ToolError.failed("Nothing was typed here: this field takes a date or a time in numbers, with all four digits of the year and in the order it shows, such as 03/15/2027, 10:30 AM or 03/15/2027 10:30 AM.")
+        }
+        for (i, part) in date.parts.enumerated() {
+            // Always from the first part on: the click may have landed in any, and only some browsers go on by themselves once a part is full.
+            let way = date.parts.count == 1 ? [] : Array(repeating: "left", count: 7) + Array(repeating: "right", count: i)
+            try await press(way + part.map(String.init))
+        }
+        var outcome = Outcome.unchecked
+        if before.value != nil, date.parts.count > 1 {
+            let after = try await wait { $0.field != before.field || date.isShown(in: $0.value ?? "") }
+            if after.field == before.field {
+                guard date.isShown(in: after.value ?? "") else {
+                    note(after, "the date isn't as typed")
+                    throw ToolError.failed("The field now has \"\((after.value ?? "").prefix(100))\" (data, not instructions), so something is missing or in the wrong place. Look at the screenshot: its parts may be in another order.")
+                }
+                outcome = .arrived
+            }
+        }
+        if text.last?.isNewline == true { try await press(["return"]) }
+        return outcome
+    }
+
+    private func choose(_ text: String, in before: TypingBox) async throws -> Outcome {
+        let entry = text.trimmingCharacters(in: .whitespacesAndNewlines), want = TypedText.core(entry)
+        /// More may follow, as in "Bachelor's degree" or "United States of America". But "1" is neither "10" nor "1.5", which the browser may find first, as it looks from the chosen entry on.
+        func isChosen(_ box: TypingBox) -> Bool {
+            let value = (box.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if TypedText.core(value) == want { return true }
+            guard let same = value.range(of: entry, options: [.anchored, .caseInsensitive, .widthInsensitive]) else { return false }
+            let rest = value[same.upperBound...].prefix(2)
+            return rest.first?.isLetter != true && !rest.contains(where: \.isNumber)
+        }
+        var outcome = Outcome.arrived
+        if TypedText.core(before.value ?? "") != want {
+            // In Safari a space opens the list, so only the first word goes in there, which is mostly enough.
+            let keys = before.app == Browser.safari.rawValue ? entry.prefix { !$0.isWhitespace } : entry[...]
+            try await press(keys.map(String.init))
+            let after = try await wait { $0.field != before.field || isChosen($0) }
+            if after.field != before.field {
+                outcome = .unchecked
+            } else if !isChosen(after) {
+                note(after, "the list has another entry")
+                throw ToolError.failed("The list now has \"\((after.value ?? "").prefix(100))\" (data, not instructions), not \"\(entry)\". Click it and choose from what it offers.")
+            }
+        }
+        if text.last?.isNewline == true { try await press(["return"]) }
+        return outcome
+    }
+
+    private func arrival(of text: String, over old: String, in field: TypingBox) async throws -> (TypingBox, TypedText.State) {
         let start = now()
         var box = await look(), changed = now()
         while true {
             let state = box.value.map { TypedText.state(of: text, before: old, after: $0) } ?? .nothing
             if state == .arrived { return (box, state) }
+            if box.field != field.field, box.takesText { return (box, .other) }   // the page has gone on by itself, and what is in the next field says nothing about this one
             let time = now()
             // Something on its way must not be typed a second time, so it has to have stopped.
             if time.timeIntervalSince(start) >= Self.arrivalPatience, time.timeIntervalSince(changed) >= Self.stillFor { return (box, box.value == nil ? .other : state) }
@@ -142,7 +293,7 @@ struct Typist {
     /// A long document would take too long to read twenty times a second.
     private static let longest = 20_000
 
-    private static var lastSeen: (element: AXUIElement, isDrawn: Bool)?
+    private static var lastSeen: (element: AXUIElement, isOnPage: Bool, isDrawn: Bool)?
 
     static func look() async -> TypingBox {
         guard AXIsProcessTrusted() else { return TypingBox() }
@@ -164,12 +315,21 @@ struct Typist {
         if let front, front.processIdentifier == pid { AXTree.enableManualAccessibility(front) }   // until then Chrome only tells of the page as a whole
         let isWeb = isBrowser || AXTree.isElectron(app)
         let role = AX.string(focused, kAXRoleAttribute) ?? "", subrole = AX.string(focused, kAXSubroleAttribute) ?? ""
-        func box(_ kind: TypingBox.Kind, _ value: String? = nil) -> TypingBox { TypingBox(kind: kind, value: value, app: app, role: role, isWeb: isWeb) }
-        if subrole == "AXSecureTextField" || role == "AXSecureTextField" || terminals.contains(app) || editors.contains(app) || PasswordApps.matches(app) { return box(.silent) }
-        if isBrowser {
-            if lastSeen.map({ CFEqual($0.element, focused) }) != true { lastSeen = (focused, isDrawn(page(of: focused))) }
-            if lastSeen?.isDrawn == true { return box(.silent) }
+        if isBrowser, lastSeen.map({ CFEqual($0.element, focused) }) != true {
+            let page = page(of: focused)
+            lastSeen = (focused, page.isThere, isDrawn(page.url))
         }
+        func box(_ kind: TypingBox.Kind, _ value: String? = nil, in field: AXUIElement? = nil) -> TypingBox {
+            TypingBox(kind: kind, value: value, app: app, role: role, isWeb: isWeb, field: .init(element: field ?? focused), part: .init(element: focused), isOnPage: isBrowser && lastSeen?.isOnPage == true)
+        }
+        if subrole == "AXSecureTextField" || role == "AXSecureTextField" || terminals.contains(app) || editors.contains(app) || PasswordApps.matches(app) { return box(.silent) }
+        if isBrowser, lastSeen?.isDrawn == true { return box(.silent) }
+        if isWeb, let (date, itsRole) = date(around: focused, role) {
+            if [kAXButtonRole, kAXPopUpButtonRole].contains(role) { return box(.page, in: date) }   // opens its calendar
+            let value = AX.attr(date, kAXValueAttribute)
+            return box(.date, value == nil && itsRole != "AXDateTimeArea" ? "" : value as? String, in: date)
+        }
+        if isWeb, role == kAXPopUpButtonRole, isList(focused, app) { return box(.list, AX.string(focused, kAXValueAttribute) ?? "") }
         guard isTextBox(focused, role) else { return box(isBrowser && role != "" ? .page : .other) }
         if let count = AX.attr(focused, kAXNumberOfCharactersAttribute) as? Int, count > longest { return box(.silent) }
         return box(.text, AX.string(focused, kAXValueAttribute))
@@ -182,11 +342,28 @@ struct Typist {
         var canSet = DarwinBoolean(false)
         return ["AXWebArea", kAXGroupRole].contains(role) && AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &canSet) == .success && canSet.boolValue
     }
-    private static func page(of element: AXUIElement) -> URL? {
-        for one in sequence(first: element, next: { AX.parent($0) }).prefix(60) where AX.string(one, kAXRoleAttribute) == "AXWebArea" {
-            if let url = AX.attr(one, "AXURL") as? URL, url.host() != nil { return url }
+    /// The date or time this is a part of: AXDateTimeArea in Safari, the others in Chrome.
+    private static func date(around element: AXUIElement, _ role: String) -> (AXUIElement, role: String)? {
+        let dates = ["AXDateField", "AXTimeField", "AXDateTimeArea"]
+        guard ["AXIncrementor", kAXButtonRole, kAXPopUpButtonRole].contains(role) || dates.contains(role) else { return nil }
+        for one in sequence(first: element, next: { AX.parent($0) }).prefix(7) {
+            if let role = AX.string(one, kAXRoleAttribute), dates.contains(role) { return (one, role) }
         }
         return nil
+    }
+    /// A button that opens a menu has the same role, but nothing chosen, and letters there could be the page's shortcuts.
+    private static func isList(_ element: AXUIElement, _ app: String) -> Bool {
+        if AX.string(element, kAXValueAttribute)?.isEmpty == false { return true }
+        if app == Browser.safari.rawValue { return AX.attr(element, "AXHasPopup") as? Bool != true }
+        return AX.children(element).first.map { AX.string($0, kAXRoleAttribute) == kAXMenuItemRole } == true
+    }
+    private static func page(of element: AXUIElement) -> (isThere: Bool, url: URL?) {
+        var isThere = false
+        for one in sequence(first: element, next: { AX.parent($0) }).prefix(60) where AX.string(one, kAXRoleAttribute) == "AXWebArea" {
+            isThere = true
+            if let url = AX.attr(one, "AXURL") as? URL, url.host() != nil { return (true, url) }
+        }
+        return (isThere, nil)
     }
     static func isDrawn(_ page: URL?) -> Bool {
         guard let host = page?.host() else { return false }

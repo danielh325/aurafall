@@ -44,6 +44,17 @@ import Testing
 }
 
 extension SharedAgentTests {
+    /// A page can take a while until its box is there, and by then the user may have taken over.
+    @MainActor @Test func nothingIsTypedOnceTheUserHasTakenOver() async {
+        Typist.refused = nil
+        let box = PretendBox()
+        box.readyAt = 0.5
+        var typist = box.typist
+        let pause = typist.pause
+        typist.pause = { try await pause($0); ComputerControl.shared.interruptInput() }
+        #expect(await message { try await typist.type("hello") } == "CancellationError()" && box.sent.isEmpty)
+    }
+
     @MainActor @Test func typingWaitsForTheBox() async throws {
         Typist.refused = nil
         let quick = PretendBox()

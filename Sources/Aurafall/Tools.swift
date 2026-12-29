@@ -89,7 +89,7 @@ enum Tools {
         tool("scroll", "Scroll at a point. Positive dy scrolls down, positive dx scrolls right (in lines).", xy.merging([
             "dx": prop("integer", "horizontal lines"), "dy": prop("integer", "vertical lines"),
         ]) { a, _ in a }, required: ["x", "y"]),
-        tool("type_text", "Type text into the focused field. In a terminal, or a chat on a website, a line break sends what is there so far.", ["text": prop("string", "Text to type")], required: ["text"]),
+        tool("type_text", "Type text into the focused field. In a terminal, or a chat on a website, a line break sends what is there so far. In a form, a tab in the text goes on to the next text box, list or date, past checkboxes and buttons, so one call can fill them all: a list takes the entry to choose, a date is written as its field shows it, such as 03/15/2027, and nothing between two tabs leaves one as it is.", ["text": prop("string", "Text to type")], required: ["text"]),
         tool("press_keys", "Press a key or shortcut, e.g. 'return', 'cmd+t', 'cmd+shift+4', 'down'.", ["keys": prop("string", "Key combo")], required: ["keys"]),
         tool("open_app", "Launch or bring an app to the front. Accepts an app name ('Safari'), a bundle id ('com.apple.Notes'), or a file/app path to open ('~/Desktop/report.pdf').", ["name": prop("string", "App name, bundle id, or path")], required: ["name"]),
         tool("open_url", "Open a URL in the default browser.", ["url": prop("string", "http(s) URL")], required: ["url"]),
@@ -235,7 +235,7 @@ enum Tools {
             let app = await frontApp()
             session.phase = .acting("Typing")
             lastTyped = nil   // until it is there
-            let outcome = try await Typist().type(text)
+            let outcome = try await Typist().fill(text)
             lastTyped = (text, app, false)
             ScreenCapture.shared.actionFinished()
             if outcome == .doubtful { return try await doubtful() }
