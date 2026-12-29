@@ -423,8 +423,8 @@ extension SharedAgentTests {
             #expect(await AppControl.waitUntil(3) { session.confirmID != nil })
             if case .confirming(let what) = session.phase { #expect(what.contains("When: the build is done.") && what.contains("Check: every 5 minutes.") && what.contains("Give up: ")) } else { Issue.record("nothing was asked") }
             let question = session.confirmID
-            for unclear in ["Okay.", "What?"] { #expect(PhoneLink.shared.settlesConfirm(unclear) && session.confirmID == question) }   // the question stays
-            #expect(PhoneLink.shared.settlesConfirm(said) == !said.contains("but"))
+            #expect(session.settles("Um.") == true && session.settles("What?") == nil && session.confirmID == question)   // the question stays
+            #expect(session.settles(said) == !said.contains("but"))
             #expect(await !answer.value.isError == isYes && scheduler.waiting.count == (isYes ? 1 : 0), "\(said)")
             session.phase = .idle
         }
@@ -440,9 +440,10 @@ extension SharedAgentTests {
         #expect(!refusals[0].contains("Don't ask again") && refusals[2].contains("Don't ask again"))
         // A yes to something risky that a phone asked for stays strict.
         PhoneLink.shared.origin = UUID()
-        let risky = Task { await session.confirm("delete the folder", seconds: 1) }
+        let risky = Task { await session.confirm("delete the folder", kinds: [.deleting], seconds: 1) }
         #expect(await AppControl.waitUntil(3) { session.confirmID != nil })
-        #expect(!PhoneLink.shared.settlesConfirm("What? Yes."))
+        #expect(session.settles("Okay.") == true && session.confirmID != nil)
+        session.resolveConfirm(false)
         #expect(await !risky.value)
         PhoneLink.shared.origin = nil
         session.phase = .idle

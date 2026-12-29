@@ -76,7 +76,7 @@ DeepSeek, Kimi and the rest are new and less tested than Claude. [More about oth
 ## Before you rely on it
 
 - **Screenshots go to the AI you pick.** Close anything private first.
-- **It can make mistakes.** It is told to check before it sends, buys or permanently deletes anything, but the countdown **continues on its own** after 10 seconds unless you cancel. You can make it longer in Settings.
+- **It can make mistakes.** It asks before it spends money or permanently deletes anything. Before it sends a message there is only a countdown, which **continues on its own** after 10 seconds unless you say no. You can make each of them stricter or looser in Settings › Confirmations.
 - **It gets full control of your Mac,** and so does a phone you pair with it. Only pair your own.
 - **A copy of your voice might unlock your Mac,** such as a good recording. If that worries you, leave voice unlocking off.
 

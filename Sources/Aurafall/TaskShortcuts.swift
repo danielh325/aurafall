@@ -86,9 +86,15 @@ final class TaskShortcuts: ObservableObject {
             extra = goal > prepared.giveUp ? (zh ? " ChatGPT 说用量 \(time) 才重置，那时已经放弃了。" : " ChatGPT says the usage resets at \(time), after it gives up.") : (zh ? " 预计 \(time) 重置。" : " It should reset at \(time).")
         }
         let question = shortcut.readBack(in: language, starting: true, now: scheduler.hands.now()) + extra + (zh ? "要开始吗？" : " Start it?")
+        // The user made it, so it is up to them whether it asks. What it buys or deletes counts as that, too.
+        let kinds = ConfirmKind.all(claimed: .shortcuts, in: shortcut.action), level = phone != nil && session.isPhoneLocked ? .ask : AppSettings.shared.confirmLevel(for: kinds)
+        var isAgreed = level == .never
         // If the answer is a change, Claude hears it and should know what it is about.
-        Agent.shared.note("asked whether to start shortcut \(number): \(question) It starts only with a yes. To start it with a change once, use schedule_task; the shortcut stays as it is unless the user asks to change it")
-        guard await session.confirm(question, seconds: PhoneLink.confirmSeconds, takesYes: true, asTask: true, spoken: question) else {
+        if !isAgreed {
+            Agent.shared.note("asked whether to start shortcut \(number): \(question) It starts only with a yes. To start it with a change once, use schedule_task; the shortcut stays as it is unless the user asks to change it")
+            isAgreed = await session.confirm(question, kinds: kinds, seconds: level == .ask ? PhoneLink.confirmSeconds : AppSettings.shared.confirmSeconds, takesYes: level == .ask, asTask: true, spoken: question)
+        }
+        guard isAgreed else {
             return session.lastRequest == asked ? (zh ? "好的，\(number) 号快捷任务没有开始。" : "Okay, shortcut \(number) isn't started.", true) : nil
         }
         // The time to give up counts from the yes.
