@@ -30,6 +30,7 @@ import Testing
     #expect(KeyCodes.code(for: "t") == 17)
     #expect(KeyCodes.modifier("cmd") == .maskCommand)
     #expect(KeyCodes.code(for: "nokey") == nil)
+    #expect(KeyCodes.code(for: "page_down") == KeyCodes.code(for: "pagedown") && KeyCodes.code(for: "_") == nil)
 }
 
 @MainActor @Test func mcpHandshakeAndToolList() async throws {

@@ -67,7 +67,7 @@ def workspace(browser, task):
     return page
 
 
-def dispatch(page, action, adapter=2):
+def dispatch(page, action, adapter=3):
     if action == "WAIT":
         return
     kind, p = action["action_type"], action["parameters"]
@@ -82,7 +82,9 @@ def dispatch(page, action, adapter=2):
         page.mouse.move(p["x"], p["y"], steps=5)
         page.mouse.up()
     elif kind == "SCROLL":
-        page.mouse.wheel(p["dx"], -p["dy"])
+        # Agents scroll in lines, and Safari and Chrome move a page by 40 pixels for each.
+        line = 40 if adapter >= 3 else 1
+        page.mouse.wheel(p["dx"] * line, -p["dy"] * line)
     elif kind == "TYPING":
         page.keyboard.insert_text(p["text"])
     elif kind in ("PRESS", "HOTKEY"):
@@ -179,7 +181,7 @@ def agent_for(name):
     )
 
 
-def trial(browser, task, name, budget, adapter=2):
+def trial(browser, task, name, budget, adapter=3):
     agent = agent_for(name)
     page = workspace(browser, task)
     trace = []
@@ -265,7 +267,7 @@ def main():
         output = options.out
         output.mkdir(parents=True, exist_ok=options.resume)
         config = dict(
-            adapter=2,
+            adapter=3,
             start="ready",
             seed=options.seed,
             tasks=list(tasks),

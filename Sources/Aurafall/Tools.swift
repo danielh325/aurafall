@@ -86,10 +86,10 @@ enum Tools {
             "from_x": prop("number", ""), "from_y": prop("number", ""),
             "to_x": prop("number", ""), "to_y": prop("number", ""),
         ], required: ["from_x", "from_y", "to_x", "to_y"]),
-        tool("scroll", "Scroll at a point. Positive dy scrolls down, positive dx scrolls right (in lines).", xy.merging([
+        tool("scroll", "Scroll at a point. Positive dy scrolls down, positive dx scrolls right (in lines). The page has come to rest by the next step or screenshot, so no wait after it.", xy.merging([
             "dx": prop("integer", "horizontal lines"), "dy": prop("integer", "vertical lines"),
         ]) { a, _ in a }, required: ["x", "y"]),
-        tool("type_text", "Type text into the focused field. In a terminal, or a chat on a website, a line break sends what is there so far.", ["text": prop("string", "Text to type")], required: ["text"]),
+        tool("type_text", "Type text into the focused field. In a terminal, or a chat on a website, a line break sends what is there so far. In a form, a tab in the text goes on to the next text box, list or date, past checkboxes and buttons, so one call can fill them all: a list takes the entry to choose, a date is written as its field shows it, such as 03/15/2027, and nothing between two tabs leaves one as it is.", ["text": prop("string", "Text to type")], required: ["text"]),
         tool("press_keys", "Press a key or shortcut, e.g. 'return', 'cmd+t', 'cmd+shift+4', 'down'.", ["keys": prop("string", "Key combo")], required: ["keys"]),
         tool("open_app", "Launch or bring an app to the front. Accepts an app name ('Safari'), a bundle id ('com.apple.Notes'), or a file/app path to open ('~/Desktop/report.pdf').", ["name": prop("string", "App name, bundle id, or path")], required: ["name"]),
         tool("open_url", "Open a URL in the default browser.", ["url": prop("string", "http(s) URL")], required: ["url"]),
@@ -230,15 +230,17 @@ enum Tools {
         case "scroll":
             session.phase = .acting("Scrolling")
             try await control.scroll(at: try await point(a, "x", "y"), dx: int(a["dx"]) ?? 0, dy: int(a["dy"]) ?? 0)
+            try await Task.sleep(for: .seconds(glide))
         case "type_text":
             let text = try string(a, "text")
             let app = await frontApp()
             session.phase = .acting("Typing")
             lastTyped = nil   // until it is there
-            let outcome = try await Typist().type(text)
+            let (outcome, fields) = try await Typist().fill(text)
             lastTyped = (text, app, false)
             ScreenCapture.shared.actionFinished()
-            if outcome == .doubtful { return try await doubtful() }
+            if outcome == .doubtful { return try await doubtful(fields.isEmpty ? Typist.doubt : fields) }
+            if !fields.isEmpty { return batching ? ToolResult(text: fields) : try await actionResult(fields) }
             if batching { return ToolResult(text: "Done.") }   // later keys queue up behind the typing, so there is nothing to wait for
         case "press_keys":
             try control.press(try string(a, "keys"))
@@ -363,8 +365,8 @@ enum Tools {
         return try await actionResult("Done.")
     }
 
-    private static func doubtful() async throws -> ToolResult {
-        var result = batching ? ToolResult(text: Typist.doubt) : try await screenshotResult(Typist.doubt)
+    private static func doubtful(_ why: String = Typist.doubt) async throws -> ToolResult {
+        var result = batching ? ToolResult(text: why) : try await screenshotResult(why)
         result.isDoubtful = true
         return result
     }
@@ -420,6 +422,8 @@ enum Tools {
     /// Set while do_steps runs: actions skip their own screenshot and only the last step looks.
     @TaskLocal static var batching = false
     static let batchSettle: TimeInterval = 0.12
+    /// Chrome glides for up to 0.2 s after a scroll, and what Claude saw on the way there would be somewhere else by the time it clicks.
+    private static let glide: TimeInterval = 0.15
     static let maxSteps = 20
 
     /// Lets the UI settle after a state change, then returns a fresh screenshot.

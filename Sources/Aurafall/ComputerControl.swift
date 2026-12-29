@@ -184,6 +184,24 @@ final class ComputerControl {
         try check(startGeneration)
     }
 
+    /// Presses one key after the other: letters, or names such as "left" and "tab". Dates and lists on a page take only these, while text goes faster in packets.
+    func tap(_ keys: [String]) async throws {
+        let startGeneration = generation
+        let spacing: Duration = AppSettings.shared.actionSpeed == .fast ? .milliseconds(4) : .milliseconds(8)
+        for key in keys {
+            try check(startGeneration)
+            let name = key == " " ? "space" : key.lowercased(), text = key.count == 1 ? Array(key.utf16) : []
+            for keyDown in [true, false] {
+                let e = CGEvent(keyboardEventSource: nil, virtualKey: KeyCodes.code(for: name) ?? 0, keyDown: keyDown)
+                if !text.isEmpty { e?.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text) }
+                e?.flags = name == "left" || name == "right" ? [.maskSecondaryFn, .maskNumericPad] : []   // as arrow keys have them, and nothing that is held at the Mac
+                post(e)
+            }
+            try await Task.sleep(for: spacing)
+        }
+        try check(startGeneration)
+    }
+
     /// What goes into one key event. macOS reportedly takes 20 UTF-16 units and drops the rest, which ten letters and six emoji already exceed.
     nonisolated static func packet(_ text: Substring) -> Substring {
         var packet = text.prefix(16)
@@ -240,7 +258,7 @@ enum KeyCodes {
     }
 
     static func code(for key: String) -> CGKeyCode? {
-        if let c = named[key] { return c }
+        if let c = named[key.replacingOccurrences(of: "_", with: "")] { return c }   // Claude writes Page_Down too
         if key.count == 1, let c = chars[Character(key)] { return c }
         return nil
     }

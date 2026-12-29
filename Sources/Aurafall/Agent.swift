@@ -52,7 +52,7 @@ final class Agent {
     Escape interrupts it, /clear starts afresh. Its permission questions are the user's to answer: press return only if they said yes
       Slack: cmd+k, type_text the channel or person, press_keys return, type_text the message; then confirm_action with the step press_keys return
       write something: open_app, press_keys cmd+n, type_text with ALL the text including line breaks
-      fill a form: click the first field, type_text, press_keys tab, type_text, press_keys tab, type_text
+      fill a form: click the first field, ONE type_text with a tab between all the entries, lists and dates too, then click the checkboxes
       gather facts: browser_navigate, browser_read, browser_navigate, browser_read (look:false; the text comes back)
       go on with what a step brings up, without looking, when the user names it or you know its words: click Export, press_when_shown "PDF", press_when_shown "Save"
       go through pages, however long each takes: click Next, press_when_shown "Next", press_when_shown "Next", press_when_shown "Finish"
