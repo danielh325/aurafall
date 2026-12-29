@@ -359,6 +359,7 @@ final class PhoneLink: ObservableObject {
     private func run(_ r: HTTPRequest, by phone: UUID, preview: PhoneAudio.Preview?) async -> PhoneAnswer {
         defer { preview?.text.cancel() }
         let said: String, came = Date(), isByItself = r.headers["x-by-itself"] != nil
+        let ended = r.headers["x-spoken-ago"].flatMap(Int.init).flatMap { (0...600_000).contains($0) ? came.addingTimeInterval(-Double($0) / 1000) : nil }
         var during: ClosedRange<Date>?   // when it was said, if the phone knows
         var language = language(of: r)
         let stopsBefore = Session.shared.stops
@@ -366,10 +367,7 @@ final class PhoneLink: ObservableObject {
         switch r.headers["content-type"]?.prefix(while: { $0 != ";" }).lowercased() {
         case "audio/wav", "audio/aac":
             guard let samples = await Self.recording(in: r) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
-            if let ago = r.headers["x-spoken-ago"].flatMap(Int.init), (0...600_000).contains(ago) {
-                let end = came.addingTimeInterval(-Double(ago) / 1000)
-                during = end.addingTimeInterval(-Double(samples.count) / 16_000)...end
-            }
+            during = ended.map { $0.addingTimeInterval(-Double(samples.count) / 16_000)...$0 }
             let named = isAuto(r) ? nil : language
             if named?.isChinese == true, let problem = await chineseProblem() { return .error(503, problem) }
             let who: VoiceCheck.Verdict
@@ -426,8 +424,8 @@ final class PhoneLink: ObservableObject {
             }
         }
 
-        // It can take a while to get here. Begun before the question came up, a yes was the answer to something else.
-        let isLate = during.map { $0.lowerBound < session.confirmAsked.addingTimeInterval(-Self.keptFromBefore) } ?? false
+        // It can take a while to get here. Begun or typed before the question came up, a yes was the answer to something else.
+        let began = during?.lowerBound.addingTimeInterval(Self.keptFromBefore) ?? ended, isLate = began.map { $0 < session.confirmAsked } ?? false
         if session.confirmID != nil {
             if isLate, isPlainYes(text) { return .json(["status": "nothing", "heard": ""]) }
             // Whoever is near a locked phone can say "Hi Jarvis", so a yes has to wait for its owner.

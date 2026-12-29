@@ -145,6 +145,17 @@ extension SharedAgentTests {
         // One "yes" answers one question.
         #expect(try await say("yes", ago: 0.1) == "accepted")
         #expect(await answer.value)
+        // The same for typed words.
+        func type(_ words: String, ago: Double) async throws -> String? {
+            let headers = ["X-Request-ID": UUID().uuidString, "Content-Type": "application/json", "X-Spoken-Ago": "\(Int(ago * 1000))"]
+            return try await scene.ask("POST", "/v1/say", phone.token, headers, Data(#"{"text":"\#(words)"}"#.utf8)).json["status"] as? String
+        }
+        let typed = Task { await session.confirm("Send it as well", seconds: 5) }
+        while session.confirmID == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try await type("yes", ago: 5) == "nothing")
+        #expect(session.confirmID != nil)
+        #expect(try await type("yes", ago: 0) == "accepted")
+        #expect(await typed.value)
         PhoneLink.confirmSeconds = 0.6
         let next = Task { await session.confirm("Delete it", seconds: 0.6) }
         while session.confirmID == nil { try await Task.sleep(for: .milliseconds(10)) }

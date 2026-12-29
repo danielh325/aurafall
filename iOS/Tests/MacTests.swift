@@ -32,10 +32,8 @@ struct MacTests {
         for request in [Request(spoken: Array(repeating: 0, count: 160)), Request(typed: "open chrome")] {
             _ = try await untilAnswered(within: 120, pause: { _ in try? await Task.sleep(for: .milliseconds(30)) }) { try await mac.say(request, within: $0) }
         }
-        let ago = server.requests.map { $0.headers["x-spoken-ago"].flatMap(Int.init) }
-        #expect(ago.count == 4 && ago.last == .some(nil))
-        let times = ago.compactMap(\.self)
-        #expect(times.count == 3 && times[1] >= times[0] + 30 && times[2] >= times[1] + 30 && times[2] < 60_000)
+        let times = server.requests.compactMap { $0.headers["x-spoken-ago"].flatMap(Int.init) }
+        #expect(times.count == 4 && times[1] >= times[0] + 30 && times[2] >= times[1] + 30 && times[2] < 60_000)
         #expect(Request(spoken: []).spokenAgo(at: .now + 3_600) == 600_000)   // the most the Mac takes
     }
 
