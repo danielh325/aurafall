@@ -110,7 +110,7 @@ The two find each other with [iroh](https://www.iroh.computer), and everything b
 
 1. Install Tailscale on your Mac and your phone, and sign in to the same account on both.
 2. In Aurafall, open **Settings › Phone** and switch on **Use Aurafall from my phone**. If a **Turn on HTTPS** button appears, click it: phones only allow the microphone on a secure page. The certificate lists your Mac's Tailscale name publicly.
-3. Click **Show a code** and point your phone's camera at it. On an iPhone, add the page to your Home Screen first and pair it from there, or scan the code in [Jarvis for iOS](../iOS/README.md). On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](../Android/Jarvis/README.md), which also works with the screen off.
+3. Click **Show a code** and point your phone's camera at it. If **Connect without Tailscale** is on too, choose **iPhone or browser** above the code first. On an iPhone, add the page to your Home Screen first and pair it from there, or scan the code in [Jarvis for iOS](../iOS/README.md). On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](../Android/Jarvis/README.md), which also works with the screen off.
 
 **"Hey Jarvis" on the phone** (Jarvis for Android 2.3 or newer): tap the sound wave at the top of the app and switch it on. "Hey Jarvis" begins a conversation, "Bye Jarvis" ends it, and a small bar over other apps does the same with a tap. If your Mac hears the name too, only the Mac answers. If both hear what you ask for, it is done once, and the conversation goes on at the Mac (Android 2.5 or newer). Next to your Mac, just talk to the Mac.
 

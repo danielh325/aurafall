@@ -32,14 +32,15 @@ actor ScreenVideo {
 
     /// Until the phone hangs up or `mayGoOn`, asked every second, gives a reason to end.
     func run(_ mayGoOn: @escaping @Sendable () async -> String?) async {
-        let listening = Task { await listen() }, watching = Task { await watch(mayGoOn) }
-        var problem: Error?
+        let listening = Task { await listen() }
+        var watching: Task<Void, Never>?, problem: Error?
         do {
             try await source.start { [tick] in tick.yield() }
+            watching = Task { await watch(mayGoOn) }   // not before, as it looks after the recording too and would start a second one
             try await sendAll()
         } catch { problem = error }
         listening.cancel()
-        watching.cancel()
+        watching?.cancel()
         await source.stop()
         if let problem { NSLog("Aurafall phone: the live picture failed: \(problem)") }
         guard let why = why ?? problem.map({ _ in noPicture }) else { return }

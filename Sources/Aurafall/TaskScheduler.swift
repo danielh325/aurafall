@@ -80,7 +80,8 @@ final class TaskScheduler: ObservableObject {
     /// At launch: what was under way can't be taken up again, as it may be half done.
     func start() {
         for task in tasks where task.state == .acting || task.state == .following {
-            finish(task.id, task.state == .following ? .done : .failed, task.state == .following ? task.result : task.language.isChinese ? "\(AppName.current) 在执行时被关闭。" : "\(AppName.current) was closed while doing it.", tell: false)
+            guard task.state == .acting else { finish(task.id, .done, task.result, tell: false); continue }
+            finish(task.id, .failed, task.language.isChinese ? "\(AppName.current) 在执行“\(task.brief)”时被关闭。" : "\(AppName.current) was closed while doing “\(task.brief)”.", tell: true)
         }
         run()
     }
@@ -91,12 +92,24 @@ final class TaskScheduler: ObservableObject {
         (task.state, task.made, task.lastLook, task.seen, task.problem, task.result, task.ended) = (.waiting, hands.now(), nil, nil, nil, nil, nil)
         task.nextLook = task.condition == nil ? nil : hands.now()
         guard let place = task.place, task.condition != nil else { task.before = nil; return task }
+        // If only the rest was changed, what it showed when the user first asked still counts. Otherwise what has happened since would pass for how it was before, and never be noticed.
+        if let old = tasks.first(where: { $0.id == task.id && $0.state == .waiting && $0.condition == task.condition && $0.place == task.place }) {
+            (task.made, task.before) = (old.made, old.before)
+            return task
+        }
         if place == .usage, let usage = await hands.usage() {
             task.before = usage.goal(at: hands.now()).map { String($0.timeIntervalSince1970) } ?? "reset"
         } else {
             task.before = ConditionCheck.shortened(try await hands.look(place).text, to: ConditionCheck.beforeLimit)
         }
         return task
+    }
+
+    /// For the form in Settings: the look can take a while, and nothing may start if the user has cancelled meanwhile.
+    func checkAndAdd(_ task: ScheduledTask) async throws {
+        let ready = try await prepared(task)
+        try Task.checkCancellation()
+        try add(ready)
     }
 
     /// Only for what the user has agreed to: with a yes, or with Start in Settings.
@@ -162,7 +175,9 @@ final class TaskScheduler: ObservableObject {
     /// Goes once through everything that waits. Tests call it instead of waiting.
     func step() async {
         stayAwake()
-        for task in tasks where task.state == .waiting && editing != task.id && acting?.id != task.id {
+        for id in tasks.map(\.id) {
+            // As it is now: the look for the one before can take a while, and the user may have changed this one meanwhile.
+            guard let task = tasks.first(where: { $0.id == id }), task.state == .waiting, editing != id, acting?.id != id else { continue }
             let now = hands.now()
             if now >= task.giveUp { expire(task); continue }
             if task.trigger == .now {
@@ -262,11 +277,16 @@ final class TaskScheduler: ObservableObject {
     /// Replies that start like this mean that it didn't work.
     static let notDone = (en: "Not done:", zh: "未完成：")
 
+    /// Nobody has heard of this end, unlike of any other, as stopping silences everything.
+    static func tookTooLong(_ task: ScheduledTask) -> String {
+        task.language.isChinese ? "“\(task.brief)”用时太长，我停止了。" : "“\(task.brief)” took too long, so I stopped it."
+    }
+
     static func note(for task: ScheduledTask) -> String {
         let zh = task.language.isChinese
         var text = "[The user scheduled this earlier, and now is the time: \(task.condition.map { "\"\($0)\" has just been checked and is true." } ?? (task.trigger == .now ? "they have just started it." : "it is the set time.")) Do it now, once. They have agreed to it and want no more questions, and may not be at the Mac. "
         if let message = task.message {
-            text += "They agreed to one message being sent without being asked again: exactly \"\(message.text)\", in \(message.app), \(message.isForNewChat ? "in a new, empty chat. Open one with cmd+n, unless an empty one is open already, and look to check that it is empty." : "to \"\(message.chat)\". Look first: if that chat is open already, stay in it. Otherwise open it by clicking its name in the list, never by typing a name and pressing return, and look again to check its name.") Then type exactly those words without a return, "
+            text += "They agreed to one message being sent without being asked again: exactly \"\(message.text)\", in \(message.app), \(message.isForNewChat ? "in a new, empty chat. Open one with cmd+n, unless an empty one is open already, and look to check that it is empty." : "to \"\(message.chat)\". Look first: if that chat is open already, stay in it. Otherwise open it by clicking its name in the list, never by typing a name and pressing return, and look again to check its name.") If its message field already has words in it, other than the app's grey hint, that is the user's own draft: leave it as it is, type nothing and don't send. Otherwise type exactly those words without a return, "
                 + "then call confirm_action with the one step press_keys return. If it says that something doesn't match, put that right and try again. For a chat in Orca use send_orca_chat with exactly those words. If the app shows that it can't take a message now, such as a usage limit, don't send. "
         }
         text += "Do only what they agreed to. If you couldn't do it, begin your reply with \"\(zh ? notDone.zh : notDone.en)\" and say why in one sentence.]"
@@ -280,11 +300,11 @@ final class TaskScheduler: ObservableObject {
         change(id) { ($0.state, $0.problem, $0.ended) = (.acting, nil, nil) }
         run()   // it may have been over already, with nothing else waiting
         Task {
-            let before = hands.agents(), (outcome, reply) = await perform(task)
+            let before = hands.agents(), (outcome, reply) = await perform(task), isUntold = reply == Self.tookTooLong(task)
             acting = nil
             guard state(of: id) == .acting else { return }   // cancelled
-            if let phone = task.phone, let reply, outcome != .stopped, !PhoneLink.shared.isListening(phone) { PhoneLink.shared.enqueue(AgentAlert(text: reply, language: task.language), for: phone) }
-            guard outcome == .done else { return finish(id, outcome, reply, tell: false) }
+            if let phone = task.phone, let reply, outcome != .stopped, !isUntold, !PhoneLink.shared.isListening(phone) { PhoneLink.shared.enqueue(AgentAlert(text: reply, language: task.language), for: phone) }
+            guard outcome == .done else { return finish(id, outcome, reply, tell: isUntold) }
             // The Mac has to stay awake until an agent it asked has finished too. That it has is announced as always.
             change(id) { ($0.state, $0.result) = (.following, reply) }
             let end = hands.now() + Self.followLimit
@@ -311,7 +331,7 @@ final class TaskScheduler: ObservableObject {
             if session.stops != stops { return (.stopped, zh ? "已停止。" : "You stopped it.") }
             if Date() > end {
                 session.stop()
-                return (.failed, zh ? "用时太长，已停止。" : "It took too long, so I stopped it.")
+                return (.failed, tookTooLong(task))
             }
             quiet = session.isFree && !agent.isAtWork && !agent.isChecking ? quiet + 1 : 0
         }
@@ -339,16 +359,34 @@ final class TaskScheduler: ObservableObject {
         guard let acting, let message = tasks.first(where: { $0.id == acting.id })?.message else { return nil }
         guard let typed = await hands.typed() else { return app.map { Self.isApp($0, message.app) } == true ? "the message field couldn't be read. Click into it, type the words and try again" : nil }
         guard Self.isApp(typed.app, message.app) else { return nil }
-        func same(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines) == message.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let hasWords = same(typed.text), isThere = message.isForNewChat ? typed.isNewChat : typed.title.localizedCaseInsensitiveContains(message.chat)
+        let hasWords = Self.isSame(typed.text, message.text), isThere = message.isForNewChat ? typed.isNewChat : Self.isChat(message.chat, in: typed.title)
         // Never what was written or where.
         Self.log.notice("message: sent before \(acting.messageSent), words match \(hasWords), chat matches \(isThere), new chat \(message.isForNewChat)")
         if acting.messageSent { return "that message has been sent already, and it was agreed to once" }
-        if !hasWords { return "the field doesn't have exactly the agreed words in it. Empty it, type them and try again" }
+        if !hasWords { return "the field doesn't have exactly the agreed words in it. If something was in it before you typed, that is the user's own draft: take out only your words and don't send. Otherwise empty it, type them and try again" }
         if !isThere { return message.isForNewChat ? "the open chat isn't an empty one. Open a new chat first" : "the open chat isn't “\(message.chat)”. Open that one first" }
         self.acting = (acting.id, true, true)
         return ""
     }
+
+    /// Whether the title is that of this very chat, and not of one that only has its name in it: "Sales report" isn't "Sales".
+    /// Beside the name, apps put their own, the workspace, the number of new messages or, in Slack, what kind of chat it is.
+    nonisolated static func isChat(_ name: String, in title: String) -> Bool {
+        let name = NSRegularExpression.escapedPattern(for: name.trimmingCharacters(in: .whitespacesAndNewlines))
+        let before = #"(?:^\s*(?:\(\d+\)\s*)?[*!#\s]*|\s[-–—|]\s+#?)"#, after = #"(?=\s*$|\s+[-–—|]\s|\s+\(\d+\)|\s+\([^()]+\)\s.*Slack\s*$)"#
+        return !name.isEmpty && title.range(of: "(?mi)" + before + name + after, options: .regularExpression) != nil
+    }
+
+    /// After the steps that were to send the agreed message: from now on a Return would send something else.
+    /// If they ended early, the words may still wait in the field. Then they count as not sent, and confirm_action looks at all of it again.
+    func sendingEnded(early: Bool) async {
+        guard let before = acting, before.mayPressReturn else { return }   // Return was pressed, or this wasn't about the message
+        acting?.mayPressReturn = false
+        guard early, let message = tasks.first(where: { $0.id == before.id })?.message, let typed = await hands.typed(), acting?.id == before.id else { return }
+        if Self.isApp(typed.app, message.app), Self.isSame(typed.text, message.text) { acting?.messageSent = false }
+    }
+
+    private static func isSame(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .whitespacesAndNewlines) == b.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// For any other step that sends, buys or deletes: it was agreed to if it is part of the task as the user confirmed it.
     func isCovered(_ step: String) async -> Bool {

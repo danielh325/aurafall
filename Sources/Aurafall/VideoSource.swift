@@ -57,7 +57,7 @@ final class ScreenSource: VideoSource {
         guard let onNew else { return }
         let running = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
         if let scene, scene.apps == running, output?.hasEnded != true, let now = Self.display(), scene.display == now, scene.bounds == CGDisplayBounds(now) { return }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let content = try await ScreenCapture.listing(hidden: true)
         guard let id = Self.display(), let display = content.displays.first(where: { $0.displayID == id }) ?? content.displays.first, self.onNew != nil else { throw ToolError.failed("No display found") }
         // Only apps that are known now may ever be seen. A password app that opens later stays hidden, and any other one appears within a second.
         let allowed = content.applications.filter { $0.processID != ProcessInfo.processInfo.processIdentifier && !PasswordApps.matches($0.bundleIdentifier) }
@@ -75,6 +75,7 @@ final class ScreenSource: VideoSource {
             let output = Output(kept, onNew), stream = SCStream(filter: filter, configuration: settings, delegate: output)
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: DispatchQueue(label: "aurafall.video", qos: .userInitiated))
             try await stream.startCapture()
+            guard self.onNew != nil else { try? await stream.stopCapture(); return }   // the phone has hung up meanwhile
             (self.stream, self.output) = (stream, output)
         }
         scene = new
@@ -105,6 +106,8 @@ final class ScreenSource: VideoSource {
         func stream(_ stream: SCStream, didStopWithError error: Error) {
             NSLog("Aurafall phone: the live picture stopped: \(error)")
             lock.withLock { ended = true }
+            // Ended in macOS's own menu, so it mustn't start again by itself.
+            if (error as? SCStreamError)?.code == .userStopped { Task { @MainActor in ScreenWatch.shared.end() } }
         }
     }
 }

@@ -476,8 +476,11 @@ private struct SeededNumbers: RandomNumberGenerator {
     }
     #expect(onAgain.held && !onAgain.log.contains("sleep"))
 
-    let staysForever = dies(saying: .here) { ($0.lidClosed, $0.docked) = (true, true) }
-    #expect(staysForever.held && staysForever.clock.timeIntervalSince1970 == 24 * 3600)   // it does give up
+    let leavesLate = dies(saying: .here) { mac in   // four days at the desk, and then into a bag
+        (mac.lidClosed, mac.docked) = (true, true)
+        mac.after(4 * 86_400) { #expect(mac.held && !mac.log.contains("sleep")); mac.docked = false }
+    }
+    #expect(!leavesLate.held && leavesLate.log.last == "sleep")
 }
 
 // MARK: The parts of macOS it needs

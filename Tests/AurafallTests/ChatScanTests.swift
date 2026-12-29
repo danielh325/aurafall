@@ -191,6 +191,20 @@ private func part(_ role: String, _ depth: Int, _ label: String = "", value: Str
     #expect(states.filter { $0 == .quiet }.count == ChatLedger.doubtLimit && known.isEmpty)
 }
 
+@Test func askingOnWhileChatGPTAnswersIsStillOneChat() {
+    typealias Sample = ChatProgress.Sample
+    var known: [String: (chat: SeenChat, elsewhere: Int)] = [:]
+    func see(_ title: String, _ turns: [(said: Int, answered: Bool)], generating: Bool) -> [SeenChat] {
+        ChatReaders.follow(&known, seeing: Sample(conversation: title, generating: generating, responseControls: 3, turns: turns.map { .init(said: $0.said, answered: $0.answered) }), in: "com.example.chat")
+    }
+    let first = see("Tax", [(1, true), (7, false)], generating: true), next = see("Tax", [(7, false), (8, false)], generating: true)
+    #expect(next.map(\.state) == [.running] && next.first?.key == first.first?.key && next.first?.host == "com.example.chat")
+    #expect(see("Tax", [(7, true), (8, true)], generating: false).map(\.state) == [.ended(.finished)] && known.isEmpty)
+    // The same words said in another chat don't make it this one.
+    _ = see("Tax", [(9, false)], generating: true)
+    #expect(Set(see("Rome", [(9, true), (10, false)], generating: true).map(\.title)) == ["Tax", "Rome"])
+}
+
 @Test func theOpenTabInOrcaIsKnown() {
     let parts = [part("AXWebArea", 1, "Orca"), part("AXButton", 3, "Fix the login page Working", classes: "w-full bg-pill-active-bg text-tab-active"), part("AXStaticText", 4, value: "Fix the login page"),
                  part("AXButton", 3, "Write docs", classes: "w-full")]

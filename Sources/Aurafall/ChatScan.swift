@@ -228,16 +228,19 @@ final class ChatReaders {
         guard isInFront || wasInFront || !openChats.isEmpty else { return .chats([]) }
         for target in windows {
             guard let sample = await Task.detached(priority: .utility, operation: { DesktopChatWindow(element: target.window).sample() }).value else { continue }
-            return .chats(Self.follow(&openChats, seeing: sample))
+            return .chats(Self.follow(&openChats, seeing: sample, in: NSRunningApplication(processIdentifier: AX.pid(target.window))?.bundleIdentifier))
         }
         return .unreadable
     }
     private var wasInFront = false
 
     /// The open chat is all that can be seen. One that was at work and isn't open now is still on its way, as far as anybody knows.
-    nonisolated static func follow(_ known: inout [String: (chat: SeenChat, elsewhere: Int)], seeing sample: ChatProgress.Sample) -> [SeenChat] {
+    /// `app`: whose window it is.
+    nonisolated static func follow(_ known: inout [String: (chat: SeenChat, elsewhere: Int)], seeing sample: ChatProgress.Sample, in app: String? = nil) -> [SeenChat] {
         // What was asked last stays the same, while a new chat gets its title only after a moment.
-        let key = "chatgpt " + (sample.turns.last.map { String($0.said) } ?? sample.conversation)
+        let turns = sample.turns.map { "chatgpt \($0.said)" }, newest = turns.last ?? "chatgpt " + sample.conversation
+        // Somebody who asks on before the answer is there hears of both at the end. The title has to fit as well, as "continue" is said in many chats.
+        let key = known[newest] != nil ? newest : turns.last { known[$0]?.chat.title == sample.conversation } ?? newest
         var seen: [SeenChat] = []
         for (other, var one) in known where other != key {
             one.elsewhere += 1
@@ -254,7 +257,7 @@ final class ChatReaders {
             } else {
                 state = .quiet
             }
-            let chat = SeenChat(app: .chatGPT, key: key, agent: "ChatGPT", place: .desktop, title: sample.conversation, state: state, host: "com.openai.codex")
+            let chat = SeenChat(app: .chatGPT, key: key, agent: "ChatGPT", place: .desktop, title: sample.conversation, state: state, host: app)
             known[key] = state.isActive || state == .quiet ? (chat, 0) : nil
             seen.append(chat)
         }

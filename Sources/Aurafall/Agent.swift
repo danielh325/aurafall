@@ -7,7 +7,7 @@ final class Agent {
     static let shared = Agent()
 
     private var process: Process?
-    private var stdin: FileHandle?
+    private var stdin: Outbox?
     private var lineBuffer = Data()
     private var stderrTail = ""
     private var streamingText = ""
@@ -187,8 +187,9 @@ final class Agent {
             let begun = first.isEmpty ? nil : "[\(AppName.current) itself is opening \(first.compactMap(\.place).joined(separator: " and ")) and bringing it to the front, so go on from there and don't open it again.\(early != nil ? " The picture may be from just before that." : "")]"
             let full = [past, cutOff, takeNotes(), text, note, inChinese, begun, ReplyLength.note(length), AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
+                let message = try Self.userMessage(full, screen: screen)
                 Performance.trace.emitEvent("ModelWrite")
-                try target.write(contentsOf: Self.userMessage(full, screen: screen))
+                target.send(message) { [self] in if id == turn { failToStart($0) } }
                 historyOwed = false
                 droppedEarly = false
                 early?.isSent = true
@@ -213,8 +214,10 @@ final class Agent {
         turnActive = true
         timesOffline += 1
         Session.shared.phase = Self.reconnecting
+        let id = turn
         do {
-            try stdin?.write(contentsOf: Self.userMessage("[The connection to you broke off. Carry on with the last request from where you were, without mentioning this. The screen may have changed.]", screen: nil))
+            let message = try Self.userMessage("[The connection to you broke off. Carry on with the last request from where you were, without mentioning this. The screen may have changed.]", screen: nil)
+            stdin?.send(message) { [self] in if id == turn { failToStart($0) } }
         } catch { failToStart(error) }
     }
 
@@ -536,7 +539,8 @@ final class Agent {
     private func stopReply() {
         let request: [String: Any] = ["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "interrupt"]]
         do {
-            try stdin?.write(contentsOf: JSONSerialization.data(withJSONObject: request) + [0x0A])
+            let message = try JSONSerialization.data(withJSONObject: request) + [0x0A]
+            stdin?.send(message) { NSLog("Aurafall: couldn't cancel a reply: \($0)") }
         } catch { NSLog("Aurafall: couldn't cancel a reply: \(error)") }
     }
 
@@ -599,7 +603,8 @@ final class Agent {
         do {
             try launch()
             let hello = [Self.pastConversation, "\(AppName.current) is starting up; this is not a request. Reply with just: ok"].compactMap { $0 }.joined(separator: "\n\n")
-            try stdin?.write(contentsOf: Self.userMessage(hello, screen: nil))
+            let message = try Self.userMessage(hello, screen: nil)
+            stdin?.send(message) { NSLog("Aurafall prewarm failed: \($0)") }
             warming = true
             unseenReplies = 1
             historyOwed = false
@@ -621,7 +626,8 @@ final class Agent {
                   Date().timeIntervalSince(lastReply) < Self.cacheLife,   // the Mac may have slept through it
                   Date().timeIntervalSince(Session.shared.lastRequest) < Self.refreshesFor else { return }
             do {
-                try stdin?.write(contentsOf: Self.userMessage("This is not a request; it only keeps you ready. Reply with just: ok", screen: nil))
+                let message = try Self.userMessage("This is not a request; it only keeps you ready. Reply with just: ok", screen: nil)
+                stdin?.send(message) { NSLog("Aurafall: couldn't keep Claude ready: \($0)") }
                 (warming, isRefreshing) = (true, true)
                 unseenReplies += 1
             } catch { NSLog("Aurafall: couldn't keep Claude ready: \(error)") }
@@ -666,7 +672,7 @@ final class Agent {
         guard let process else { return }
         process.terminationHandler = nil
         if process.isRunning { process.terminate() }
-        try? stdin?.close()
+        stdin?.close()
         self.process = nil
         stdin = nil
     }
@@ -697,7 +703,14 @@ final class Agent {
 
     private var launchedConfig = ""
     private var currentConfig: String {
-        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.providerRaw, AppSettings.shared.serviceAddress, AppSettings.shared.serviceModel, AppSettings.shared.customInstructions, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
+        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.providerRaw, AppSettings.shared.serviceAddress, AppSettings.shared.serviceModel, AppSettings.shared.customInstructions, AppSettings.shared.memory, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
+    }
+
+    /// For what Claude writes down itself: it knows that already, so it needn't start again because of it.
+    func keep(_ change: () -> Void) {
+        let isUpToDate = launchedConfig == currentConfig
+        change()
+        if isUpToDate { launchedConfig = currentConfig }
     }
 
     private func launch() throws {
@@ -761,7 +774,7 @@ final class Agent {
         }
         try p.run()
         process = p
-        stdin = inPipe.fileHandleForWriting
+        stdin = Outbox(inPipe.fileHandleForWriting)
         lineBuffer = Data()
         stderrTail = ""
         hasBegun = false

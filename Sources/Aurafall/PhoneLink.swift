@@ -77,9 +77,12 @@ final class PhoneLink: ObservableObject {
     var macName: String { Host.current().localizedName ?? "your Mac" }
     /// What a phone opens to pair, once this Mac can be reached.
     var pairingLink: String? {
-        guard let code = phones.code else { return nil }
-        if let ticket = direct.ticket { return "\(AppName.scheme)://pair?link=\(ticket)&code=\(code.text)" }
-        guard connection == .ready, let host = tailscale.host else { return nil }
+        guard let code = phones.code, let ticket = direct.ticket else { return tailscaleLink }
+        return "\(AppName.scheme)://pair?link=\(ticket)&code=\(code.text)"
+    }
+    /// For iPhones and browsers, as only the Android app knows the direct way.
+    var tailscaleLink: String? {
+        guard let code = phones.code, connection == .ready, let host = tailscale.host else { return nil }
         return "https://\(host)/#pair=\(code.text)"
     }
     /// Whether a phone could get here now.
@@ -114,7 +117,9 @@ final class PhoneLink: ObservableObject {
         watching = Task {
             while !Task.isCancelled {
                 await look().value
-                try? await Task.sleep(for: .seconds(connection == .ready ? 300 : 30))
+                // Phones that know the direct way can do without Tailscale, so then nobody is waiting for it.
+                let isNeeded = direct.state != .ready || phones.all.contains { $0.device == nil }
+                try? await Task.sleep(for: .seconds(connection != .ready && isNeeded ? 30 : 300))
             }
         }
     }
@@ -174,6 +179,8 @@ final class PhoneLink: ObservableObject {
         server.drop(id)
         ScreenWatch.shared.end(id)
         if origin == id { endItsWork() }
+        AgentJobs.shared.running.filter { $0.requestedBy == id }.forEach { AgentJobs.shared.cancel($0.id) }
+        TaskScheduler.shared.tasks.filter { $0.phone == id }.forEach { TaskScheduler.shared.cancel($0.id) }
     }
 
     /// Work that outlived its phone would count as asked for at the Mac, where a confirmation goes ahead by itself.
@@ -384,6 +391,7 @@ final class PhoneLink: ObservableObject {
         phones.noteLanguage(language, of: phone)
 
         let session = Session.shared, isStop = session.asksToStop(text)
+        guard isStop || session.stops == stopsBefore else { return .json(["status": "stopped", "heard": ""]) }   // stopped, here or on a phone, while this was still being written down
         if isByItself { conversing.insert(phone) } else { conversing.remove(phone) }
         if let during, !isStop {   // stopping twice does no harm
             switch SaidOnce.shared.hears(text, by: .phone(phone), during: during) {
@@ -395,8 +403,12 @@ final class PhoneLink: ObservableObject {
             }
         }
 
-        // Whoever is near a locked phone can say "Hi Jarvis", so a yes has to wait for its owner.
-        if r.headers["x-locked"] != nil, Session.shared.confirmID != nil, Self.isYes(text) || Session.shared.confirmsTask && TaskAnswer.read(text) == .yes { return .json(["status": "locked", "heard": text]) }
+        if session.confirmID != nil, Self.isYes(text) || session.confirmsTask && TaskAnswer.read(text) == .yes {
+            // It can take a while to get here. Begun before the question came up, it was the answer to something else.
+            if let during, during.lowerBound < session.confirmAsked { return .json(["status": "nothing", "heard": ""]) }
+            // Whoever is near a locked phone can say "Hi Jarvis", so a yes has to wait for its owner.
+            if r.headers["x-locked"] != nil { return .json(["status": "locked", "heard": text]) }
+        }
         if let during { SaidOnce.shared.did(text, by: .phone(phone), during: during) }
         if settlesConfirm(text, from: phone) { return .json(["status": "accepted", "heard": text]) }
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it

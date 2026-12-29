@@ -147,6 +147,7 @@ enum Tools {
             Agent.shared.wasConfirmed = true
             if result.text == approved, let steps = args["steps"] as? [Any], !steps.isEmpty {
                 result = await $isApproved.withValue(true) { await attempt("do_steps", args) }
+                await TaskScheduler.shared.sendingEnded(early: result.isError)
                 result.text = approved + ". " + result.text
             }
         }
@@ -188,15 +189,17 @@ enum Tools {
             try control.check(control.generation)
             if name != PressWhenShown.toolName { PressWhenShown.did(name, a) }
         }
-        if TaskScheduler.shared.isActing, name == "type_text" || name == "press_keys", let why = TaskScheduler.shared.refusal(of: name, a, in: await frontApp()) { throw ToolError.failed(why) }
         if name == "type_text" || name == "press_keys" {
             if batching, cameToFront { throw ToolError.failed("Not done: the last command brought another app to the front. Open the app this is meant for first.") }
+            if let title = ownWindowWithKeyboard() { throw ToolError.failed("Not done: \(AppName.current)'s own window “\(title)” has the keyboard, and only the user changes things there. Open the app this is meant for first.") }
+            // Last, as it counts the one Return that the user has agreed to.
+            if TaskScheduler.shared.isActing, let why = TaskScheduler.shared.refusal(of: name, a, in: await frontApp()) { throw ToolError.failed(why) }
         } else if actionTools.contains(name) || PowerTools.mutating.contains(name) {
             cameToFront = false
             lastTyped?.isLeft = true
             session.dismiss { _ in true }   // the screen is about to change under them
         }
-        if name == "type_text", let text = a["text"] as? String, text.dropLast().contains("\n"), chatApps.contains(await frontApp()) {
+        if name == "type_text", let text = a["text"] as? String, text.contains("\n"), chatApps.contains(await frontApp()) {
             return try await typeMessage(text)
         }
         if name != "do_steps", name != "wait", let standIn {
@@ -260,9 +263,11 @@ enum Tools {
             return try await showText(a)
         case "remember":
             let note = try string(a, "note")
-            if ReactionLog.shared.isOn, ReactionLog.isForbidden(note) { throw ToolError.failed("This can't be remembered: asking first, permissions and passwords stay as they are. Tell the user so.") }
-            let settings = AppSettings.shared
-            settings.memory = String((settings.memory + "- " + note + "\n").suffix(Self.memoryLimit))
+            if ReactionLog.isForbidden(note) { throw ToolError.failed("This can't be remembered: asking first, permissions and passwords stay as they are. Tell the user so. If it is only what they like, note just that, such as “Uses Chrome”.") }
+            let settings = AppSettings.shared, all = settings.memory + "- " + note + "\n"
+            var kept = all.suffix(Self.memoryLimit)
+            if kept.count < all.count, let cut = kept.dropLast().firstIndex(of: "\n") { kept = kept[kept.index(after: cut)...] }   // half a note can say the opposite
+            Agent.shared.keep { settings.memory = String(kept) }
             return ToolResult(text: "Remembered.")
         case "annotate":
             return try await annotate(a)
@@ -380,7 +385,7 @@ enum Tools {
             var typist = Typist()
             typist.send = write
             lastTyped = nil
-            _ = try await typist.type(message)
+            if try await typist.type(message) == .doubtful { return try await doubtful() }   // nothing is sent that may have lost a part
         } else { try await write(message) }
         lastTyped = (text, app, false)
         if isSent { return try await dispatch("press_keys", ["keys": "return"]) }
@@ -389,6 +394,8 @@ enum Tools {
 
     /// Tests put a pretend Mac here, so nothing touches the real one.
     static var standIn: ((String, [String: Any]) async -> ToolResult)?
+    /// The title of an own window that would get the keys, such as Settings. The bar gives the keyboard back by itself. (Tests replace this.)
+    static var ownWindowWithKeyboard: () -> String? = { NSApp?.keyWindow.flatMap { $0.styleMask.contains(.titled) ? $0.title : nil } }
 
     /// The request this work belongs to, so Stop also ends the rest of a batch.
     @TaskLocal static var turn: Int?
@@ -648,8 +655,9 @@ enum Tools {
 
     // MARK: Argument helpers
 
-    static func double(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap(Double.init) }
-    static func int(_ v: Any?) -> Int? { double(v).map { Int($0) } }
+    /// Nothing that isn't a real number, and no whole one too large to be one: turning those into an Int would end the app.
+    static func double(_ v: Any?) -> Double? { ((v as? NSNumber)?.doubleValue ?? (v as? String).flatMap(Double.init)).flatMap { $0.isFinite ? $0 : nil } }
+    static func int(_ v: Any?) -> Int? { double(v).flatMap { Int(exactly: $0.rounded(.towardZero)) } }
 
     static func string(_ a: [String: Any], _ key: String) throws -> String {
         guard let s = a[key] as? String, !s.isEmpty else { throw ToolError.invalid("Missing '\(key)'") }

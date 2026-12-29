@@ -39,7 +39,7 @@ struct Typist {
     static let arrivalPatience: TimeInterval = 1.5, stillFor: TimeInterval = 0.5
     private static let interval: TimeInterval = 0.05
 
-    static let doubt = "Typed, but the text box doesn't show it, so look whether it is really there. If it isn't, click into the box and type it again."
+    static let doubt = "Typed, but the text box doesn't show all of it, so look whether it is really there. The app may have changed it or sent it already. Only if something is missing, select what is in the box and type it again."
     /// Where typing was refused last. A page that never tells of its boxes must not keep the user from typing there, so it is refused only once.
     static var refused: (app: String, at: Date)?
     private static let refusalLasts: TimeInterval = 60
@@ -55,22 +55,26 @@ struct Typist {
         var (after, state) = try await arrival(of: text, over: old)
         if state == .arrived { return .arrived }
 
-        // Several lines can mean anything: a list that numbers itself, or a message that was sent. So those are only looked at, never put right.
-        let isLine = !text.contains(where: \.isNewline)
+        // Several lines can mean anything: a list that numbers itself, or a message that was sent. And some boxes turn a name or ":tada:" into something of their own.
+        // So those are only looked at, never put right, or they would be there twice.
+        let mayRepeat = !text.contains(where: \.isNewline) && !TypedText.isConverted(text, to: after.value ?? "")
         switch state {
-        case .missing(let rest) where isLine:
+        case .missing(let rest) where mayRepeat:
             note(after, "\(rest.count) of \(text.count) characters were missing at the end, typed again")
             try await send(rest)
-        case .gaps where isLine && TypedText.core(old).isEmpty:   // all that is in the box is this text
+        case .gaps where mayRepeat && TypedText.core(old).isEmpty:   // all that is in the box is this text
             note(after, "parts were missing, typed again from the start")
             try selectAll()
             try await send(text)
-        case .nothing where isLine:   // not typed again: with an app that doesn't tell, it would be there twice
+        case .nothing where mayRepeat:   // not typed again: with an app that doesn't tell, it would be there twice
             note(after, "the box doesn't show it")
             guard after.isWeb else { return .doubtful }
             throw ToolError.failed("The text box is unchanged, so the text probably went nowhere. Look at the screenshot: if it isn't there, click into the box and type it again.")
-        default:
+        case .other:
             return .unchecked   // changed, but in the app's own way, such as a phone number or an emoji
+        default:
+            note(after, "not all of it is there, left as it is")
+            return .doubtful
         }
         (after, state) = try await arrival(of: text, over: old)
         if state == .arrived {
@@ -163,7 +167,7 @@ struct Typist {
         let isWeb = isBrowser || AXTree.isElectron(app)
         let role = AX.string(focused, kAXRoleAttribute) ?? "", subrole = AX.string(focused, kAXSubroleAttribute) ?? ""
         func box(_ kind: TypingBox.Kind, _ value: String? = nil) -> TypingBox { TypingBox(kind: kind, value: value, app: app, role: role, isWeb: isWeb) }
-        if subrole == "AXSecureTextField" || role == "AXSecureTextField" || terminals.contains(app) || editors.contains(app) { return box(.silent) }
+        if subrole == "AXSecureTextField" || role == "AXSecureTextField" || terminals.contains(app) || editors.contains(app) || PasswordApps.matches(app) { return box(.silent) }
         if isBrowser {
             if lastSeen.map({ CFEqual($0.element, focused) }) != true { lastSeen = (focused, isDrawn(page(of: focused))) }
             if lastSeen?.isDrawn == true { return box(.silent) }
@@ -221,6 +225,15 @@ enum TypedText {
         if let raw = Self.added(from: before, to: after).map(plain), !raw.isEmpty, plain(typed).hasPrefix(raw), raw.count < typed.count { return .missing(String(typed.dropFirst(raw.count))) }
         if want.hasPrefix(added) { return rest(of: typed, after: added.count, hasLetters: hasLetters).map(State.missing) ?? .other }
         return isPart(added, of: want) ? .gaps : .other
+    }
+
+    /// Whether the box seems to have made something of its own from it: names that became bubbles at the comma, so that only the last one is still text, or ":tada:" that became a picture.
+    static func isConverted(_ typed: String, to shown: String) -> Bool {
+        guard !shown.isEmpty else { return false }
+        if typed.range(of: #":(?:[a-z][\w+-]*|[+-]1|100):"#, options: .regularExpression) != nil { return true }
+        guard let comma = typed.lastIndex(where: { ",;".contains($0) }) else { return false }
+        let last = core(String(typed[typed.index(after: comma)...]))
+        return !last.isEmpty && core(shown) == last
     }
 
     /// Pages use a space of their own at the end of a line.

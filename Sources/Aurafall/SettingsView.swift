@@ -83,7 +83,7 @@ struct GeneralSettings: View {
                 HStack {
                     Button("Forget recent conversation") { Agent.clearHistory(); Agent.shared.interrupt(); Agent.shared.prewarm() }
                     Spacer()
-                    Button("Reset memory", role: .destructive) { settings.memory = ""; Routine.forgetAll() }
+                    Button("Reset memory", role: .destructive) { settings.memory = ""; Routine.forgetAll(); Agent.shared.restartWhenIdle() }
                         .disabled(settings.memory.isEmpty && Routine.count == 0)
                 }
             }

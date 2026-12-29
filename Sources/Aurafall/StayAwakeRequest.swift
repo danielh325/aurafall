@@ -95,7 +95,7 @@ struct StayAwakeRequest: Equatable {
     /// What was said, over what is chosen in Settings.
     @MainActor func plan(over wanted: Away.Plan? = nil) -> Away.Plan {
         let chosen = wanted ?? .chosen
-        if kind == .away { return .away(minutes: minutes ?? Int(AppSettings.shared.awayHours * 60)) }
+        if kind == .away { return .away(minutes: hasNoLimit ? nil : minutes ?? Int(AppSettings.shared.awayHours * 60)) }
         return Away.Plan(minutes: hasNoLimit ? nil : minutes ?? chosen.minutes, withLidClosed: withLidClosed ?? chosen.withLidClosed, blackScreen: blackScreen ?? chosen.blackScreen)
     }
 

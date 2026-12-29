@@ -42,8 +42,8 @@ final class BarController {
     private var panel: KeyablePanel?
     private var previousApp: NSRunningApplication?
     private var measured = BarMeasure(size: BarController.size, isResting: false)
-    private var shrinking: Task<Void, Never>?, watching: Task<Void, Never>?, comingBack: Task<Void, Never>?
-    private var isDragged = false
+    private var shrinking: Task<Void, Never>?, watching: Task<Void, Never>?, comingBack: Task<Void, Never>?, lettingGo: Task<Void, Never>?
+    private var isDragged = false, aside: [NSWindow] = []
     private var observers: [NSObjectProtocol] = [], clicksElsewhere: Any?, appChanges: Any?
 
     var isVisible: Bool { panel?.isVisible == true }
@@ -161,16 +161,27 @@ final class BarController {
         }
     }
 
-    /// Lets the app's own clicks through to what is under the bar. They are aimed by a picture without the bar, so they never mean the bar, least of all its Continue button.
+    /// Lets the app's own clicks through to what is under its windows. They are aimed by a picture without them, so they never mean the bar's Continue button or a switch in Settings.
     func stepAside(from area: CGRect, for seconds: Double = 0.4) async {
-        guard let panel, panel.isVisible, frame.intersects(area) else { return }
-        panel.ignoresMouseEvents = true
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        // Not the drawings: they let clicks through while it works, and one that came back catching them would cover the whole screen.
+        let inTheWay = (NSApp?.windows ?? []).filter {
+            $0.isVisible && ($0 === panel || $0.styleMask.contains(.titled)) && WindowLayout.topLeft($0.frame, primaryHeight: height).intersects(area)
+        }
+        guard !inTheWay.isEmpty else { return }
+        aside += inTheWay.filter { !aside.contains($0) }
+        aside.forEach { $0.ignoresMouseEvents = true }
         comingBack?.cancel()
         comingBack = Task {
             try? await Task.sleep(for: .seconds(seconds))
-            if !Task.isCancelled { renewPanel() }
+            if !Task.isCancelled { comeBack() }
         }
         try? await Task.sleep(for: .milliseconds(50))   // until the window server knows
+    }
+
+    private func comeBack() {
+        for window in aside { if window === panel { renewPanel() } else { window.ignoresMouseEvents = false } }
+        aside = []
     }
 
     var hasKeyboard: Bool { panel?.isKeyWindow == true }
@@ -240,8 +251,12 @@ final class BarController {
     func snapAfterDrag() {
         guard let panel, let screen = panel.screen else { return }
         isDragged = true
+        lettingGo?.cancel()   // each bit of a drag comes through here, and one is enough to wait for its end
         guard NSEvent.pressedMouseButtons == 0 else {
-            Task { try? await Task.sleep(for: .milliseconds(100)); snapAfterDrag() }
+            lettingGo = Task {
+                try? await Task.sleep(for: .milliseconds(100))
+                if !Task.isCancelled { snapAfterDrag() }
+            }
             return
         }
         isDragged = false

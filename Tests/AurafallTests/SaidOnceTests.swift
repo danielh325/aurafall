@@ -138,6 +138,10 @@ extension SharedAgentTests {
         while session.confirmID == nil { try await Task.sleep(for: .milliseconds(10)) }
         link.isHeardHere(.phone(phone.id))
         #expect(link.origin == phone.id)
+        // Begun before the question was there, a "yes" was the answer to something else.
+        #expect(try await say("yes", ago: 0.1) == "nothing")
+        #expect(session.confirmID != nil)
+        try await Task.sleep(for: .seconds(1.2))
         // One "yes" answers one question.
         #expect(try await say("yes", ago: 0.1) == "accepted")
         #expect(await answer.value)

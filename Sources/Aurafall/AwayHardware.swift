@@ -192,16 +192,19 @@ enum AwayCalls {
 /// Keeps the Mac and its display from sleeping, lid open or closed.
 @MainActor
 final class AwakeHold {
-    private var activity: NSObjectProtocol?
+    private var activity: NSObjectProtocol?, keepsClosedAwake = false
 
     func set(_ hold: Away.Hold) -> Bool {
+        let goesOn = keepsClosedAwake
+        keepsClosedAwake = hold == .always
         if hold != .off {
             if activity == nil {
                 activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled], reason: "\(AppName.current) stay awake")
             }
             // macOS takes back the rest by itself when the app ends, but not the lid switch, so only that is written down.
             if hold == .lidOpen { return AwayCalls.heldSince == 0 || AwayCalls.letSleepWhenClosed() || AwayCalls.docked() }
-            if AwayCalls.heldSince == 0 { AwayCalls.heldSince = Date().timeIntervalSince1970 }
+            // Each time gets its own: at a desk the last one can't be cleared, and the watchdog left from it mustn't take this one for its own.
+            if !goesOn || AwayCalls.heldSince == 0 { AwayCalls.heldSince = Date().timeIntervalSince1970 }
             return AwayCalls.setAwakeWhenClosed(true)
         }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }

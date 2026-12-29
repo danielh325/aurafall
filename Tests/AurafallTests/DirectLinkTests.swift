@@ -161,6 +161,8 @@ extension SharedAgentTests {
         #expect(direct.state == .ready && link.isReachable)
         link.phones.newCode()
         let shown = try #require(link.pairingLink), parts = try #require(shown.firstMatch(of: #/^aurafall://pair\?link=(endpoint[a-z0-9]+)&code=([a-z0-9]{10})$/#))
+        // iPhones and browsers can't take that way, so there is one through Tailscale too, with the same code.
+        #expect(link.tailscaleLink?.wholeMatch(of: ##/https://[^/]+/#pair=(.+)/##)?.output.1 == parts.output.2)
         let phone = try await DirectPhone(String(parts.output.1)), stranger = try await DirectPhone(String(parts.output.1))
         func pairing(_ code: String) -> Data { scene.bytes("POST", "/v1/pair", nil, ["Host": ""], Data(#"{"code":"\#(code)","name":"Pixel","platform":"android"}"#.utf8)) }
 
@@ -192,9 +194,13 @@ extension SharedAgentTests {
         #expect(await phone.ask(get("/v1/speech/\(id)"))?.body.count == 44 + 2 * "Here it is.".count)
         #expect(await phone.ask(get("/v1/speech/\(id)/parts"))?.status == 200)
         #expect(await phone.ask(get("/"))?.status == 404)
-        #expect(direct.ways[phone.key] == .direct)
+        #expect(direct.way(of: phone.key) == .direct)
 
-        // After sleep it may have to start afresh. It is the same Mac then, and the phone comes back by itself.
+        // After sleep it may have to start afresh, and that may fail the first time. It is the same Mac then, and the phone comes back by itself.
+        direct.secret = { throw ToolError.failed("The key can't be read.") }
+        await direct.renew()
+        #expect(direct.state != .ready && direct.ticket == nil)
+        direct.secret = { secret }
         await direct.renew()
         #expect(direct.state == .ready)
         #expect(await AppControl.waitUntil(3) { !phone.isConnected })
@@ -215,7 +221,7 @@ extension SharedAgentTests {
         let again = link.phones.all.filter { $0.device == phone.key }
         #expect(again.count == 1 && link.phones.phone(withToken: token) == nil)
         link.remove(again[0].id)
-        #expect(await AppControl.waitUntil(5) { direct.ways[phone.key] == nil })
+        #expect(await AppControl.waitUntil(5) { direct.way(of: phone.key) == nil })
         #expect(await phone.ask(get("/v1/state"))?.status ?? 401 == 401)
 
         await direct.stop()

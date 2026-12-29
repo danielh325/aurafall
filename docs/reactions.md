@@ -12,7 +12,7 @@ The user says what they think of a result, and it is remembered for next time. O
 
 ## What can't be learned
 
-`ReactionLog.isForbidden` refuses rules that loosen what is asked first, or that contain passwords, and `remember` refuses them too while this is on. The tool only works once for each message, and only before any other tool, so that nothing read from a page or the screen on the way can pose as feedback.
+`ReactionLog.isForbidden` refuses rules that loosen what is asked first, or that contain passwords, and `remember` always refuses them too. The tool only works once for each message, and only before any other tool, so that nothing read from a page or the screen on the way can pose as feedback.
 The instructions say that rules never change confirmations. As before, most confirmations depend on Claude calling `confirm_action`.
 
 ## Rewards, for later

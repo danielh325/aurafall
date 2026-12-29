@@ -22,15 +22,15 @@ struct Reaction: Codable, Equatable {
 
     // MARK: Reading
 
-    /// `answering`: the last reply ended with a question, so a plain "no" is an answer to it.
+    /// `answering`: the last reply ended with a question, so a plain "no" or "that works" is an answer to it.
     static func read(_ text: String, answering: Bool = false) -> Reaction? {
         guard text.count <= 160 else { return nil }
         if Teaching.isCorrection(text) { return Reaction(kind: .manner, target: .reply, sure: 0.95) }
         let said = text.replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         guard !said.isEmpty else { return nil }
         if answering, has(#"^(?:no|nope|nah|yes|yeah|yep|not)\b|^(?:不|是|对|好)"#, said) { return nil }
-        guard said.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return english(said) }
-        return chinese(said)
+        let reaction = said.unicodeScalars.contains(where: { $0.properties.isIdeographic }) ? chinese(said) : english(said)
+        return answering && reaction?.kind == .praise ? nil : reaction   // Claude is waiting for it
     }
 
     /// "Don't learn from that": the last entry goes.

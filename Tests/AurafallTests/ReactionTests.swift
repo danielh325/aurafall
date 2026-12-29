@@ -44,7 +44,7 @@ import Testing
     #expect(Reaction.read("I said Slack")?.target == .heard && Reaction.read("I meant Slack")?.target == .action && Reaction.read("Too long")?.target == .reply && Reaction.read("你听错了")?.target == .heard)
     // The end counts, and an answer to a question is no judgement.
     #expect(Reaction.read("Great. No, wrong one")?.kind == .wrong)
-    for text in ["No", "No, the other one", "Yes, perfect", "不", "对"] { #expect(Reaction.read(text, answering: true) == nil, "\(text)") }
+    for text in ["No", "No, the other one", "Yes, perfect", "Perfect", "That works", "不", "对"] { #expect(Reaction.read(text, answering: true) == nil, "\(text)") }
     #expect(Reaction.read("Perfect " + String(repeating: "word ", count: 40)) == nil)
     for text in ["Forget that", "Don't learn from this", "Please don't save that.", "别记这个", "不要学这次", "忘掉刚才的"] { #expect(Reaction.asksToForget(text), "\(text)") }
     for text in ["Forget it", "Don't forget the milk", "Save that", "Remember this", "别忘了买牛奶", "算了"] { #expect(!Reaction.asksToForget(text), "\(text)") }
