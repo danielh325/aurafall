@@ -764,7 +764,7 @@ final class Agent {
         let patience = settings.provider == .claude ? ["CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "30000", "API_TIMEOUT_MS": "30000"] : [:]
         p.environment = try settings.claudeEnvironment().merging([
             "MCP_TOOL_TIMEOUT": "900000", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "900000",   // ask_user / confirm_action wait on the human
-        ]) { $1 }.merging(patience) { $1 }.merging(Self.withoutProjectRules) { $1 }
+        ]) { $1 }.merging(patience) { $1 }
 
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         p.standardInput = inPipe; p.standardOutput = outPipe; p.standardError = errPipe

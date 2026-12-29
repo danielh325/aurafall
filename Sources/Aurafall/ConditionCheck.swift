@@ -343,12 +343,14 @@ struct ConditionCheck {
         RunLoop.main.run()
     }
 
-    @MainActor static func ask(_ question: String, image: Data?, by instructions: String = instructions) async throws -> String {
+    /// `carefully`: for what is asked seldom and mustn't go wrong. Looking at something again and again is done by the cheapest model.
+    @MainActor static func ask(_ question: String, image: Data?, by instructions: String = instructions, carefully: Bool = false) async throws -> String {
         guard let claude = ClaudeLocator.find() else { throw ToolError.failed("Claude Code isn't installed.") }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: claude)
-        p.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "haiku", "--tools", "", "--strict-mcp-config",
+        p.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--tools", "", "--strict-mcp-config",
                        "--setting-sources", "project", "--no-session-persistence", "--disable-slash-commands", "--system-prompt", instructions]
+            + (carefully ? ["--model", "sonnet", "--effort", "low"] : ["--model", "haiku"])
         p.currentDirectoryURL = Agent.workDir
         p.environment = try AppSettings.shared.claudeEnvironment()
         let input = Pipe(), output = Pipe(), errors = Pipe()

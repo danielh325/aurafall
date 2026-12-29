@@ -212,7 +212,7 @@ final class Teaching: ObservableObject {
         p.executableURL = URL(fileURLWithPath: claude)
         p.arguments = AgentJob(id: 0, kind: .claude, task: prompt, folder: nil).arguments
         p.currentDirectoryURL = Agent.workDir
-        p.environment = try AppSettings.shared.claudeEnvironment().merging(Agent.withoutProjectRules) { $1 }
+        p.environment = try AppSettings.shared.claudeEnvironment()
         let input = Pipe(), output = Pipe(), errors = Pipe()
         (p.standardInput, p.standardOutput, p.standardError) = (input, output, errors)
         try Task.checkCancellation()
