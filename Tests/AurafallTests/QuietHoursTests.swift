@@ -47,5 +47,10 @@ extension SharedAgentTests {
             #expect(session.reply == "Opened Notes.")
             speaker.stop()
         }
+        // The phone keeps the hours by itself.
+        #expect(PhoneLink.shared.state(for: UUID())["quiet"] == nil)
+        settings.quietHours = true
+        defer { settings.quietHours = false }
+        #expect(PhoneLink.shared.state(for: UUID())["quiet"] as? [String: Int] == ["from": 1380, "to": 540])
     }
 }
