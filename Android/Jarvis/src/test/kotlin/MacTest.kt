@@ -99,6 +99,14 @@ class MacTest {
         assertNull(headers.getFirst("Origin"))
     }
 
+    @Test fun `asks whose words it hears over a reply`() = runBlocking {
+        serve { it.answer(200, """{"theirs":true}""") }
+        assertEquals(true, mac.isTheirs("s1", ByteArray(3_200), isSure = true, isNamed = false, lang = Request.AUTO))
+        val asked = requests.single()
+        assertEquals("/v1/overheard", asked.requestURI.path)
+        assertEquals(listOf("s1", "1", "0", "audio/x-jarvis-pcm", "3200"), listOf("X-Speech", "X-Sure", "X-Named", "Content-Type", "Content-Length").map { asked.requestHeaders.getFirst(it) })
+    }
+
     /** Speaks, pauses and returns how long the pause may last once the Mac has had its say. */
     private suspend fun kotlinx.coroutines.CoroutineScope.patience(answer: (HttpExchange) -> Unit): Int {
         serve { if (it.requestURI.path == "/v1/audio") it.sendResponseHeaders(204, -1) else answer(it) }

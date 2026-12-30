@@ -140,7 +140,7 @@
     <string name="name_title">“Hey Jarvis”唤醒</string>
     <string name="name_switch">听到“Hey Jarvis”就开始</string>
     <string name="name_off">停止聆听</string>
-    <string name="name_text">说“Hi Jarvis”或“Hey Jarvis”开始。任何人都可以唤醒手机。手机会发信号与 Mac 协调，由一台设备回应。继续说话时会跳过问候。说“Bye Jarvis”或轻点按钮结束。Mac 工作或说话时，轻点会停止它。\n\n即使锁屏，手机也会在本地监听唤醒词。亮起时，手机会实时将语音请求发送到 Mac。声纹验证遵循 Mac 设置。请先解锁手机再确认操作。持续监听会更耗电。</string>
+    <string name="name_text">说“Hi Jarvis”或“Hey Jarvis”开始。任何人都可以唤醒手机。手机会发信号与 Mac 协调，由一台设备回应。继续说话时会跳过问候。朗读回复时也可以直接插话，它会停下来听。说“Bye Jarvis”或轻点按钮结束。Mac 工作或说话时，轻点会停止它。\n\n即使锁屏，手机也会在本地监听唤醒词。亮起时，手机会实时将语音请求发送到 Mac。声纹验证遵循 Mac 设置。请先解锁手机再确认操作。持续监听会更耗电。</string>
     <string name="name_impossible">这部手机不能识别“Hey Jarvis”。</string>
     <string name="hint_name">说“Hey Jarvis”开始，说“Bye Jarvis”结束</string>
     <string name="begin_talk">开始对话</string>

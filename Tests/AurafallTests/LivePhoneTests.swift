@@ -117,6 +117,43 @@ extension SharedAgentTests {
         #expect(opened.isEmpty && scene.agent.opened.isEmpty)
     }
 
+    @MainActor @Test func theMacTellsWhoTalksOverAPhonesReply() async throws {
+        let scene = try await PhoneScene(voice: true)
+        defer { scene.end() }
+        let phone = try scene.pair()
+        var words = "tell me a story"
+        scene.link.hear = { _ in words }
+        #expect(try await scene.say("tell me a story", phone.token).status == 200)
+        scene.claudeReplies("The captain moved the meeting to three. Jarvis was a small cat.")
+        let speech = try #require(try await scene.ask("GET", "/v1/state", phone.token).json["speech"] as? String), sound = Self.sound(0.5)
+        func look(_ text: String, sure: Bool = true, named: Bool = false, over: String? = nil) async throws -> Bool? {
+            words = text
+            let headers = ["Content-Type": "audio/x-jarvis-pcm", "X-Speech": over ?? speech, "X-Sure": sure ? "1" : "0", "X-Named": named ? "1" : "0"]
+            return try await scene.ask("POST", "/v1/overheard", phone.token, headers, sound).json["theirs"] as? Bool
+        }
+        func looks(_ texts: String..., sure: Bool = true, named: Bool = false, over: String? = nil) async throws -> [Bool?] {
+            var all: [Bool?] = []
+            for text in texts { all.append(try await look(text, sure: sure, named: named, over: over)) }
+            return all
+        }
+        #expect(try await looks("the captain moved", "the meeting to three") == [false, false])   // its own words
+        #expect(try await looks("wait") == [true])
+        #expect(try await looks("stop", sure: false) == [true])
+        #expect(try await looks("what about", "what about friday") == [false, true])   // twice words of their own
+        #expect(try await looks("yeah", "what's the", "what's the time", sure: false) == [false, false, false])   // it doesn't know the room yet
+        #expect(try await looks("open", "open my notes", "open my notes and write", sure: false, over: "first") == [false, false, true])   // but that is a sentence
+        #expect(try await looks("open my notes", over: "another") == [false])   // a new reply begins anew
+        // The phone thought it heard a name. Only the name counts, and once is enough.
+        #expect(try await looks("yeah", "yeah", "jarvis was a small", "bye jarvis", named: true) == [false, false, false, true])
+        // "Wait" has done what it was for. Anything more is a request.
+        #expect(try await looks("wait") == [true])
+        #expect(try await scene.say("wait", phone.token).json["status"] as? String == "quiet")
+        #expect(try await scene.say("wait", phone.token).json["status"] as? String == "accepted" && scene.requests.count == 2)
+        scene.link.words = { (try await $1($0), .someoneElse) }
+        #expect(try await looks("what about friday", "what about friday", "stop") == [false, false, true])
+        #expect(try await scene.ask("POST", "/v1/overheard", nil, [:], sound).status == 401)
+    }
+
     @MainActor @Test func theRestOfARequestBelongsToItsBeginning() async throws {
         let scene = try await PhoneScene()
         defer { scene.end() }
