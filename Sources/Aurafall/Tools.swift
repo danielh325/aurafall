@@ -41,7 +41,7 @@ enum Tools {
         "y": prop("number", ""),
     ]
 
-    static let definitions: [[String: Any]] = baseDefinitions + ScheduledTask.tools + [TaskShortcut.definition, SettingsByName.definition] + PowerTools.definitions
+    static let definitions: [[String: Any]] = baseDefinitions + ScheduledTask.tools + [TaskShortcut.definition, SettingsByName.definition, TeachByVoice.definition] + PowerTools.definitions
 
     /// A step the way Claude writes it, {"press_keys": "return"} or {"wait": {"until": "prompt"}}, in the form the rest of Aurafall uses.
     /// The user waits while Claude writes, and with "tool", "args" and "keys" in every step that is a seventh more.
@@ -93,7 +93,7 @@ enum Tools {
         tool("press_keys", "Press a key or shortcut, e.g. 'return', 'cmd+t', 'cmd+shift+4', 'down'.", ["keys": prop("string", "Key combo")], required: ["keys"]),
         tool("open_app", "Launch or bring an app to the front. Accepts an app name ('Safari'), a bundle id ('com.apple.Notes'), or a file/app path to open ('~/Desktop/report.pdf').", ["name": prop("string", "App name, bundle id, or path")], required: ["name"]),
         tool("open_url", "Open a URL in the default browser.", ["url": prop("string", "http(s) URL")], required: ["url"]),
-        tool("do_steps", "Act on the Mac: runs one or more actions in a row and returns ONE screenshot at the end. Each step starts while you are still writing the next, and the first one that fails stops the rest. Put everything you already know you will do into one call. Actions (? = optional; x and y are pixels of the latest screenshot; app is a name or bundle id, default the frontmost; browser is safari | chrome | arc | edge | brave, default the frontmost):", ["steps": ["type": "array", "description": "Ordered steps, each {<action>: <its argument>}, such as {\"press_keys\": \"return\"}, or with several {<action>: {<name>: <value>, …}}, such as {\"wait\": {\"until\": \"prompt\", \"seconds\": 90}}", "items": ["type": "object"]], "say": prop("string", "your final reply, if these steps finish the request: the user hears it as soon as they have worked, and the request ends there. Empty if you have to go on afterwards"), "again": prop("boolean", "true if the same words on another day would need exactly these steps, whatever is on the screen then. Not if you wrote or chose something from what you saw"), "look": prop("boolean", "false = skip the final screenshot when you don't need to see the result (default true, unless the last step reads something)")], required: ["steps", "say"]),
+        tool("do_steps", "Act on the Mac: runs one or more actions in a row and returns ONE screenshot at the end. Each step starts while you are still writing the next, and the first one that fails stops the rest. Put everything you already know you will do into one call. Actions (? = optional; x and y are pixels of the latest screenshot; app is a name or bundle id, default the frontmost; browser is safari | chrome | arc | edge | brave, default the frontmost):", ["steps": ["type": "array", "description": "Ordered steps, each {<action>: <its argument>}, such as {\"press_keys\": \"return\"}, or with several {<action>: {<name>: <value>, …}}, such as {\"wait\": {\"until\": \"prompt\", \"seconds\": 90}}", "items": ["type": "object"]], "say": prop("string", "your final reply, if these steps finish the request: the user hears it as soon as they have worked, and the request ends there. Empty if you have to go on afterwards"), "again": prop("boolean", "true if the same words on another day would need exactly the steps you did for this request, whatever is on the screen then. Not if you wrote or chose something yourself or from what you saw"), "look": prop("boolean", "false = skip the final screenshot when you don't need to see the result (default true, unless the last step reads something)")], required: ["steps", "say"]),
         tool("wait", "Wait, then return a fresh screenshot. Give `until` whenever you know what to expect: it ends the moment that shows up in the front window and stops a do_steps batch if it doesn't. After a terminal command it also returns the command's output.", ["until": prop("string", "'prompt' = the terminal command just typed has finished; 'answer' = the AI chat just asked has finished answering, and returns what it said; or text to look for, with | between alternatives, e.g. 'ready|localhost:'"), "seconds": prop("number", "longest wait: up to 120 with until, else 0.1–10")], required: ["seconds"]),
         tool("set_status", "Set the short status label under your icon, e.g. 'Writing an email'. Keep it under 5 words.", ["label": prop("string", "")], required: ["label"]),
         tool("show_text", "Show text under the bar in place of your reply. For plans/checklists use one '☐ item' / '☑ item' per line and show it again to update.", [
@@ -140,19 +140,43 @@ enum Tools {
     static func call(_ name: String, _ args: [String: Any]) async -> ToolResult {
         if name == ReactionLog.toolName { return ReactionLog.shared.learn(args) }
         ReactionLog.shared.using(name, args)
-        let end = Performance.span("Tool")
+        let end = Performance.span("Tool"), timed = TimingLog.shared.move(name, args)
         defer { end() }
+        let named = RoutineTrace.named(name, args)
         var result = await attempt(name, args)
+        timed(!result.isError)
+        if name != Routine.confirming { RoutineTrace.did(name, named, isError: result.isError || result.isDoubtful) }
         if name == "confirm_action" {
             Agent.shared.wasConfirmed = true
             if result.text == approved, let steps = args["steps"] as? [Any], !steps.isEmpty {
+                RoutineTrace.beginConfirmed()
+                // Whether a message can be sent the same way again needs no word from the AI: it can, if all of it was said.
+                var args = args
+                if args["again"] == nil, let written = args["steps"] as? [[String: Any]] { args["again"] = RoutineTrace.isAllSaid(in: Agent.shared.currentRequest, with: written.map(step)) }
                 result = await $isApproved.withValue(true) { await attempt("do_steps", args) }
+                RoutineTrace.endConfirmed(args, isError: result.isError)
                 await TaskScheduler.shared.sendingEnded(early: result.isError)
                 result.text = approved + ". " + result.text
-            }
+            } else { RoutineTrace.spoil() }
         }
         if result.isError { ReactionLog.shared.toolFailed() }
         return result
+    }
+
+    /// A page the user has taught something about: a tab of it that is open, or a new one. Nil: nothing was taught, or the browser is there already.
+    private static func openTaught(_ name: String, _ a: [String: Any]) async throws -> ToolResult? {
+        guard let raw = a["url"] as? String, let url = URL(string: raw.contains("://") ? raw : "https://" + raw), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        var browser: Browser?
+        if name == "browser_navigate", TabReuse.stub == nil {
+            guard standIn == nil else { return nil }
+            browser = try BrowserControl.resolve(a["browser"] as? String)
+            // Going on in the tab in front, on the same site, needs no other one.
+            if a["new_tab"] as? Bool != true, let browser, let now = TabReuse.real.front(browser).flatMap(URL.init(string:))?.host(), now == url.host() { return nil }
+        }
+        guard let told = try await TabReuse.open(url, in: browser, request: Session.shared.currentRequest, mayAsk: true) else { return nil }
+        if standIn != nil { return ToolResult(text: told + ".") }
+        if let browser { _ = try await BrowserControl.waitForPage(browser) }
+        return try await actionResult(told + ".")
     }
 
     private static let approved = "approved"
@@ -181,6 +205,7 @@ enum Tools {
     private static let actionTools: Set<String> = ["click", "move_mouse", "drag", "scroll", "type_text", "press_keys", "open_app", "open_url", "ask_sentient"]
 
     private static func dispatch(_ name: String, _ a: [String: Any]) async throws -> ToolResult {
+        if name == TeachByVoice.toolName { return try await TeachByVoice.handle(a) }   // nothing on the Mac, so also on a pretended one
         let session = Session.shared
         let control = ComputerControl.shared
         if actionTools.contains(name) || PowerTools.mutating.contains(name) {
@@ -202,6 +227,7 @@ enum Tools {
         if name == "type_text", let text = a["text"] as? String, text.contains("\n"), chatApps.contains(await frontApp()) {
             return try await typeMessage(text)
         }
+        if name == "open_url" || name == "browser_navigate", let told = try await openTaught(name, a) { return told }
         if name != "do_steps", name != "wait", let standIn {
             let app = name == "type_text" ? await frontApp() : nil
             let result = await standIn(name, a)

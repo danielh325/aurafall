@@ -17,7 +17,7 @@ enum QuickRoute: Equatable {
     private static let lead = #"^(?:(?:um+|uh+|ok(?:ay)?|hey|aura\s?fall|now|so|please|just|(?:can|could|would|will)\s+you|i\s+want(?:\s+you)?\s+to|i\s+need\s+you\s+to|let'?s)[\s,]+)+"#
     private static let trail = #"(?:[\s,]+(?:please|for\s+me|now|thanks|thank\s+you))*[\s,.!?]*$"#
     private static let go = #"(?:go|switch|change|move|jump)(?:\s+over)?\s+to\s+"#
-    private static let sites = [
+    static let sites = [
         "youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "google": "https://www.google.com",
         "github": "https://github.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai",
         "vercel": "https://vercel.com/dashboard", "supabase": "https://supabase.com/dashboard", "stack overflow": "https://stackoverflow.com", "npm": "https://www.npmjs.com",
@@ -191,6 +191,9 @@ enum QuickRoute: Equatable {
     }
 
     var isSite: Bool { if case .openURL = self { true } else { false } }
+    /// Which kind of step it is, and nothing of what is in it.
+    var name: String { Mirror(reflecting: self).children.first?.label ?? "\(self)" }
+
     /// The app or site this opens.
     var place: String? {
         switch self {
@@ -199,6 +202,8 @@ enum QuickRoute: Equatable {
         default: nil
         }
     }
+    /// The same as people call it: "Instagram".
+    var placeName: String? { if case .openURL(let url) = self { url.host().map(Routine.siteName) } else { place } }
 
     /// "I'm leaving, keep working" and everything about staying awake.
     private static func away(_ s: String) -> QuickRoute? {
@@ -356,6 +361,7 @@ enum QuickRoute: Equatable {
 
     /// Does it and returns the line to show the user.
     @MainActor func run() async throws -> String {
+        if case .openURL(let url) = self, let told = try await TabReuse.open(url, request: Session.shared.currentRequest, mayAsk: false) { return told.hasPrefix("Reused") ? "Went to your \(TabReuse.name(of: url)) tab." : "Opened \(TabReuse.name(of: url))." }
         if let standIn = Tools.standIn { return await standIn("quick", ["route": "\(self)"]).text }
         switch self {
         case .openApp(let name):

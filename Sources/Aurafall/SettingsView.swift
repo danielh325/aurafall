@@ -29,6 +29,8 @@ struct SettingsView: View {
 
 struct GeneralSettings: View {
     @EnvironmentObject var settings: AppSettings
+    @ObservedObject private var routines = SavedRoutines.shared
+    @State private var asksToReset = false
 
     var body: some View {
         Form {
@@ -87,14 +89,18 @@ struct GeneralSettings: View {
                 if settings.memory.isEmpty { Text("Nothing remembered yet.").foregroundStyle(.secondary) } else {
                     DisclosureGroup("What it remembers") { Text(settings.memory).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
                 }
-                if Routine.count > 0 { LabeledContent("Requests it repeats instantly", value: "\(Routine.count)") }
                 HStack {
                     Button("Forget recent conversation") { Agent.clearHistory(); Agent.shared.interrupt(); Agent.shared.prewarm() }
                     Spacer()
-                    Button("Reset memory", role: .destructive) { settings.memory = ""; Routine.forgetAll(); Agent.shared.restartWhenIdle() }
-                        .disabled(settings.memory.isEmpty && Routine.count == 0)
+                    Button("Reset memory", role: .destructive) { asksToReset = true }
+                        .disabled(settings.memory.isEmpty && routines.all.isEmpty)
+                        .confirmationDialog("Reset memory?", isPresented: $asksToReset) {
+                            Button("Delete notes and routines", role: .destructive) { settings.memory = ""; routines.forgetAll(); Agent.shared.restartWhenIdle() }
+                        } message: { Text(RoutineSettings.resetText(routines.all.count)) }
                 }
             }
+            RoutineSettings()
+            TimingSettings()
             Section {
                 TextField("Path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
             } header: { Text("Claude Code") } footer: {

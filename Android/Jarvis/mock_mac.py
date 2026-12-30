@@ -206,10 +206,12 @@ class Mac(BaseHTTPRequestHandler):
         self.answer(204)
 
     def change_setting(self, asked):
-        """Keeps values, and says yes to everything else."""
+        """Keeps values, and says yes to everything else; a form without a number or an action is refused."""
         if "set" in asked:
             chosen.update(asked["set"])
             return self.answer(200, {"status": "ok", "message": None, "page": self.pages()})
+        values = asked.get("values", {})
+        if "action" in values and not values["action"]: return self.answer(200, {"status": "refused", "message": "Say what to do.", "page": self.pages()})
         self.answer(200, {"status": "ok", "message": "Saved.", "page": self.pages()})
 
     def screen(self, view, tag):

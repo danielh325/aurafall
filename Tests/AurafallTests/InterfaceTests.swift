@@ -36,9 +36,9 @@ private let chinese = (try? PropertyListSerialization.propertyList(from: Data(co
 
 /// Texts that come from elsewhere in the app and are only translated where they are shown.
 @MainActor @Test func namesAndStatesHaveChineseOnes() {
-    var texts = ConfirmKind.allCases.flatMap { [$0.title, $0.detail] } + ConfirmKind.Level.allCases.map(\.title)
+    var texts = ConfirmKind.allCases.flatMap { [$0.title, $0.detail] } + ConfirmKind.Level.allCases.map(\.title) + TeachRule.Section.allCases.map(\.title)
     texts += SettingsFile.Part.allCases.filter { $0 != .ai }.flatMap { [$0.rawValue, $0.detail] } + SettingsFile.items.map(\.title)
-    texts += ActionSpeed.allCases.map(\.rawValue) + SpeedTier.allCases.map(\.rawValue) + Provider.allCases.map(\.needs)
+    texts += ActionSpeed.allCases.map(\.rawValue) + SpeedTier.allCases.map(\.rawValue) + ReplyPreview.examples.map(\.title) + ActionPreview.State.allCases.map(\.rawValue) + Provider.allCases.map(\.needs)
     texts += [ScheduledTask.State.waiting, .acting, .following, .done, .expired, .failed, .stopped].map(\.label) + [Away.Reason.turnedOff, .opened, .closed, .touched, .locked, .slept, .lowBattery, .tooHot, .timeUp, .lostHold].map(\.text)
     texts += ["Ready", "Listening", "Thinking", "Waiting for you", "Review before I continue", "You're in control", "Something went wrong", "Say what to do."]
     for text in texts { #expect(Interface.translate(text, .zh) != text && Interface.translate(text, .en) == text, "\(text)") }
@@ -56,6 +56,7 @@ extension SharedAgentTests {
         Interface.apply()
         #expect(tr("Undo") == "撤销" && tr("\(3) waiting") == "3 个等待中" && Interface.time(90) == "1 小时 30 分钟")
         #expect(Interface.text("Reused an existing GitHub tab", with: "GitHub") == "已使用打开的 GitHub 标签页")
+        #expect(Interface.rule(TeachRule(section: .say, when: "", wish: "简短")) == "始终：简短")
         // It is what counts where nothing tells, and only there.
         #expect(Language.of("27") == .zh && Language.of("👍") == .zh && Language.of("Open Notes") == .en && Language.of("打开备忘录") == .zh && TaskScheduler.shared.language == .zh)
         settings.interfaceLanguage = "en"

@@ -104,6 +104,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         AppSettings.shared.expectChoiceOfAI()
         Language.standard = AppSettings.shared.ownLanguage
+        TeachMerge.shared.tidy()
+        SavedRoutines.shared.tidy()
+        TimingLog.shared.tidy()
         AppSettings.shared.splitConfirmations()
         Agent.shared.prewarm()
         if Self.needsSetup { showOnboarding() } else { showBarOrChoice() }
@@ -150,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        SavedRoutines.shared.keep()
         Agent.shared.interrupt()
         AgentJobs.shared.cancelAll()
     }

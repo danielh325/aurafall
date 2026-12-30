@@ -116,6 +116,26 @@ class MacTest {
         assertEquals(listOf("s1", "1", "0", "audio/x-jarvis-pcm", "3200"), listOf("X-Speech", "X-Sure", "X-Named", "Content-Type", "Content-Length").map { asked.requestHeaders.getFirst(it) })
     }
 
+    @Test fun `hears which sentence begins, if it asks`() = runBlocking {
+        fun part(kind: Int, body: ByteArray) = ByteBuffer.allocate(5 + body.size).put(kind.toByte()).putInt(body.size).put(body).array()
+        serve {
+            it.sendResponseHeaders(200, 0)
+            it.responseBody.write(part(3, "你好。".toByteArray()) + part(1, ByteArray(4)) + part(3, "Hi.".toByteArray()) + part(1, ByteArray(2)) + part(0, ByteArray(0)))
+        }
+        val got = mutableListOf<Any>()
+        assertEquals("", mac.speechParts("x", 0, { got += it }) { got += it.size })
+        assertEquals(listOf("你好。", 4, "Hi.", 2), got)
+        mac.speechParts("x", 0) { }
+        assertEquals(listOf("1", null), requests.map { it.requestHeaders.getFirst("X-Says") })
+    }
+
+    @Test fun `scrolls once, and says why not`() = runBlocking {
+        serve { if (requests.size == 1) it.answer(200, """{"way":"direct"}""") else it.answer(409, """{"error":"Somebody is using your Mac right now."}""") }
+        assertEquals("direct", mac.scroll("view", 7, -600))
+        assertEquals(409, assertThrows(Refused::class.java) { runBlocking { mac.scroll("view", 8, 600) } }.status)
+        assertEquals(listOf("/v1/scroll" to "view", "/v1/scroll" to "view"), requests.map { it.requestURI.path to it.requestHeaders.getFirst("X-Live") })
+    }
+
     /** Speaks, pauses and returns how long the pause may last once the Mac has had its say. */
     private suspend fun kotlinx.coroutines.CoroutineScope.patience(answer: (HttpExchange) -> Unit): Int {
         serve { if (it.requestURI.path == "/v1/audio") it.sendResponseHeaders(204, -1) else answer(it) }
@@ -264,7 +284,7 @@ class WatchTest {
         server.createContext("/v1/screen") { e ->
             seen += Triple(e.requestHeaders.getFirst("X-Live"), e.requestHeaders.getFirst("If-None-Match"), e.remoteAddress.port)
             when (seen.size) {
-                1, 3 -> { e.responseHeaders.add("ETag", "t${seen.size}"); e.sendResponseHeaders(200, 3); e.responseBody.write(byteArrayOf(1, 2, seen.size.toByte())) }
+                1, 3 -> { e.responseHeaders.add("ETag", "t${seen.size}"); if (seen.size == 3) e.responseHeaders.add("X-Scroll", "12"); e.sendResponseHeaders(200, 3); e.responseBody.write(byteArrayOf(1, 2, seen.size.toByte())) }
                 2 -> e.sendResponseHeaders(204, -1)
                 4 -> """{"error":"Somebody at your Mac ended this."}""".let { e.sendResponseHeaders(409, it.length.toLong()); e.responseBody.write(it.toByteArray()) }
                 else -> """{"error":"Your Mac is locked"}""".let { e.sendResponseHeaders(503, it.length.toLong()); e.responseBody.write(it.toByteArray()) }
@@ -276,7 +296,8 @@ class WatchTest {
         assertEquals("t1", first.tag)
         assertEquals(3, first.file.size)
         assertNull(mac.watch("view", first.tag))
-        assertEquals("t3", mac.watch("view", first.tag)!!.tag)
+        assertNull(first.scroll)
+        assertEquals("t3" to 12, mac.watch("view", first.tag)!!.let { it.tag to it.scroll })
         assertEquals("Somebody at your Mac ended this.", assertThrows(Refused::class.java) { runBlocking { mac.watch("view", "t3") } }.message)
         assertEquals("Your Mac is locked", assertThrows(NotReady::class.java) { runBlocking { mac.watch("view", "t3") } }.why)
         assertEquals(listOf(null, "t1", "t1", "t3", "t3"), seen.map { it.second })

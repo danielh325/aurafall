@@ -100,7 +100,7 @@ final class Agent {
     purchase or payment, or permanently deleting files/data, and say which kind it is. The app knows what the user wants to be asked about. Give it the steps that do it: they run the moment it is approved, and never otherwise. If it returns cancelled, don't do it.
     - If an action reports the user is using the mouse/keyboard, stop and let them drive; they come first.
     - If the user asks to change reply colors, call set_reply_style; for bigger text pass size to show_text.
-    - When the user states a lasting preference, or you learn a project's folder, dev command or deploy page, save it with remember \
+    - When the user wants something said or done differently from now on, call save_rule. When they tell you a lasting fact about themselves, or you learn a project's folder, dev command or deploy page, save it with remember \
     (inside do_steps) and use it next time instead of looking around.
     - Never enter passwords or bypass security prompts; ask the user to do it.
 
@@ -134,8 +134,9 @@ final class Agent {
 
     var isRunning: Bool { process?.isRunning == true }
 
-    func send(_ text: String, note: String? = nil) {
-        if confirmEarly(text) { return }
+    /// `relearn` hears once what came of this request, and only of this one.
+    func send(_ text: String, note: String? = nil, relearn: ((Relearn.Result) -> Void)? = nil) {
+        if relearn != nil { cancelEarly() } else if confirmEarly(text) { return }
         do {
             if isRunning, launchedConfig != currentConfig { interrupt() }   // tier or instructions changed
             if !isRunning { try launch() }
@@ -143,8 +144,10 @@ final class Agent {
             let length = turnActive ? nil : ReplyLength.shared.choose(for: text)
             ReactionLog.shared.willReply(length)
             deliver(text, note, length)
+            self.relearn = relearn
             logRequest(text)
         } catch {
+            relearn?(.stopped("The AI couldn't be started."))
             failToStart(error)
         }
     }
@@ -194,12 +197,16 @@ final class Agent {
         }
     }
 
+    /// What the user has taught that went along with the latest request.
+    private(set) var supplied: TeachRules.Guidance?
+
     /// For tests: what goes along with a request.
     var onNote: ((String?) -> Void)?
 
     private func deliver(_ text: String, _ note: String?, _ length: ReplyLength.Choice?) {
         onNote?(note)
         dropCheck()
+        endRelearn(.stopped("You went on to something else."))
         turnStart = Date()
         requestFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         (request, callsInTurn, hasActed, routine, given, isFinished, wasConfirmed) = (text, 0, false, nil, nil, false, false)
@@ -208,14 +215,19 @@ final class Agent {
         let look = !turnActive
         joinedTurn = turnActive
         turnActive = true
+        if joinedTurn { RoutineTrace.spoil() } else { RoutineTrace.begin() }
+        TimingLog.shared.asksAI(isJoined: joinedTurn, isEarly: early != nil)
         if warming {   // the user is quicker than the warm-up
             warming = false
             if hasBegun { stopReply() }   // cancelled before that, Claude would forget the conversation so far too
         }
+        let taught = TeachRules.shared.guidance(for: SavedRoutines.shared.source(of: text) ?? text, front: NSWorkspace.shared.frontmostApplication?.localizedName ?? "")
+        supplied = taught
         let past = historyOwed ? Self.pastConversation : nil
         let id = turn, target = stdin
         let own = Self.openings(in: text, isSeen: early != nil), first = own + opened.filter { !own.contains($0) }, before = glance
         glance = nil
+        let note = SavedRoutines.shared.meaning(of: text).map { [$0, note].compactMap { $0 }.joined(separator: "\n\n") } ?? note
         let inChinese = early == nil ? PhoneLink.shared.language.noteForClaude : nil   // a head start is always from the Mac's microphone
         browserForm = nil
         let context = look && early == nil && first.isEmpty ? browserContext(text, front: requestFront) : nil
@@ -235,16 +247,25 @@ final class Agent {
             }
             let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
             let begun = first.isEmpty ? nil : "[\(AppName.current) itself is opening \(first.compactMap(\.place).joined(separator: " and ")) and bringing it to the front, so go on from there and don't open it again.\(early != nil ? " The picture may be from just before that." : "")]"
-            let full = [past, cutOff, takeNotes(), text, note, inChinese, begun, ReplyLength.note(length), AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
+            let full = [past, cutOff, takeNotes(), text, note, inChinese, begun, ReplyLength.note(length), taught.note, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
                 let message = try Self.userMessage(full, screen: screen)
                 Performance.trace.emitEvent("ModelWrite")
+                TimingLog.shared.sentToAI(isEarly: early != nil)
                 target.send(message) { [self] in if id == turn { failToStart($0) } }
                 historyOwed = false
                 droppedEarly = false
                 early?.isSent = true
             } catch { failToStart(error) }
         }
+    }
+
+    /// Who waits for the steps of the request under way.
+    private var relearn: ((Relearn.Result) -> Void)?
+    private func endRelearn(_ result: Relearn.Result) {
+        guard let waiting = relearn else { return }
+        relearn = nil
+        waiting(result)
     }
 
     private var turnActive = false {
@@ -288,6 +309,7 @@ final class Agent {
     /// Things Claude may do during that check without it meaning that something went wrong.
     private static let checks: Set<String> = ["remember", "screenshot", "wait", "ui_tree", "browser_read", "browser_tabs", "list_windows"]
     private var request = "", callsInTurn = 0
+    var currentRequest: String { request }
     /// Claude has begun to do something for the current request, and not only looked.
     private(set) var hasActed = false
     private var routine: Routine?
@@ -331,6 +353,7 @@ final class Agent {
     /// The user has moved on, so the check of the last request no longer matters.
     func dropCheck() {
         guard told != nil else { return }
+        endRelearn(.stopped("You went on before the result was checked."))
         told = nil
         turn += 1
         (turnActive, joinedTurn, isReplying) = (false, false, false)
@@ -473,6 +496,7 @@ final class Agent {
         turnActive = false
         beforeReply = true
         gone.calls.forEach { $0.go.resume(returning: false) }
+        TimingLog.shared.headStartDropped()
         guard gone.isSent else { return }
         droppedEarly = true
         if !gone.isOver {
@@ -486,6 +510,7 @@ final class Agent {
         guard let ready = early else { return false }
         guard ready.text == text else { cancelEarly(); return false }
         early = nil
+        TimingLog.shared.headStartCounts()
         ReactionLog.shared.willReply(ready.length)
         openFirst(of: text, isSeen: true)
         logRequest(text)
@@ -562,7 +587,9 @@ final class Agent {
     }
 
     func startOpening(_ places: [QuickRoute]) {
+        TimingLog.shared.opens(places)
         let id = UUID(), before = opening?.isOver == false ? opening?.problem : nil
+        let request = Session.shared.input.isEmpty ? Session.shared.currentRequest : Session.shared.input   // the user may still be saying it
         opening = (id, Task {
             defer { if opening?.id == id { opening?.isOver = true } }
             if let problem = await before?.value { return problem }
@@ -570,6 +597,7 @@ final class Agent {
                 do {
                     switch place {
                     case .openApp(let name) where Tools.standIn != nil: _ = await Tools.standIn?("open_app", ["name": name])
+                    case .openURL(let url) where try await TabReuse.open(url, request: request, mayAsk: false) != nil: break
                     case .openURL(let url) where Tools.standIn != nil: _ = await Tools.standIn?("open_url", ["url": url.absoluteString])
                     default: _ = try await place.run()
                     }
@@ -606,6 +634,7 @@ final class Agent {
     }
 
     private func failToStart(_ error: Error) {
+        endRelearn(.stopped("The AI couldn't be reached."))
         turnActive = false
         if let problem = (error as? ToolError)?.message, [AppSettings.noServiceChosen, AppSettings.engineMissing, AppSettings.serviceIncomplete].contains(problem) {
             Session.shared.phase = .error(problem)
@@ -733,6 +762,7 @@ final class Agent {
     /// A fresh Claude has no turn under way and has seen no screenshots.
     private func forgetTurn() {
         browserForm = nil
+        endRelearn(.stopped("It was stopped."))
         early?.calls.forEach { $0.go.resume(returning: false) }
         early = nil
         (told, given, isFinished) = (nil, nil, false)
@@ -784,7 +814,7 @@ final class Agent {
         do_steps returns a new frame. Batch only predictable steps. When they finish the task, give your short reply as say.
         Retain needed values across views. Ask before unsafe actions.
         """ : AppName.put(in: Self.systemPrompt)
-        if !guest { prompt += "\n\nReply in the language of the user's latest request. If that isn't clear, such as for a name or a number alone, use \(settings.ownLanguage.isChinese ? "standard Mandarin in Simplified Chinese" : "English")." }
+        if !guest { prompt += "\n\nReply in the language of the user's latest request. If that isn't clear, such as for a name or a number alone, use \(settings.ownLanguage.isChinese ? "standard Mandarin in Simplified Chinese" : "English").\n\n" + TeachRules.explanation }
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
         }
@@ -904,6 +934,7 @@ final class Agent {
             return
         }
         if type == "stream_event", (e["event"] as? [String: Any])?["type"] as? String == "message_start" { beforeReply = false }
+        if type == "stream_event" { TimingLog.shared.aiEvent((e["event"] as? [String: Any])?["type"] as? String, isEarly: early != nil) }
         if early != nil { early?.events.append(e) } else { handle(e) }
     }
 
@@ -954,10 +985,10 @@ final class Agent {
                     if let id = block["id"] as? String, id == headStart?.id { headStart?.isComplete = true }
                     let short = name.replacingOccurrences(of: "mcp__aurafall__", with: "")
                     session.log("→ \(short)")
-                    if short != "remember", short != ReactionLog.toolName { callsInTurn += 1 }
+                    if short != "remember", short != ReactionLog.toolName, short != TeachByVoice.toolName { callsInTurn += 1 }
                     let steps = ((block["input"] as? [String: Any])?["steps"] as? [[String: Any]] ?? []).map(Tools.step)
                     let isOnlyLook = Self.checks.isSuperset(of: short == "do_steps" ? steps.map { $0["tool"] as? String ?? "" } : [short])
-                    if !isOnlyLook, short != ReactionLog.toolName { hasActed = true }
+                    if !isOnlyLook, short != ReactionLog.toolName, short != TeachByVoice.toolName { hasActed = true }
                     if told != nil, !isOnlyLook { told = nil; session.phase = .thinking }   // Claude is putting something right
                     if session.phase == .thinking { session.phase = .acting(Self.label(for: short)) }
                 }
@@ -971,13 +1002,26 @@ final class Agent {
             if told != nil, e["is_error"] as? Bool != true {   // checked, and right
                 aloud?.script?.end()
                 told = nil
-                if callsInTurn == 1, let routine { Routine.learn(routine, front: requestFront) }
+                if let waiting = relearn {
+                    relearn = nil   // the next line may start a fresh Claude, which ends whatever still waits
+                    defer { waiting(callsInTurn != 1 ? .unusable("It took more than one go, and only steps done in one go can be saved.") : routine.map { .steps($0, front: requestFront) } ?? .unusable("The AI expects to need other steps next time.")) }
+                    return recycleIfLarge()
+                }
+                // All that was done, over several goes and with names for places, or else the one list as it was written.
+                if let routine {
+                    let whole = RoutineTrace.whole(for: routine.request).map { Routine(request: routine.request, steps: $0, say: routine.say, source: routine.source) }
+                    if whole.map({ Routine.learn($0, front: requestFront) }) != true, callsInTurn == 1 { Routine.learn(routine, front: requestFront) }
+                }
+                RoutineTrace.spoil()
                 recycleIfLarge()
                 return
             }
             told = nil
             let isOffline = ["no_response", "connection_failed"].contains(e["api_error"] as? String)
             if isOffline, timesOffline < Self.offlineLimit { return carryOn() }
+            let waiting = relearn, didNothing = callsInTurn == 0
+            relearn = nil
+            defer { waiting?(.unusable(e["is_error"] as? Bool == true ? "It didn't work." : didNothing ? "The AI only answered, so there are no steps to save." : "The new steps didn't work out in one go.")) }   // last, once the reply is there
             if e["is_error"] as? Bool == true {
                 let problem = isOffline ? (AppSettings.shared.provider == .claude ? "I can't reach Claude. Check your internet connection, then ask again." : AppSettings.serviceUnreachable) : e["result"] as? String ?? "Something went wrong."
                 session.phase = .error(problem)

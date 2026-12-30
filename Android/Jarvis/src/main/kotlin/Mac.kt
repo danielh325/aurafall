@@ -18,7 +18,7 @@ class Refused(val status: Int, message: String) : Exception(message)
 class NotReady(val why: String?) : IOException(why ?: "${BuildConfig.NAME} isn't open on your Mac.")
 
 /** The Mac's screen as an image file. Without a [tag] the Mac is an older one that doesn't wait for changes. */
-class Picture(val tag: String?, val file: ByteArray)
+class Picture(val tag: String?, val file: ByteArray, val scroll: Int? = null)
 
 /** The phone recorded this without a button: where the name ends in it, in ms, if it was said. */
 class ByItself(val nameEnds: Int?, /** Said right after its name, so it is surely meant for the Mac. */ val isCalled: Boolean = false)
@@ -73,7 +73,7 @@ suspend fun <T : Any> untilAnswered(
 class Welcome(val token: String, val name: String?, val host: String?)
 
 /** One picture of the Mac's screen as part of a video, or what changed since the last. Not [isNew] if it only makes the last one sharper. */
-class Frame(val number: Int, val width: Int, val height: Int, val delay: Int, val isNew: Boolean, val data: ByteArray)
+class Frame(val number: Int, val width: Int, val height: Int, val delay: Int, val isNew: Boolean, val data: ByteArray, val scroll: Int? = null)
 
 /** "Phone protocol, version 1" from docs/ecosystem.md. No answer is an [IOException], a refusal is [Refused]. */
 class Mac(private val route: Route, private val token: String? = null) {
@@ -152,9 +152,10 @@ class Mac(private val route: Route, private val token: String? = null) {
         return wav(sound.toByteArray(), SPEECH_RATE)
     }
 
-    /** The reply's sound while the Mac is still making it: 16-bit mono at [SPEECH_RATE], from byte [from] on. Returns what it couldn't say of it, mostly nothing. */
-    suspend fun speechParts(id: String, from: Int, onSound: (ByteArray) -> Unit): String =
-        call("GET", "/v1/speech/$id/parts", left = 15_000, headers = mapOf("X-From" to "$from")) { c ->
+    /** The reply's sound while the Mac is still making it: 16-bit mono at [SPEECH_RATE], from byte [from] on. Returns what it couldn't say of it, mostly nothing.
+     * [onSentence] gets the words of each sentence just before its sound; an older Mac doesn't tell. */
+    suspend fun speechParts(id: String, from: Int, onSentence: ((String) -> Unit)? = null, onSound: (ByteArray) -> Unit): String =
+        call("GET", "/v1/speech/$id/parts", left = 15_000, headers = listOfNotNull("X-From" to "$from", onSentence?.let { "X-Says" to "1" }).toMap()) { c ->
             DataInputStream(c.body.buffered()).use { sound ->
                 var rest: String? = null
                 while (rest == null) {
@@ -163,7 +164,7 @@ class Mac(private val route: Route, private val token: String? = null) {
                     if (size !in 0..MAX_PART) throw IOException("Not a part of a reply")
                     val part = ByteArray(size)
                     sound.readFully(part)
-                    when (kind) { 0 -> rest = String(part); 2 -> onSound(unpack(part)); else -> onSound(part) }
+                    when (kind) { 0 -> rest = String(part); 2 -> onSound(unpack(part)); 3 -> onSentence?.invoke(String(part)); else -> onSound(part) }
                 }
                 rest
             }
@@ -172,8 +173,13 @@ class Mac(private val route: Route, private val token: String? = null) {
     /** The next picture of the screen that isn't the one tagged [after], or null if nothing changes for a while. [view] is the same as long as somebody looks. */
     suspend fun watch(view: String, after: String?): Picture? =
         call("GET", "/v1/screen", headers = listOfNotNull("X-Live" to view, after?.let { "If-None-Match" to it }).toMap(), isKept = true) { c ->
-            if (c.status == 204) null else Picture(c.header("ETag"), c.body.readBytes())
+            if (c.status == 204) null else Picture(c.header("ETag"), c.body.readBytes(), c.header("X-Scroll")?.toIntOrNull())
         }
+
+    /** Scrolls the Mac's active window by [pixels], down if positive, for whoever looks at [view]. Never sent twice: a page that moves long after the tap would only confuse.
+     * [id] comes back with the first picture that shows it. Returns how the phone is connected. */
+    suspend fun scroll(view: String, id: Int, pixels: Int): String =
+        call("POST", "/v1/scroll", JSON, JSONObject().put("id", id).put("by", pixels).toString().toByteArray(), SCROLL_MS, headers = mapOf("X-Live" to view), isKept = true) { answer(it) { json -> json.getString("way") } }
 
     /** The Mac's settings once they differ from those tagged [after], or null if nothing changes for a while. An older Mac refuses with 404. */
     suspend fun settings(after: String?, lang: String): MacSettings? =
@@ -190,11 +196,12 @@ class Mac(private val route: Route, private val token: String? = null) {
      * thread. What is reported back tells the Mac how fast it may go. The parts are described in `ScreenVideo.swift`.
      */
     suspend fun film(view: String, onFrame: (Frame, shown: () -> Unit) -> Unit): String =
-        call("GET", "/v1/screen/video", left = SILENCE_MS, headers = mapOf("X-Live" to view)) { reply ->
+        call("GET", "/v1/screen/video", left = SILENCE_MS, headers = mapOf("X-Live" to view, "X-Scrolls" to "1")) { reply ->
             fun report(kind: Int, number: Int) = reply.report(ByteBuffer.allocate(5).put(kind.toByte()).putInt(number).array())
             fun DataInputStream.part(limit: Int) = ByteArray(readInt().also { if (it !in 0..limit) throw IOException("Not a picture") }).also(::readFully)
             val input = DataInputStream(reply.body)
             var why: String? = null
+            var scroll: Pair<Int, Int>? = null   // and the picture that shows it
             while (why == null) when (input.readByte().toInt()) {
                 0 -> why = String(input.part(4096))
                 1 -> {
@@ -207,8 +214,9 @@ class Mac(private val route: Route, private val token: String? = null) {
                     if (size !in 0..MAX_FRAME) throw IOException("Not a picture")
                     val data = ByteArray(size).also(input::readFully)
                     report(1, number)
-                    onFrame(Frame(number, width, height, delay, isNew, data)) { report(2, number) }
+                    onFrame(Frame(number, width, height, delay, isNew, data, scroll?.takeIf { it.second == number }?.first)) { report(2, number) }
                 }
+                3 -> scroll = input.readInt() to input.readInt()
             }
             why
         }
@@ -272,6 +280,7 @@ class Mac(private val route: Route, private val token: String? = null) {
         private const val ANSWER_MS = 30_000L
         private const val MAX_PART = 1 shl 20
         private const val MAX_FRAME = 1 shl 23
+        private const val SCROLL_MS = 3_000L
         const val SPEECH_RATE = 24_000
         /** The Mac sends at least a comment every 15 s. */
         const val SILENCE_MS = 40_000L

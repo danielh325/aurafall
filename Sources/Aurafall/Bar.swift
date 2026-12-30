@@ -366,6 +366,12 @@ struct BarView: View {
                 ReplyCard(text: reply, size: session.replySize, isQuestion: isAsking, width: replyWidth(reply))
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
+            if let preference = session.preference {
+                Text(preference).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
+                    .padding(.horizontal, 8).padding(.vertical, 3).glassEffect(.regular, in: .rect(cornerRadius: 9))
+                    .frame(maxWidth: BarController.widths.upperBound).help("From Settings › Teach")
+                    .transition(.opacity)
+            }
         }
         .onHover { isInside in
             session.isPointerOnBar = isInside
@@ -376,6 +382,7 @@ struct BarView: View {
         .animation(.spring(duration: 0.35), value: session.phase)
         .animation(.spring(duration: 0.35), value: agents.jobs)
         .animation(.spring(duration: 0.35), value: session.visibleReply)
+        .animation(.spring(duration: 0.35), value: session.preference)
         .animation(.spring(duration: 0.25), value: barWidth)
         .animation(.spring(duration: 0.3), value: isCompact)
     }

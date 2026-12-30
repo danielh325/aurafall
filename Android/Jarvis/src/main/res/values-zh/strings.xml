@@ -240,4 +240,18 @@
     <string name="diary_not_over">回复时听到声音，但继续说了</string>
     <string name="diary_checked">Mac 又听了一遍</string>
     <string name="diary_trained">声音训练</string>
+    <string name="scroll_up">向上滚动</string>
+    <string name="scroll_down">向下滚动</string>
+    <string name="scroll_later">Mac 处理完后才能滚动。</string>
+    <string name="scroll_old_mac">需要先更新 Mac 上的应用才能滚动。</string>
+    <string name="scroll_size">滚动距离</string>
+    <string name="size_small">小</string>
+    <string name="size_medium">中</string>
+    <string name="size_large">大</string>
+    <string name="diary_scroll">实时画面滚动</string>
+    <string name="live_screen">实时画面</string>
+    <string name="captions">字幕</string>
+    <string name="captions_more">显示全部</string>
+    <string name="captions_less">收起</string>
+    <string name="caption_size">字幕大小</string>
 </resources>

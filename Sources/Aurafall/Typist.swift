@@ -517,7 +517,7 @@ struct Typist {
         return AX.children(element).first.map { AX.string($0, kAXRoleAttribute) == kAXMenuItemRole } == true
     }
     /// The page as a whole, and the address of the part of it with this element, as a form is often a page within another.
-    private static func page(of element: AXUIElement) -> (whole: AXUIElement?, url: URL?) {
+    static func page(of element: AXUIElement) -> (whole: AXUIElement?, url: URL?) {
         var whole: AXUIElement?, url: URL?
         for one in sequence(first: element, next: { AX.parent($0) }).prefix(60) where AX.string(one, kAXRoleAttribute) == "AXWebArea" {
             whole = one

@@ -86,6 +86,30 @@ final class Session: ObservableObject {
         }
     }
     private func hideHeard() { heardTask?.cancel(); if heardText != nil { heardText = nil } }
+    /// What came of something the user taught, such as "Reused an existing Instagram tab". Only shown, never said, and gone a few seconds after the work is over.
+    @Published private(set) var preference: String? { didSet { fadePreference() } }
+    func showPreference(_ text: String?) { preference = text }
+    static var preferenceTime: TimeInterval = 4   // tests wait less
+    private var fading: Task<Void, Never>?
+    private func fadePreference() {
+        fading?.cancel()
+        guard preference != nil else { return }
+        fading = Task {
+            var left = Self.preferenceTime
+            while left > 0 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                if !isWorking, !isPointerOnBar { left -= 0.1 }
+            }
+            preference = nil
+        }
+    }
+    static var savedRoutine: String { "⚡ " + tr("Saved routine") }
+    /// The latest request in the user's words, which come before anything they taught.
+    private(set) var currentRequest = ""
+    /// A rule the app followed itself, and one that went to Claude with the request: whether it was followed is up to Claude.
+    static func used(_ rule: TeachRule) -> String { "✓ " + tr("Used your rule: \(rule.wish)") }
+    static func sent(_ rule: TeachRule) -> String { "✓ " + tr("Your rule went along: \(rule.wish)") }
 
     /// Shown for a moment where it otherwise says "Listening".
     @Published private(set) var notice: String?
@@ -107,7 +131,7 @@ final class Session: ObservableObject {
     /// The bar has to be there in full. Otherwise it is only a pill.
     var hasSomethingToShow: Bool {
         if case .error = phase { return visibleReply != nil }   // said once it has been read
-        return phase != .idle || micOn || startedEarly || notice != nil || heardText != nil || !input.isEmpty || visibleReply != nil
+        return phase != .idle || micOn || startedEarly || notice != nil || heardText != nil || !input.isEmpty || visibleReply != nil || preference != nil
     }
 
     // MARK: User actions
@@ -126,13 +150,14 @@ final class Session: ObservableObject {
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
     /// `isCalled`: said right after its name or the button, and not just overheard later in a conversation. `note`: what Claude should know besides. `byOwner`: it was their voice for sure, which is what unlocking takes.
     func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false, isSpokenHere: Bool = false, isCalled: Bool = false) {
+        let spoken = TimingLog.shared.takeSpoken()
         LiveGuide.shared.cancel()
         if confirmID != nil, !Voice.isGoodbye(text) {   // also about what a phone asked for
             switch settles(text) {
             case true?: return
             case nil where isReadingAnswer: resolveConfirm(false)   // they went on talking, so it was more than an answer
             case nil:
-                Task { if await !settlesOnceUnderstood(text) { submit(text, from: phone, note: note, byOwner: byOwner, isSpokenHere: isSpokenHere, isCalled: isCalled) } }
+                Task { if await !settlesOnceUnderstood(text) { TimingLog.shared.spoke(until: spoken); submit(text, from: phone, note: note, byOwner: byOwner, isSpokenHere: isSpokenHere, isCalled: isCalled) } }
                 return
             case false?: break
             }
@@ -150,31 +175,39 @@ final class Session: ObservableObject {
         (lastRequest, hasAskedMeanwhile) = (Date(), true)
         ComputerControl.shared.requestWasSent()
         if isOpen { BarController.shared.releaseFocus() }   // typed or spoken, what follows must reach the user's app
-        if let rest = Unlock.rest(of: text), unlocker.isLocked || isFree { return unlock(text, then: rest, from: phone, byOwner: byOwner) }
+        if let rest = Unlock.rest(of: text), unlocker.isLocked || isFree { return unlock(text, then: rest, from: phone, byOwner: byOwner, spoken: spoken) }
         if let c = askContinuation {
             askContinuation = nil
             phase = .thinking
             c.resume(returning: text)
             return
         }
+        TimingLog.shared.begin(text, from: phone, spokenUntil: spoken)
         dismiss { _ in true }
         reply = nil
+        currentRequest = text
+        if Agent.shared.opened.isEmpty { preference = nil }   // else it is about what was opened while they were still talking
         if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
+        else if Self.isComplaint(text), let last = SavedRoutines.shared.lastLearned, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
         Performance.trace.emitEvent("Route")
         if isFree, let number = TaskShortcut.number(in: text) {   // a shortcut's number, said or typed alone
             ReactionLog.shared.chose("task shortcut")
+            TimingLog.shared.chose("task shortcut")
             Agent.shared.cancelEarly()
             return TaskShortcuts.shared.start(number, said: text, from: phone)
         }
         if let quick = quickRoutes(text) {
             ReactionLog.shared.chose("shortcut", apps: quick.compactMap { if case .openApp(let app) = $0 { app } else { nil } })
+            TimingLog.shared.chose("built-in command")
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
             return run(quick, text)
         }
         if let routine = Routine.replay(text), !ReactionLog.shared.knowsBetter(text), !isWorking, !(phoneAsked && routine.pressesReturn) {   // that may send something, so Claude has another look
             ReactionLog.shared.chose("routine")
+            TimingLog.shared.chose("saved routine")
+            currentRequest = routine.source   // what the user taught goes by that, not by a phrase like "morning setup"
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
             Meanwhile.shared.begin(text, mayBeLong: false, meant: .known)   // it has the steps already
@@ -182,7 +215,23 @@ final class Session: ObservableObject {
         }
         phase = .thinking
         Agent.shared.send(text, note: note)
+        if preference == nil, let rule = Agent.shared.supplied?.about { preference = Self.sent(rule) }
         Meanwhile.shared.begin(text, meant: isCalled ? .called : phone == nil && !isSpokenHere ? .typed : nil)
+    }
+
+    /// The same for a step the app does by itself, without Claude.
+    func beginDirectly(_ label: String, for phone: UUID?, request: String = "", by how: String = "scheduled") {
+        LiveGuide.shared.cancel()
+        (phoneAsked, headStartJoined) = (phone != nil, .distantPast)
+        PhoneLink.shared.origin = phone
+        (lastRequest, hasAskedMeanwhile) = (Date(), !request.isEmpty)
+        ComputerControl.shared.requestWasSent()
+        TimingLog.shared.begin(request, from: phone, by: how)
+        if how == "scheduled" { TimingLog.shared.chose("scheduled") }
+        dismiss { _ in true }
+        (reply, lastRoutine, preference, currentRequest) = (nil, nil, nil, request)
+        BarController.shared.reveal()
+        phase = .acting(label)
     }
 
     /// Something the user scheduled earlier. Nobody may be looking, so `TaskScheduler` makes everything risky wait for a yes.
@@ -192,15 +241,16 @@ final class Session: ObservableObject {
         PhoneLink.shared.origin = phone
         (lastRequest, hasAskedMeanwhile) = (Date(), false)
         ComputerControl.shared.requestWasSent()
+        TimingLog.shared.begin(task, from: phone, by: "scheduled")
         dismiss { _ in true }
-        (reply, lastRoutine) = (nil, nil)
+        (reply, lastRoutine, preference, currentRequest) = (nil, nil, nil, task)
         phase = .acting("Starting your task")
         Agent.shared.send(task, note: note)
     }
 
     /// Unlocks the Mac, then does what else was asked for. Never through Claude, so nothing it reads can make it do that.
     /// Work under way goes on: it may be what the Mac has to be unlocked for.
-    private func unlock(_ text: String, then rest: String, from phone: UUID?, byOwner: Bool) {
+    private func unlock(_ text: String, then rest: String, from phone: UUID?, byOwner: Bool, spoken: Date?) {
         let asked = lastRequest, stopsBefore = stops, label = Phase.acting("Unlocking"), wasFree = isFree
         ReactionLog.shared.chose("shortcut")
         Agent.shared.cancelEarly()
@@ -211,7 +261,7 @@ final class Session: ObservableObject {
             let problem = byOwner ? await unlocker.unlock() : !unlocker.isLocked ? nil : unlocker.refusal
             guard lastRequest == asked, stops == stopsBefore, !wasFree || phase == label else { return }   // on to something else, or stopped
             if wasFree { phase = .idle }
-            if problem == nil, !rest.isEmpty { return submit(rest, from: phone) }
+            if problem == nil, !rest.isEmpty { TimingLog.shared.spoke(until: spoken); return submit(rest, from: phone) }
             finish(text, problem ?? Unlock.done)
         }
     }
@@ -238,7 +288,7 @@ final class Session: ObservableObject {
 
     /// Gives Claude a head start on what the user has probably finished saying.
     func startEarly(_ text: String, note: String? = nil) {
-        guard isFree, !isInstant(text) else { return }
+        guard isFree, !isInstant(text), Routine.replay(text) == nil || ReactionLog.shared.knowsBetter(text) else { return }   // no need for the AI
         if isPhoneWork { headStartJoined = Date() + Self.longestRequest }
         Agent.shared.startEarly(text, note: note)
     }
@@ -251,7 +301,7 @@ final class Session: ObservableObject {
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || (isFree && TaskShortcut.number(in: text) != nil) || quickRoutes(text) != nil || (isFree && Routine.replay(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || (isFree && TaskShortcut.number(in: text) != nil) || quickRoutes(text) != nil || (isFree && Routine.replay(text)?.isWhole(text) == true && !ReactionLog.shared.knowsBetter(text)) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -262,24 +312,31 @@ final class Session: ObservableObject {
     private func run(_ routine: Routine, _ text: String) {
         phase = .acting("Working")
         let agent = Agent.shared
-        agent.openFirst(of: text)
+        agent.openFirst(of: routine.source)
         let turn = agent.turn
         Task {
-            let steps = StepRun()
+            let steps = RoutineRun()
             await Tools.$turn.withValue(turn) {
-                steps.add(routine.steps(besides: QuickRoute.openings(in: text, appNamed: AppControl.installedName)))
-                await steps.finish()
+                await steps.run(routine.steps(besides: QuickRoute.openings(in: routine.source, appNamed: AppControl.installedName)), for: routine.source)
             }
             guard turn == agent.turn else { return }   // stopped meanwhile
             if steps.interrupted { phase = .idle; return }
+            if steps.declined {
+                finish(text, "Okay, I didn't do it.")
+                phase = .idle
+                return
+            }
             if steps.failed {
-                Routine.forget(text)
                 agent.note("ran the usual steps for the next request, but one failed:\n\(steps.log.joined(separator: "\n"))")
                 phase = .thinking
                 agent.send(text)
+                if steps.hasBegun { RoutineTrace.spoil() }   // the AI only does the rest, and that alone is no routine
+                SavedRoutines.shared.failed(text)   // after that, as it knows what the user means by these words
                 return
             }
             lastRoutine = (text, Date())
+            SavedRoutines.shared.used(text)
+            if preference == nil { preference = Self.savedRoutine }
             finish(text, routine.say)
             phase = .idle
         }
@@ -331,12 +388,16 @@ final class Session: ObservableObject {
                     }
                     phase = .acting(step.label)
                     let control = ComputerControl.shared, generation = control.generation
-                    let result = try await ComputerControl.$expectedGeneration.withValue(generation) { try await step.run() }
+                    TimingLog.shared.place(step)
+                    let timed = TimingLog.shared.move(step.name), result: String
+                    do { result = try await ComputerControl.$expectedGeneration.withValue(generation) { try await step.run() } } catch { timed(false); throw error }
+                    timed(true)
                     try control.check(generation)
                     done.append(result)
                     if case .openURL = step, step != steps.last { await AppControl.waitUntil(1.5) { Browser.isFront } }
                 }
-                let isSpoken = steps.contains(where: \.isSpoken), brief = Teaching.Brief(rawValue: AppSettings.shared.briefReplies) ?? .full
+                let isSpoken = steps.contains(where: \.isSpoken), (brief, rule) = TeachRules.shared.brief(for: text)
+                if isSpoken, brief != .full, let rule, preference == nil { preference = Self.used(rule) }
                 finish(text, done.map(Language.of(text).own).joined(separator: " "), spoken: isSpoken && brief == .full)
                 if isSpoken, brief == .done, PhoneLink.shared.origin == nil { Speaker.shared.say(Language.of(text).own("Done.")) }
             } catch is CancellationError {

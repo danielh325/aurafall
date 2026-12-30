@@ -19,7 +19,7 @@ enum SettingsFile {
             case .general: "Shortcut, speeds, confirmations, bar and reply colors"
             case .voice: "Voices, talking speed, wake name, sounds, Chinese"
             case .ai: "Which AI and model, without its key"
-            case .teach: "Your answers, what it learned from them, and learning from reactions"
+            case .teach: "Your rules and answers, what it learned from them, and learning from reactions"
             case .shortcuts: "The numbered ones, not tasks that are waiting"
             case .awake: "Time, lid, black screen and battery limit"
             case .alerts: "Which apps it tells you about"
@@ -156,6 +156,21 @@ enum SettingsFile {
     private static func clock(_ minutes: Int) -> String { String(format: "%d:%02d", minutes / 60, minutes % 60) }
     private static func whole(_ raw: Any) -> Int? { bool(raw) == nil ? raw as? Int : nil }
 
+    /// Each is checked as if it were made here.
+    private static func rules(from raw: [Any]) -> [TeachRule] {
+        let now = Date()
+        var found: [TeachRule] = []
+        for (n, one) in raw.prefix(1000).enumerated() {
+            guard let one = one as? [String: Any], let section = (one["section"] as? String).flatMap(TeachRule.Section.init(rawValue:)), let when = one["when"] as? String, let wish = one["do"] as? String else { continue }
+            let rule = TeachRule(section: section, when: cleaned(when), wish: cleaned(wish), isPaused: one["paused"].flatMap(bool) ?? false, changed: now.addingTimeInterval(Double(n - raw.count) / 1000)).tidied
+            if rule.problem == nil, !found.contains(where: { $0.isSame(as: rule) }) { found.append(rule) }
+        }
+        return found
+    }
+    private static func list(_ rules: [TeachRule]) -> String {
+        rules.sorted { $0.changed < $1.changed }.map { "\($0.section.title): \($0.text)\($0.isPaused ? " (paused)" : "")" }.joined(separator: "\n")
+    }
+
     private static func isColor(_ text: String) -> Bool { text.isEmpty || text.count <= 20 && Color(hex: text) != nil }
     private static func voiceName(_ id: String) -> String {
         if id.isEmpty { return NaturalVoice.voices[0].name }
@@ -184,6 +199,8 @@ enum SettingsFile {
         var teach: [String: Any] = [:]
         if !teaching.lessons.isEmpty { teach["answers"] = teaching.lessons.map { ["situation": $0.id, "wanted": $0.wanted] as [String: Any] } }
         if !settings.reportGuide.isEmpty { teach["guide"] = settings.reportGuide }
+        let rules = TeachRules.shared.all.sorted { $0.changed < $1.changed }
+        if !rules.isEmpty { teach["rules"] = rules.map { ["section": $0.section.rawValue, "when": $0.when, "do": $0.wish, "paused": $0.isPaused] as [String: Any] } }
         if parts.contains(.teach), !teach.isEmpty {
             teach["briefReplies"] = settings.briefReplies
             file["teach"] = teach
@@ -313,6 +330,18 @@ enum SettingsFile {
         }
         // How well the guide did in the test says nothing about another one.
         text(teach["guide"], "What Teach learned", limit: textLimit, \.reportGuide) { teaching.forgetFit() }
+        // Added to those there are, like shortcuts.
+        if let raw = teach["rules"] {
+            let given = raw as? [Any] ?? [], store = TeachRules.shared, now = store.all, read = rules(from: given)
+            if read.count < max(given.count, 1) { found.skipped.append("Rules: \(raw is [Any] ? "\(given.count - read.count)" : "all") not readable") }
+            let new = now + read.filter { rule in !now.contains { $0.isSame(as: rule) } }
+            if new.count > now.count {
+                add(Change(title: "Rules", old: list(now), new: list(new), isInstruction: true) {
+                    store.replace(with: new)
+                    return { store.replace(with: now) }
+                })
+            }
+        }
         if let raw = teach["briefReplies"] {
             func show(_ brief: String) -> String { ["done": "“Done.”", "silent": "Nothing"][brief] ?? "A full reply" }
             let item = choice("briefReplies", "After quick things it says", \.briefReplies, .claude, show: show) { Teaching.Brief(rawValue: $0) != nil }

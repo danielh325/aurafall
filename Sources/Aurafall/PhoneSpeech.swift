@@ -11,6 +11,8 @@ final class PhoneSpeech {
 
     let id = UUID().uuidString, phone: UUID, script: Script
     private var sound = Data(), isOver = false, hasFailed = false
+    /// Where in the sound each sentence begins, for a phone that shows them.
+    private var says: [(at: Int, text: String)] = []
     /// What the phone has to read with its own voice, as nothing could be made of it here.
     private var unread = ""
     private var work: Task<Void, Never>?, waiting: [CheckedContinuation<Void, Never>] = []
@@ -23,9 +25,12 @@ final class PhoneSpeech {
                 count += 1
                 if hasFailed { unread += " " + text; continue }
                 let before = sound.count
+                var sentences = SentenceTimes(text, speed: AppSettings.shared.speechSpeed)
                 do {
                     try await reader(text) { part in
+                        self.says += sentences.next(Double(part.count) / Double(Self.rate)).map { (self.sound.count + 2 * Int($0.at * Double(Self.rate)), $0.text) }
                         self.sound += Wave.bytes(part)
+                        self.script.soundBegins()
                         self.wake()
                     }
                 } catch {
@@ -56,16 +61,23 @@ final class PhoneSpeech {
     }
 
     /// The next piece for a phone that has so many bytes of sound already; `packed`, they come in a quarter of the space. The last one says what it has to read itself, mostly nothing; after that it is nil.
-    func pieces(from start: Int, packed: Bool = false) -> () async -> Data? {
-        var at = start, isLast = false, step = 0
+    /// With `telling`, each sentence's words come just before its sound.
+    func pieces(from start: Int, packed: Bool = false, telling: Bool = false) -> () async -> Data? {
+        var at = start, isLast = false, step = 0, told = -1
+        func piece(_ kind: UInt8, _ body: Data) -> Data { Data([kind]) + withUnsafeBytes(of: UInt32(body.count).bigEndian) { Data($0) } + body }
         return { [self] in
             while at >= sound.count, !isOver { await withCheckedContinuation { waiting.append($0) } }
             guard !isLast else { return nil }
             isLast = at >= sound.count
-            var next = isLast ? Data(unread.utf8) : Data(sound[at..<min(sound.count, at + Self.piece)])
+            if telling, !isLast, let now = says.lastIndex(where: { $0.at <= at }), now > told {
+                told = now
+                return piece(3, Data(says[now].text.utf8))
+            }
+            let until = telling ? says.first { $0.at > at }?.at ?? .max : .max
+            var next = isLast ? Data(unread.utf8) : Data(sound[at..<min(sound.count, at + Self.piece, until)])
             at += next.count
             if packed, !isLast { next = Wave.pack(next, step: &step) }
-            return Data([isLast ? 0 : packed ? 2 : 1]) + withUnsafeBytes(of: UInt32(next.count).bigEndian) { Data($0) } + next
+            return piece(isLast ? 0 : packed ? 2 : 1, next)
         }
     }
 }
