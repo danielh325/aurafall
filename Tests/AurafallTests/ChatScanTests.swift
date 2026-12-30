@@ -338,6 +338,24 @@ private func folder() throws -> URL {
     #expect(!records.wasCompacted(near: now))
 }
 
+@Test func chatGPTsOwnQuestionsAreNoticed() {
+    func line(_ json: String) -> CodexRecords.Turn? { CodexRecords.turn(Data(json.utf8)) }
+    let asked = line(#"{"timestamp":"2026-12-29T00:28:08.123Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"Can you attach it?\"}]}"}}"#)
+    #expect(asked?.state == .needsInput(.question) && asked?.at != .distantPast)
+    #expect(line(#"{"timestamp":"2026-12-29T00:28:08.123Z","type":"event_msg","payload":{"type":"task_started"}}"#)?.state == .running)
+    // Somebody only wrote about it.
+    #expect(line(#"{"timestamp":"2026-12-29T00:28:08Z","type":"response_item","payload":{"type":"message","name":"x","content":"\"request_user_input_async\""}}"#) == nil)
+
+    var ledger = ChatLedger()
+    func look(_ state: SeenChat.State, _ asked: Double? = nil) -> [AgentAlert.Outcome] {
+        ledger.take(.chats([SeenChat(app: .chatGPT, key: "1", agent: "ChatGPT", place: .desktop, title: "Avatar", state: state, askedAt: asked.map(Date.init(timeIntervalSince1970:)))])).map(\.outcome)
+    }
+    #expect(look(.running).isEmpty)
+    #expect(look(.needsInput(.question), 10) == [.needsInput(.question)] && look(.needsInput(.question), 10).isEmpty)
+    #expect(look(.needsInput(.question), 20) == [.needsInput(.question)])   // it went on, and asks something else
+    #expect(look(.ended(.finished)) == [.finished])
+}
+
 @Test func programsAreTracedToTheirApp() {
     let tree = ProcessTree.now(), me = ProcessInfo.processInfo.processIdentifier
     #expect(tree.line(of: me).first == me && tree.line(of: me).count > 1 && tree.names[me]?.isEmpty == false)
