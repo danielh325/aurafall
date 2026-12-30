@@ -105,6 +105,47 @@ extension SharedAgentTests {
         #expect(AppSettings.shared.confirmLevels[.sending] == .countdown && UserDefaults.app.dictionary(forKey: "confirmLevels")?.isEmpty != false)
     }
 
+    /// Only what can be taken back or stopped, and only with a yes.
+    @MainActor @Test func confirmationsAreChangedByVoiceButNotTheDangerousOnes() async throws {
+        let session = Session.shared, settings = AppSettings.shared, wait = PhoneLink.confirmSeconds, gone = Away.isUserGone
+        Away.isUserGone = { false }
+        PhoneLink.confirmSeconds = 20
+        (PhoneLink.shared.origin, session.transcript, session.isPhoneLocked, settings.confirmLevels, settings.farConfirmLevels) = (nil, [], false, [:], [:])
+        let speaks = settings.speakReplies
+        settings.speakReplies = false
+        defer { (PhoneLink.confirmSeconds, Away.isUserGone, settings.confirmLevels, settings.farConfirmLevels, session.isPhoneLocked, settings.speakReplies, session.phase, session.reply) = (wait, gone, [:], [:], false, speaks, .idle, nil) }
+        func call(_ levels: [String: Any], at place: String? = nil, answer: Bool = true) async -> (ToolResult, String?) {
+            let result = Task { await Tools.call(SettingsByName.toolName, ["confirmations": levels].merging(place.map { ["where": $0] } ?? [:]) { $1 }) }
+            var asked: String?
+            if await AppControl.waitUntil(1, { session.confirmID != nil }) {
+                if case .confirming(let what) = session.phase { asked = what }
+                #expect(session.confirmNeedsYes)
+                session.resolveConfirm(answer)
+            }
+            let done = await result.value
+            session.phase = .idle
+            return (done, asked)
+        }
+        #expect(await call(["sending": "never"], answer: false).0.isError && settings.confirmLevels[.sending] == .countdown)
+        let changed = await call(["sending": "never"])
+        #expect(!changed.0.isError && changed.1 == "Change “Sending, at your Mac” from Countdown to Don't ask?" && settings.confirmLevels[.sending] == .never && settings.farConfirmLevels[.sending] == .ask)
+        settings.farConfirmLevels[.agents] = .never
+        #expect(await call(["closing": "ask", "agents": "ask"], at: "both").1?.contains("on your phone or away") == true && settings.farConfirmLevels[.agents] == .ask && settings.confirmLevels[.closing] == .ask)
+        // Not the dangerous ones, neither stricter nor looser, nor along with others.
+        for kind in ["money", "deleting", "other"] {
+            for level in ["never", "ask"] {
+                let refused = await call([kind: level, "sending": "ask"])
+                #expect(refused.0.isError && refused.1 == nil && refused.0.text.contains("Settings › Confirmations"), "\(kind)")
+            }
+        }
+        #expect(settings.confirmLevels[.sending] == .never && settings.confirmLevels[.money] == .ask && settings.confirmLevels[.other] == .countdown)
+        #expect(await call(["sending": "sometimes"]).0.isError)
+        #expect(await call(["gossip": "never"]).0.isError)
+        session.isPhoneLocked = true
+        let locked = await call(["sending": "ask"])
+        #expect(locked.0.isError && locked.1 == nil && settings.confirmLevels[.sending] == .never)
+    }
+
     /// Anyone could be talking to a locked phone, so it asks about everything, whatever the user has chosen.
     @MainActor @Test func aLockedPhoneAlwaysAsks() {
         let settings = AppSettings.shared
