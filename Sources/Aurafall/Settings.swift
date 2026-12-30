@@ -39,6 +39,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("provider", store: .app) var providerRaw = Provider.claude.rawValue
     @AppStorage("serviceAddress", store: .app) var serviceAddress = ""            // for `Provider.other`; its key is in the Keychain
     @AppStorage("serviceModel", store: .app) var serviceModel = ""
+    @AppStorage("openRouterModel", store: .app) var openRouterModel = Provider.openRouterModels[0].id
     @AppStorage("customInstructions", store: .app) var customInstructions = ""
     @AppStorage("confirmSeconds", store: .app) var confirmSeconds: Double = 10
     static let confirmRange = 2.0...15

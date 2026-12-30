@@ -69,7 +69,7 @@ def exercise(port):
     shell("am", "start", "-a", "android.intent.action.VIEW", "-d", link, PACKAGE)
     time.sleep(1)
     shell("input", "swipe", "536", "1800", "536", "250", "420")
-    find("Anthropic, DeepSeek, Kimi or a custom service")
+    find("Anthropic, DeepSeek, Kimi, OpenRouter or a custom service")
     find("Agree and connect", True)
     find("Connected")
     assert "TalkService" not in shell("dumpsys", "activity", "services", PACKAGE)

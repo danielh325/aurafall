@@ -118,7 +118,7 @@
     <string name="unlock_first">请先解锁手机，再确认。</string>
     <string name="automatic">自动识别</string>
     <string name="agree_connect">同意并连接</string>
-    <string name="disclosure">Jarvis 通过加密连接向你的 Mac 发送设备名称、语音和文字请求。为了执行任务，Mac 应用可能向 Mac 上选择的 AI 服务（Anthropic、DeepSeek、Kimi 或自定义服务）及启用后的 OpenAI 发送转录、文字、屏幕截图和文件。请仅连接自己的 Mac。移除连接即可停止共享。</string>
+    <string name="disclosure">Jarvis 通过加密连接向你的 Mac 发送设备名称、语音和文字请求。为了执行任务，Mac 应用可能向 Mac 上选择的 AI 服务（Anthropic、DeepSeek、Kimi、OpenRouter 或自定义服务）及启用后的 OpenAI 发送转录、文字、屏幕截图和文件。请仅连接自己的 Mac。移除连接即可停止共享。</string>
     <string name="privacy">隐私政策</string>
     <string name="retention">回复和屏幕预览来自 Mac。Android 语音服务可朗读回复。配对令牌在手机上加密保存，直到移除连接。离线时请同时在 Mac 上移除此手机。请在 Mac 和 AI 服务商处分别管理历史记录。请先关闭隐私窗口。</string>
     <string name="headset">启用耳机会话</string>

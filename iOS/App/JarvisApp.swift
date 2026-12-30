@@ -21,7 +21,7 @@ struct Root: View {
     @State private var isConnecting = false
     @State private var problem: String?
 
-    static let disclosure: LocalizedStringResource = "Jarvis sends your device name, voice and typed requests to your Mac over an encrypted connection. Direct pairing uses iroh. Relays can see network addresses, timing and data volume. Aurafall may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing."
+    static let disclosure: LocalizedStringResource = "Jarvis sends your device name, voice and typed requests to your Mac over an encrypted connection. Direct pairing uses iroh. Relays can see network addresses, timing and data volume. Aurafall may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi, OpenRouter or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing."
 
     var body: some View {
         Group {

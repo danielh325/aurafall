@@ -128,6 +128,12 @@ struct ServiceSettings: View {
             TextField("Model", text: $settings.serviceModel, prompt: Text(verbatim: "qwen3.5"))
                 .onChange(of: settings.serviceModel) { checkKeys() }
         }
+        if settings.provider == .openRouter {
+            Picker("Model", selection: $settings.openRouterModel) {
+                ForEach(Provider.openRouterModels, id: \.id) { Text(verbatim: $0.name).tag($0.id) }
+            }
+            .onChange(of: settings.openRouterModel) { Agent.shared.restartWhenIdle() }
+        }
         if settings.provider != .claude {
             HStack {
                 SecureField("API key", text: $key, prompt: Text(hasKey ? "Saved" : settings.service?.isLocal == true ? "Not needed" : "Paste it here")).onSubmit(save)
@@ -151,7 +157,8 @@ struct ServiceSettings: View {
     private var note: Hint {
         guard let service = settings.service else { return Hint("Needs a model that sees pictures.", more: "The address has to be an Anthropic-compatible HTTPS base URL without credentials, query or fragment. HTTP works on this Mac.") }
         if service.isLocal { return Hint("Pictures of your screen go to \(service.model) on this Mac.") }
-        return Hint("Your requests and pictures of your screen go to \(service.url.host() ?? ""), which bills you.", more: "Claude doesn't bill you for these. The key is kept in your Keychain.")
+        let passesOn = settings.provider == .openRouter ? " passes them on to the maker of the model and" : ""
+        return Hint("Your requests and pictures of your screen go to \(service.url.host() ?? ""), which\(passesOn) bills you.", more: "Claude doesn't bill you for these. The key is kept in your Keychain.")
     }
 
     private func checkKeys() {

@@ -86,12 +86,14 @@ Aurafall always runs on Claude Code, but Claude Code can send its requests to an
 |---|---|---|---|
 | DeepSeek | set for you | `deepseek-flash` | [Yes](https://api-docs.deepseek.com/guides/anthropic_api) |
 | Kimi | set for you | `kimi-k3.1-pro` | Yes, according to its API reference |
+| OpenRouter, for GPT, Gemini, Grok and more | set for you | pick one from the menu | Yes, according to its [API reference](https://openrouter.ai/docs/api/api-reference/anthropic-messages/create-a-message); not tried yet |
 | Ollama, on your Mac | `http://localhost:11434` | one that can see pictures | [Pictures yes](https://docs.ollama.com/api/anthropic-compatibility); inside tool results isn't documented |
-| GLM, Qwen, MiniMax, OpenRouter | from their Claude Code instructions | one that can see pictures | Not documented for this kind of address |
+| GLM, Qwen or MiniMax with their own key | from their Claude Code instructions | one that can see pictures | Not documented for this kind of address |
 
 - **It has to see pictures.** Aurafall works from screenshots, so a text-only model will click blindly.
+- **Want a model that isn't in OpenRouter's menu?** Choose **Other**, enter `https://openrouter.ai/api` and the model's name from [its list](https://openrouter.ai/models).
 - **Expect rougher results.** Aurafall is written for and tested with Claude. Anthropic [doesn't support](https://code.claude.com/docs/en/llm-gateway) using Claude Code with other models, so an update to it may break this.
-- **Know where your screen goes.** With DeepSeek, Kimi or another company, your screenshots and requests go to them, under their privacy policy and the laws of the country they are in. With a model on your Mac, they stay on it.
+- **Know where your screen goes.** With DeepSeek, Kimi, OpenRouter or another company, your screenshots and requests go to them, under their privacy policy and the laws of the country they are in. OpenRouter passes them on to the maker of the model you picked. With a model on your Mac, they stay on it.
 - **Addresses must be `https`,** or `http` on this Mac. Your Claude sign-in is never sent to another service.
 - **Coding jobs can read that service's key,** because Claude Code passes it on to the commands they run. Only start them in projects you trust.
 
