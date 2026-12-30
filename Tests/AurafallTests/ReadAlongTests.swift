@@ -44,9 +44,10 @@ private func gap(_ seconds: Double) -> [Float] { (0..<Int(seconds * 16_000)).map
 
 @Test func sentencesReadWithoutAPauseAreTakenApart() {
     let quiet = [Float](repeating: 0.001, count: 32_000), said = (0..<64_000).map { sin(Float($0) * 0.1) * 0.2 }
-    let parts = VoiceCheck.parts(of: quiet + said + quiet, count: 2)
+    let parts = VoiceCheck.parts(of: quiet + said + quiet, lengths: [20, 20])
     #expect(parts.count == 2 && parts.allSatisfy { abs($0.count - 33_600) < 1_000 && AudioTap.level($0) > 0.1 })
-    #expect(VoiceCheck.parts(of: said, count: 1) == [said] && VoiceCheck.parts(of: quiet, count: 0) == [quiet])
+    #expect(VoiceCheck.parts(of: quiet + said + quiet, lengths: [10, 30]).map { Int((Double($0.count) / 16_800).rounded()) } == [1, 3])   // a short one and a long one
+    #expect(VoiceCheck.parts(of: said, lengths: [5]) == [said] && VoiceCheck.parts(of: quiet, lengths: []) == [quiet])
 }
 
 extension SharedAgentTests {
@@ -68,7 +69,23 @@ extension SharedAgentTests {
         }
     }
 
-    @MainActor private func read(_ name: String, _ said: [Float]) async throws -> [[Float]] {
+    /// A part of a round has two words next to twenty, and each has to end up in its own recording. In Mandarin nothing follows along.
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+    func e2eShortAndLongSentencesAreToldApart() async throws {
+        let part = [VoiceSentence.Size.short, .medium, .long, .short].enumerated().map { VoiceSentence.english[$1]![$0] }, mandarin = [VoiceSentence.Size.short, .medium, .long].map { VoiceSentence.mandarin[$0]![0] }
+        await record(part.map { ("Samantha", 175, $0.text) } + mandarin.map { ("Tingting", 175, $0.text) })
+        #expect(await Dictation.shared.load())
+        let slowly = try part.flatMap { try spoken($0.text, by: "Samantha") + gap(1.3) }, chinese = try mandarin.flatMap { try spoken($0.text, by: "Tingting") + gap(1.6) }
+        async let first = read("short and long", slowly, part, steps: 20), second = read("Mandarin", chinese, mandarin, steps: 3)
+        let (heard, other) = try await (first, second)
+        for (sentence, sound) in zip(part, heard) {
+            let text = await Dictation.shared.transcribe(sound) ?? ""
+            #expect(VoiceTraining.share(of: sentence.text, in: text) > 0.7, "\(sentence.text) → \(text)")
+        }
+        #expect(zip(mandarin, other).allSatisfy { sentence, sound in Double(VoiceCheck.stretches(in: sound).reduce(0) { $0 + $1.count }) >= VoiceTraining.shortest(sentence.size) * 16_000 })
+    }
+
+    @MainActor private func read(_ name: String, _ said: [Float], _ sentences: [VoiceSentence] = VoiceCheckSettings.sentences.map { VoiceSentence(text: $0, size: .medium, isMandarin: false) }, steps least: Int = 30) async throws -> [[Float]] {
         let tap = AudioTap(), clock = ContinuousClock(), format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         var reading = ReadAlong([]), steps: [(at: Double, read: Int)] = [], began: ContinuousClock.Instant?, feeding: Task<Void, Error>?
         defer { feeding?.cancel() }
@@ -76,7 +93,7 @@ extension SharedAgentTests {
             if new.read != reading.read, let began { steps.append(((clock.now - began) / .seconds(1), new.read)) }
             reading = new
         }
-        let heard = try await VoiceCheck.readAloud(shown, to: tap) {
+        let heard = try await VoiceCheck.readAloud(shown, sentences, to: tap) {
             began = clock.now
             feeding = Task.detached {
                 let sound = gap(0.5) + said + gap(4), start = clock.now
@@ -91,9 +108,9 @@ extension SharedAgentTests {
         }
         let took = began.map { (clock.now - $0) / .seconds(1) } ?? 0
         print("\(name): \(String(format: "%.1f s of sound, done after %.1f s;", 0.5 + Double(said.count) / 16_000, took))", steps.map { String(format: "%.1f:%d", $0.at, $0.read) }.joined(separator: " "))
-        #expect(heard.count == 4 && heard.allSatisfy { Double($0.count) > 1.5 * 16_000 }, "\(name)")
-        #expect(reading.read == reading.total && steps.count >= 30, "\(name): lit up in \(steps.count) steps")
-        #expect(zip(steps, steps.dropFirst()).allSatisfy { $1.read - $0.read <= 3 }, "\(name)")   // word by word, not a sentence at a time
+        #expect(heard.count == sentences.count && zip(sentences, heard).allSatisfy { Double($1.count) > VoiceTraining.shortest($0.size) * 16_000 }, "\(name)")
+        #expect(reading.read == reading.total && steps.count >= least, "\(name): lit up in \(steps.count) steps")
+        #expect(sentences.contains(where: \.isMandarin) || zip(steps, steps.dropFirst()).allSatisfy { $1.read - $0.read <= 3 }, "\(name)")   // word by word, not a sentence at a time
         return heard
     }
 }

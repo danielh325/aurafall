@@ -30,11 +30,15 @@ final class VoiceCheck: ObservableObject {
     struct Profile: Codable, Equatable {
         let microphone: String
         /// See `VoiceModel`; averaged over a few sentences.
-        let voice: [Float]
+        var voice: [Float]
         /// Nil is the owner of this Mac.
         var guest: String?
         /// Three seconds of them for `VoiceFilter`, 16 bits a sample. Voices recorded before there was one don't have it.
         var sample: Data?
+        /// Recorded through a phone, whose name `microphone` then is. It only counts for what is said into that phone.
+        var isPhone: Bool?
+        /// How many rounds of `VoiceTraining` are in it. Nil: only the four sentences of earlier versions.
+        var rounds: Int?
         /// Earlier versions saved a name that macOS makes up at every launch. It stays in the file: `fingerprint` includes it, so without it unlocking would need the password again.
         var isMicrophoneKnown: Bool { !microphone.hasPrefix("CADefaultDeviceAggregate") }
     }
@@ -57,7 +61,11 @@ final class VoiceCheck: ObservableObject {
         }
     }
 
-    var isOn: Bool { AppSettings.shared.onlyMyVoice && profiles.contains { $0.guest == nil } }
+    /// The phone that what is looked at was said into; nil: this Mac.
+    @TaskLocal nonisolated static var phone: String?
+
+    var isOn: Bool { AppSettings.shared.onlyMyVoice && isOwnerKnown }
+    var isOwnerKnown: Bool { profiles.contains { $0.guest == nil && $0.isPhone != true } }
 
     /// Everyone whose voice was recorded, the owner first.
     private var names: [String?] { profiles.map(\.guest).reduce(into: [nil]) { if !$0.contains($1) { $0.append($1) } } }
@@ -105,8 +113,8 @@ final class VoiceCheck: ObservableObject {
 
     /// Takes everybody else out of a recording. Nil if they were recorded before there was a filter, or it doesn't work.
     func stream(for person: [Profile]) async -> VoiceFilter.Stream? {
-        let usable = person.filter { $0.sample != nil }
-        guard let filter, let sample = (usable.last { $0.microphone == microphone } ?? usable.last)?.sample else { return nil }
+        let name = Self.phone, usable = person.filter { $0.sample != nil && ($0.isPhone != true || $0.microphone == name) }
+        guard let filter, let sample = (usable.last { name != nil && $0.isPhone == true } ?? usable.last { $0.isPhone != true && $0.microphone == microphone } ?? usable.last)?.sample else { return nil }
         if let key = keys[sample] { return VoiceFilter.Stream(filter, key) }
         do {
             let key = try await Task.detached { try filter.key(for: Self.sound(of: sample)) }.value
@@ -162,7 +170,18 @@ final class VoiceCheck: ObservableObject {
     }
 
     /// How much this sounds like them through the microphone where it does most.
-    func likeness(_ voice: [Float], to guest: String? = nil) -> Float { profiles.filter { $0.guest == guest }.map { VoiceModel.likeness($0.voice, voice) }.max() ?? -1 }
+    /// What was only recorded through a phone sounds like that phone too, and so does everybody who uses it. Together with the recordings from the Mac it is mostly the person.
+    func likeness(_ voice: [Float], to guest: String? = nil, among profiles: [Profile]? = nil) -> Float {
+        let theirs = (profiles ?? self.profiles).filter { $0.guest == guest }, mac = theirs.filter { $0.isPhone != true }.map(\.voice)
+        let here = mac.map { VoiceModel.likeness($0, voice) }.max() ?? -1
+        guard let name = Self.phone, !mac.isEmpty, let own = theirs.last(where: { $0.isPhone == true && $0.microphone == name })?.voice else { return here }
+        return max(here, VoiceModel.likeness(Self.average([Self.average(mac), own]), voice) - Self.phoneMargin)
+    }
+    /// Measured with 23 people, taught through a clear microphone and heard through a very muffled one. Known from the clear one alone, people got through 4 times in 5.
+    /// Averaged with the muffled one it is 9 in 10 and more, and with this margin strangers get through about as rarely as at the Mac.
+    /// The two recordings of one person were alike by 0.51 or more, those of two people by 0.33 or less.
+    private static let phoneMargin: Float = 0.05
+    static func average(_ voices: [[Float]]) -> [Float] { VoiceModel.unit(voices.reduce([Float](repeating: 0, count: VoiceModel.size)) { zip($0, $1).map(+) }) }
 
     /// How much like them it has to sound. The less was said, the less even they sound like themselves.
     nonisolated static func needed(for seconds: Double) -> Float {
@@ -209,27 +228,59 @@ final class VoiceCheck: ObservableObject {
 
     /// Each sentence of one person sounds at least this much like all of them; different people don't sound as much alike as `same`.
     private static let alike: Float = 0.55, same: Float = 0.6
+    /// More would make later rounds count for next to nothing, and voices change.
+    private static let mostRounds = 4
 
-    /// Remembers how the owner, or this guest, sounds through this microphone, in place of what was recorded with it before.
-    func learn(_ sentences: [[Float]], microphone: String, guest: String? = nil) async throws {
+    /// One sentence of somebody: only where they speak, and how that sounds.
+    struct Sentence {
+        let speech: [Float], voice: [Float]
+        var seconds: Double { Double(speech.count) / Dictation.sampleRate }
+    }
+    func sentence(_ sound: [Float]) async throws -> Sentence {
         guard await load() else { throw ToolError.failed("Couldn't get ready to recognize voices. Quit \(AppName.current), open it again and try once more.") }
-        let speech = sentences.map { sentence in Self.stretches(in: sentence).flatMap { sentence[$0] } }
-        var each: [[Float]] = [], noisy = each
-        for said in speech {
-            each.append(try await numbers(of: said))
-            noisy.append(try await numbers(of: Self.nextToFan(said)))
+        let speech = Self.stretches(in: sound).flatMap { sound[$0] }
+        return Sentence(speech: speech, voice: try await numbers(of: speech))
+    }
+
+    /// Which of these don't sound like the others. Little was said in the short ones, so they needn't sound as much like them.
+    static func odd(among all: [Sentence]) -> [Int] {
+        guard all.count > 2 else { return [] }
+        return all.indices.filter { n in
+            VoiceModel.likeness(all[n].voice, average(all.enumerated().filter { $0.offset != n }.map(\.element.voice))) < needed(for: all[n].seconds) + oddMargin
         }
-        func average(_ voices: [[Float]]) -> [Float] { VoiceModel.unit(voices.reduce([Float](repeating: 0, count: VoiceModel.size)) { zip($0, $1).map(+) }) }
-        let voice = average(each)
-        guard !each.isEmpty, each.allSatisfy({ VoiceModel.likeness($0, voice) >= Self.alike }) else {
+    }
+    private static let oddMargin: Float = 0.1
+
+    /// How much a voice sounds like the owner's as this Mac knows it.
+    func resemblance(of all: [Sentence]) -> Float { Self.$phone.withValue(nil) { likeness(Self.average(all.map(\.voice))) } }
+
+    /// Remembers how the owner, or this guest, sounds through this microphone, in place of what was recorded with it before. `adds`: together with that.
+    func learn(_ sentences: [[Float]], microphone: String, guest: String? = nil, isPhone: Bool = false, adds: Bool = false) async throws {
+        var all: [Sentence] = []
+        for one in sentences { all.append(try await sentence(one)) }
+        try await learn(all, microphone: microphone, guest: guest, isPhone: isPhone, adds: adds)
+    }
+    func learn(_ sentences: [Sentence], microphone: String, guest: String? = nil, isPhone: Bool = false, adds: Bool = false) async throws {
+        let speech = sentences.map(\.speech), each = sentences.map(\.voice), voice = Self.average(each)
+        var noisy: [[Float]] = []
+        for said in speech { noisy.append(try await numbers(of: Self.nextToFan(said))) }
+        guard !each.isEmpty, adds || each.allSatisfy({ VoiceModel.likeness($0, voice) >= Self.alike }) else {   // `odd` has looked at those that are added
             throw ToolError.failed("The sentences sounded too different from each other. Is someone else talking, or is it noisy? Please record them again.")
         }
         if let known = names.first(where: { $0 != guest && likeness(voice, to: $0) >= Self.same }) {
             throw ToolError.failed("That sounds like \(known ?? "you"), whose voice is recorded already. Two people need two voices.")
         }
-        let best = try await bestSample(of: speech.flatMap(\.self))
-        let new = Profile(microphone: microphone, voice: average([voice, average(noisy)]), guest: guest, sample: best?.sample)
-        try save(profiles.filter { $0.guest != guest || $0.microphone != microphone && $0.isMicrophoneKnown } + [new])
+        // The filter has to run once for every three seconds of it, on all of it. About as much as four sentences has always been enough.
+        let longest = speech.sorted { $0.count > $1.count }.prefix(3)
+        let best = try await bestSample(of: Array((adds ? Array(longest) : speech).flatMap(\.self).prefix(Int(16 * Dictation.sampleRate))))
+        var new = Profile(microphone: microphone, voice: Self.average([voice, Self.average(noisy)]), guest: guest, sample: best?.sample, isPhone: isPhone ? true : nil, rounds: adds ? 1 : nil)
+        func isReplaced(_ old: Profile) -> Bool { old.guest == guest && (old.isPhone == true) == isPhone && (old.microphone == microphone || !old.isMicrophoneKnown) }
+        // Another round counts as much as each one before. A voice that isn't like what was saved takes its place: then that was somebody else, or went wrong.
+        if adds, let old = profiles.last(where: { isReplaced($0) && $0.isMicrophoneKnown }), VoiceModel.likeness(old.voice, new.voice) >= Self.alike {
+            let rounds = min(old.rounds ?? 1, Self.mostRounds)
+            (new.voice, new.rounds) = (VoiceModel.unit(zip(old.voice, new.voice).map { $0 * Float(rounds) + $1 }), rounds + 1)
+        }
+        try save(profiles.filter { !isReplaced($0) } + [new])
         // Enrollment already ran the filter on this exact sample.
         if let best { keys[best.sample] = best.key }
     }

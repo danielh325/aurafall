@@ -59,6 +59,17 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 
 A phone that listens for "Hey Jarvis" by itself first asks with `POST /v1/wake`. The Mac listens to the name again, unless the phone is certain (`X-Certain: 1`), and answers `yes` (go ahead), `mac` (this Mac heard it too and answers itself, so the phone stays quiet), `noName` (it was something else) or `notYou`. What is said in the same breath comes to `/v1/say` with the name in it and `X-Name-Ends: <ms>`, where the name ends; the Mac leaves the name out. `bye` means the user is finished. Whoever talks to a locked phone may be anyone. What was said to it without a button, or after a press of a button on its lock screen, is marked `X-Locked: 1` and cannot approve an action.
 
+**The user's voice through this phone.** For a Mac that listens only to its owner. A voice sounds different through each microphone, so the owner reads sentences aloud here as well.
+
+| Request | Body | Answer |
+|---|---|---|
+| `GET /v1/voice` | | `{"status", "isUsed", "mandarin", "isKnown"}`: `ready`, or `macFirst` if the Mac doesn't know the owner's voice itself yet |
+| `POST /v1/voice/begin` | `{"owner": true, "mandarin": false}`; `owner` only after checking who holds the phone | `{"status", "id", "lessons", "sentences": [{"text", "size"}]}`. The first `lessons` sentences are to learn from, the others to try it out |
+| `POST /v1/voice/sentence` with `X-Training: <id>`, `X-Index: <n>` | `audio/wav` | `{"status": "ok"}`, for the last ones with `now` and `before`: whether the voice was recognized, now and with what was known before. `again` with `why`: `quiet` or `words` |
+| `POST /v1/voice/learn` with `X-Training: <id>` | | `ok`; `again` with `which` to read once more; `different` if it may be somebody else's voice, and then nothing is saved |
+
+The recording counts only for what is said into this phone, together with those made at the Mac, and never for unlocking the Mac.
+
 Next to the Mac, the same sentence can come from the phone and the Mac's own microphone. Whichever is first is done, the other is dropped. For that a phone says how long ago a recording ended, `X-Spoken-Ago: <ms>`, worked out anew for every try, and `X-By-Itself: 1` if it was said in a conversation, without a button. The status `mac` means that it is done already: the phone says nothing and waits for its name again. If the phone was first, state gets `macListens`, a number that rises each time, and the phone goes back to waiting for its name as well. After a press of the button the phone gets the answer even if the Mac was first. Text and recordings without `X-Spoken-Ago` are always done. With text it says how long ago that was sent. A "yes" from before the question came up was the answer to something else, so it approves nothing and gets the status `nothing`.
 
 Completed background jobs that the phone started appear separately from the conversation in the optional `agentAlerts` list. Each item contains `id`, `text`, and `lang`. Wait for `agentAlertsReady` and for local microphone or playback activity to finish. Fetch audio at `GET /v1/speech/<id>`, with text-to-speech on the phone as a fallback. After playback, send `POST /v1/agent-alert/ack` with the alert's ID as `{"id":"..."}`. The server retains unacknowledged alerts for their original phone, up to 24. The same acknowledgement can be retried. A phone that didn't pair with the platform `android` gets the same sentence as a `reply` instead, once the Mac is free.

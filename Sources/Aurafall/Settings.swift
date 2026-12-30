@@ -61,6 +61,12 @@ final class AppSettings: ObservableObject {
     @AppStorage("speechSpeed", store: .app) var speechSpeed = 1.0                 // see `Tempo`
     @AppStorage("phoneLink", store: .app) var phoneLink = false                   // lets paired phones control this Mac
     @AppStorage("directLink", store: .app) var directLink = false                 // phones reach this Mac without Tailscale
+    @AppStorage("speaksMandarin", store: .app) private var speaksMandarin = false
+    /// What the user has said, or else whether this Mac is to understand Mandarin. Then some of the sentences to read aloud are in Mandarin.
+    var readsMandarin: Bool { get { UserDefaults.app.object(forKey: "speaksMandarin") == nil ? understandChinese : speaksMandarin } set { speaksMandarin = newValue } }
+    @AppStorage("readSentences", store: .app) private var readSentencesList = ""
+    /// Those that were read aloud lately, so that the next round has others.
+    var readSentences: [String] { get { readSentencesList.split(separator: "\n").map(String.init) } set { readSentencesList = newValue.joined(separator: "\n") } }
     @AppStorage("understandChinese", store: .app) var understandChinese = false   // speech from phones set to Chinese
     @AppStorage("watchChats", store: .app) var watchChats = false                 // tell when any AI chat on this Mac has finished, see `ChatScan`
     @AppStorage("watchedChatApps", store: .app) private var watchedChatAppsRaw = ""
