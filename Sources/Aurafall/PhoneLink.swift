@@ -182,6 +182,7 @@ final class PhoneLink: ObservableObject {
         audio.discard(id)
         phones.remove(id)
         followers.remove(id)
+        knows[id] = nil
         if agentAlerts.removeValue(forKey: id) != nil { agentAlertsChanged() }
         server.drop(id)
         ScreenWatch.shared.end(id)
@@ -418,6 +419,7 @@ final class PhoneLink: ObservableObject {
         default: return .error(415, "Only speech or text can be sent.")
         }
         let trimmed = said.trimmingCharacters(in: .whitespacesAndNewlines), text = Self.names.lazy.compactMap { $0.rest(of: trimmed) }.first ?? trimmed
+        knows[phone] = Set((r.headers["x-knows"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         if r.headers["x-parts"] != nil { followers.insert(phone) } else { followers.remove(phone) }
         guard !text.isEmpty else { return .json(["status": "nothing", "heard": ""]) }
         guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed meanwhile
@@ -446,7 +448,7 @@ final class PhoneLink: ObservableObject {
         if let during { SaidOnce.shared.did(text, by: .phone(phone), during: during) }
         if await settlesConfirm(text, from: phone, isLate: isLate) { return .json(["status": "accepted", "heard": text]) }
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
-        session.isPhoneLocked = r.headers["x-locked"] != nil
+        session.isPhoneLocked = r.headers["x-locked"] != nil || r.headers["x-phone-locked"] != nil
         session.submit(text, from: phone, note: note, byOwner: byOwner)
         heard = text
         update()
@@ -598,6 +600,11 @@ final class PhoneLink: ObservableObject {
         return speech
     }
 
+    /// What each phone's app can do, from `X-Knows`: `countdown`, showing a step that goes ahead by itself.
+    private var knows: [UUID: Set<String>] = [:]
+    /// Its app is connected, and shows how long is left.
+    func showsCountdown(_ phone: UUID) -> Bool { knows[phone]?.contains("countdown") == true && isListening(phone) }
+
     /// Phones whose app plays a reply as it is made. For any other, `reply` and `speech` only change together, once all is known.
     private var followers: Set<UUID> = []
 
@@ -722,7 +729,9 @@ final class PhoneLink: ObservableObject {
         case .thinking: phase = "thinking"
         case .acting: phase = "acting"
         case .asking(let what): (phase, question) = ("asking", what)
-        case .confirming(let what): (phase, label, waiting) = ("confirming", "Waiting for you", session.confirmID.map { ["id": $0.uuidString, "what": what] })
+        case .confirming(let what): (phase, label, waiting) = ("confirming", "Waiting for you", session.confirmID.map { id in
+            session.confirmNeedsYes ? ["id": id.uuidString, "what": what] : ["id": id.uuidString, "what": what, "secondsLeft": Int(session.confirmRemaining.rounded(.up))]
+        })
         case .paused: (phase, label) = ("paused", "Paused while someone uses your Mac")
         case .error: (phase, text) = ("error", reply?.text ?? session.reply)
         }

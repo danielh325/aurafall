@@ -284,6 +284,7 @@ private fun ConfirmCard(confirm: Confirm, lang: Lang, phone: Phone) {
     Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, shape = RoundedCornerShape(28.dp)) {
         Column(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(16.dp)) {
             Text(Narrator.question(confirm, lang), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            confirm.secondsLeft?.let { Text(stringResource(R.string.goes_ahead, it), style = MaterialTheme.typography.bodyLarge) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilledTonalButton({ phone.decide(confirm, false) }, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(stringResource(R.string.no), style = MaterialTheme.typography.titleMedium) }
                 Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 56.dp), enabled = isSeen(confirm)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }

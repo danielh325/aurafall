@@ -195,4 +195,5 @@
     <string name="voice_why">A voice sounds different through a phone. Read some sentences aloud, about two minutes, so that your Mac knows yours here too.</string>
     <string name="voice_words">That didn\'t sound like this sentence. Please read it once more.</string>
     <string name="voice_saving">Saving your voice…</string>
+    <string name="goes_ahead">Goes ahead by itself in %1$d s, unless you say no.</string>
 </resources>

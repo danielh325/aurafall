@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkey.shared.register(AppSettings.shared.shortcut)
 
         AppSettings.shared.expectChoiceOfAI()
+        AppSettings.shared.splitConfirmations()
         Agent.shared.prewarm()
         if Self.needsSetup { showOnboarding() } else { showBarOrChoice() }
         Speaker.shared.warmUp()

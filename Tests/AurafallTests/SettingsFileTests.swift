@@ -81,7 +81,7 @@ extension SharedAgentTests {
             let all = try json(plain), values = try #require(all["settings"] as? [String: Any]), withNotes = String(decoding: try SettingsFile.export(SettingsFile.Part.all), as: UTF8.self)
             #expect(Set(all.keys) == ["kind", "version", "saved", "settings", "teach", "ai"])
             #expect(Set(values.keys) == ["shortcut", "model", "actionSpeed", "mouseSpeed", "sendVoiceWhenIPause", "listeningSounds", "name", "sayHiBack", "readRepliesAloud", "voice", "mandarinVoice", "speechSpeed", "understandChinese", "replyBackground", "replyText", "barPosition",
-                                         "pauseBeforeSending", "confirmations", "alwaysAskAway", "keepScreenFrame", "listenForName", "learnFromReactions", "tryOtherLengths", "awakeMinutes", "awakeWithLidClosed", "awakeBlackScreen", "awakeBattery", "chatAlerts", "chatAlertApps", "usageAlerts", "quietHours", "quietFrom", "quietTo"])
+                                         "pauseBeforeSending", "confirmations", "confirmationsAway", "keepScreenFrame", "listenForName", "learnFromReactions", "tryOtherLengths", "awakeMinutes", "awakeWithLidClosed", "awakeBlackScreen", "awakeBattery", "chatAlerts", "chatAlertApps", "usageAlerts", "quietHours", "quietFrom", "quietTo"])
             for word in ["secret", "Google Docs", "Sam", "budget", "Too long"] { #expect(!text.contains(word), "\(word)") }
             #expect(!withNotes.contains("secret") && withNotes.contains("Google Docs"))
         }

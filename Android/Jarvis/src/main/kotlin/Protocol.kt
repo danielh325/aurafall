@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** Something Aurafall won't do without a yes. */
-data class Confirm(val id: String, val what: String)
+data class Confirm(val id: String, val what: String, /** It goes ahead by itself after these, unless the user says no. Null if it waits for a yes. */ val secondsLeft: Int? = null)
 
 /** The hours in which nothing makes a sound by itself, and answers are quiet, in minutes since midnight. From 23:00 to 9:00 goes over midnight; the same twice is never. */
 data class Quiet(val from: Int, val to: Int) {
@@ -60,7 +60,7 @@ data class MacState(
                 reply = text("reply"),
                 question = text("question"),
                 confirm = optJSONObject("confirm")?.let { c ->
-                    c.text("id")?.takeIf(ID::matches)?.let { Confirm(it, c.text("what") ?: if (lang.isChinese) "继续" else "Continue") }
+                    c.text("id")?.takeIf(ID::matches)?.let { Confirm(it, c.text("what") ?: if (lang.isChinese) "继续" else "Continue", c.optInt("secondsLeft", -1).takeIf { left -> left >= 0 }) }
                 },
                 speech = text("speech")?.takeIf(ID::matches),
                 lang = lang,

@@ -208,6 +208,7 @@ private fun Question(glass: Glass, confirm: Confirm, lang: Lang, phone: Phone) =
     Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = 16.dp).glass(glass, RoundedCornerShape(28.dp), tint = 0.55f).padding(20.dp), Arrangement.spacedBy(16.dp),
 ) {
     Text(Narrator.question(confirm, lang), Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    confirm.secondsLeft?.let { Text(stringResource(R.string.goes_ahead, it), color = Color.White, style = MaterialTheme.typography.bodyLarge) }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button({ phone.decide(confirm, false) }, Modifier.weight(1f).heightIn(min = 54.dp), colors = ButtonDefaults.buttonColors(Color(0xFFF3E7E1), Color(0xFF241A16))) { Text(stringResource(R.string.no), style = MaterialTheme.typography.titleMedium) }
         Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 54.dp), enabled = isSeen(confirm)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }
