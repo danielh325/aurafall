@@ -250,4 +250,5 @@
     <string name="size_large">大</string>
     <string name="diary_scroll">实时画面滚动</string>
     <string name="live_screen">实时画面</string>
+    <string name="captions">字幕</string>
 </resources>

@@ -325,7 +325,7 @@ final class PhoneLink: ObservableObject {
             return .done
         default:
             let id = String(r.path.dropFirst(Self.speechPath.count))
-            return if id.hasSuffix(Self.partsPath) { await pour(String(id.dropLast(Self.partsPath.count)), after: r.headers["x-from"], packed: r.headers["x-sound"] == "adpcm", for: phone.id, on: connection) } else { await speech(id, for: phone.id) }
+            return if id.hasSuffix(Self.partsPath) { await pour(String(id.dropLast(Self.partsPath.count)), after: r.headers["x-from"], packed: r.headers["x-sound"] == "adpcm", telling: r.headers["x-says"] == "1", for: phone.id, on: connection) } else { await speech(id, for: phone.id) }
         }
     }
 
@@ -875,10 +875,10 @@ final class PhoneLink: ObservableObject {
 
     private static let partsPath = "/parts"
     /// The reply while it is still being turned into sound, so that the phone can begin with the first sentence. See `PhoneSpeech.pieces`.
-    private func pour(_ id: String, after sent: String?, packed: Bool, for phone: UUID, on connection: PhoneConnection) async -> PhoneAnswer? {
+    private func pour(_ id: String, after sent: String?, packed: Bool, telling: Bool, for phone: UUID, on connection: PhoneConnection) async -> PhoneAnswer? {
         guard let start = Int(sent ?? "0"), start >= 0, start % 2 == 0 else { return .error(400, "That request isn't complete.") }
         guard let speech = speeches.first(where: { $0.id == id && $0.phone == phone }) ?? alertSpeech(id, for: phone) else { return .error(404, "That reply is gone.") }
-        await connection.pour("application/octet-stream", linger: server.deadlines.linger, speech.pieces(from: start, packed: packed))
+        await connection.pour("application/octet-stream", linger: server.deadlines.linger, speech.pieces(from: start, packed: packed, telling: telling))
         return nil
     }
 

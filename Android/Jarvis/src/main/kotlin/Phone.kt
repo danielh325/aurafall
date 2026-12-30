@@ -80,6 +80,10 @@ data class Ui(
     val waitsForName: Boolean = false,
     /** Between "Hey Jarvis" and "bye": everything said is for the Mac. */
     val isActive: Boolean = false,
+    /** What it reads out at the moment. */
+    val saying: Saying? = null,
+    /** The Mac's last words to this phone, kept while it works on the next request. */
+    val latest: String? = null,
 ) {
     /** Only then is the phone kept awake. */
     val needsPhoneAwake get() = isListening || isSending || isWaiting || isSpeaking
@@ -343,7 +347,7 @@ class Phone(private val context: Context) {
         }
         val isExpected = narrator.waiting
         val hasMoved = new.hasMovedSince(state.value.state)
-        update { copy(state = new, isConnected = true) }
+        update { copy(state = new, isConnected = true, latest = new.shown ?: latest) }
         if (hasMoved) {
             // Without anything of ours in the state, the Mac gives the answer as well.
             if (new.heard == null && new.confirm == null && new.question == null) narrator.giveUp()
@@ -419,7 +423,7 @@ class Phone(private val context: Context) {
             val text = if (isLocked) context.words(R.string.news_locked) else alert.text
             val wav = if (isLocked) null else try { source.speech(alert.id) } catch (_: Refused) { null } catch (_: IOException) { null }
             if (source !== mac || !maySpeakAgentAlert()) return@async false
-            update { copy(isSpeaking = true) }
+            update { copy(isSpeaking = true, saying = Saying(text, alert.id)) }
             val ear = overhear(alert.id, text, isAnswer = false)
             try {
                 News.show(context, alert, visible)
@@ -428,7 +432,7 @@ class Phone(private val context: Context) {
                 // Remember before acknowledging, so a lost response or reopening the app does not normally replay it.
                 remember(alert)
                 true
-            } catch (_: SoundBusy) { false } finally { ear?.isOver = true; update { copy(isSpeaking = false) } }
+            } catch (_: SoundBusy) { false } finally { ear?.isOver = true; update { copy(isSpeaking = false, saying = null) } }
         }
         alertPlayback = playback
         return try { playback.await() } catch (_: CancellationException) {
@@ -961,6 +965,9 @@ class Phone(private val context: Context) {
     // MARK: Scrolling what is watched
 
     private val livePrefs = context.getSharedPreferences("live-screen", Context.MODE_PRIVATE)
+    /** Whether the live screen shows what Jarvis says. */
+    val captions = MutableStateFlow(livePrefs.getBoolean("captions", false))
+    fun showCaptions(on: Boolean) { captions.value = on; livePrefs.edit().putBoolean("captions", on).apply() }
     /** How far one tap scrolls: only on this phone. */
     val scrollSize = MutableStateFlow(LiveSize.of(livePrefs.getString("scrollSize", null)))
     fun scrollBy(size: LiveSize) { scrollSize.value = size; livePrefs.edit().putString("scrollSize", size.name).apply() }
@@ -1067,14 +1074,14 @@ class Phone(private val context: Context) {
             talking?.join()
             state.first { !it.isListening }
             if (sound.hasLostHeadphones(since)) return@launch
-            update { copy(isSpeaking = true) }
+            update { copy(isSpeaking = true, saying = Saying(line.text, line.speech)) }
             val ear = overhear(line.speech, line.text, isAnswer = true)
             try {
                 val isSaid = line.speech?.let { sayAsItComes(it, line, since) } ?: sound.say(line.speech?.let { recording(it) }, line.text, line.lang, since)
                 if (!isSaid) context.words(if (line.lang.isChinese) R.string.no_voice_zh else R.string.no_voice_en).let { why ->
                     update { if (notice?.contains(why) == true) this else copy(notice = listOfNotNull(notice, why).joinToString("\n")) }
                 }
-            } catch (e: SoundBusy) { Log.i(TAG, "Not spoken: ${e.message}") } finally { ear?.isOver = true; update { copy(isSpeaking = false) } }
+            } catch (e: SoundBusy) { Log.i(TAG, "Not spoken: ${e.message}") } finally { ear?.isOver = true; update { copy(isSpeaking = false, saying = null) } }
         }
     }
 
@@ -1123,9 +1130,9 @@ class Phone(private val context: Context) {
 
     /** Plays the Mac's sound from the first sentence on, while the rest is still being made. Null if the Mac can't do that or this phone can't play it. */
     private suspend fun sayAsItComes(id: String, line: Line, since: Long): Boolean? = coroutineScope {
-        val parts = Channel<ByteArray>(Channel.UNLIMITED)
+        val parts = Channel<Sound.Part>(Channel.UNLIMITED)
         val rest = async { fetch(id, line.text, parts) }
-        val isPlayed = sound.play(parts, Mac.SPEECH_RATE, since)
+        val isPlayed = sound.play(parts, Mac.SPEECH_RATE, since) { sentence -> update { copy(saying = saying?.takeIf { it.speech == id }?.run { copy(begun = begun + sentence) } ?: saying) } }
         val unread = rest.await()
         when {
             !unread.isNullOrEmpty() -> sound.say(null, unread, line.lang, since)
@@ -1135,12 +1142,12 @@ class Phone(private val context: Context) {
     }
 
     /** Hands on a reply's sound; after a break it goes on where it was. Returns what of [text] the phone has to read itself, or null if the Mac refuses. */
-    private suspend fun fetch(id: String, text: String, parts: SendChannel<ByteArray>): String? {
+    private suspend fun fetch(id: String, text: String, parts: SendChannel<Sound.Part>): String? {
         var got = 0
         try {
             return untilAnswered(SPEECH_LIMIT_MS, SystemClock::elapsedRealtime, pauser()) {
                 val mac = mac ?: throw IOException("Not paired")
-                mac.speechParts(id, got) { got += it.size; parts.trySend(it) }
+                mac.speechParts(id, got, { parts.trySend(Sound.Part(sentence = it)) }) { got += it.size; parts.trySend(Sound.Part(it)) }
             } ?: if (got == 0) lastReply?.takeIf { it.speech == id }?.text ?: text else ""   // out of reach: what is left is on the screen, and starting over would say things twice
         } catch (e: Refused) {
             Log.i(TAG, "No sound that comes in parts: ${e.status}")

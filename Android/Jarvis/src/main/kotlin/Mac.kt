@@ -152,9 +152,10 @@ class Mac(private val route: Route, private val token: String? = null) {
         return wav(sound.toByteArray(), SPEECH_RATE)
     }
 
-    /** The reply's sound while the Mac is still making it: 16-bit mono at [SPEECH_RATE], from byte [from] on. Returns what it couldn't say of it, mostly nothing. */
-    suspend fun speechParts(id: String, from: Int, onSound: (ByteArray) -> Unit): String =
-        call("GET", "/v1/speech/$id/parts", left = 15_000, headers = mapOf("X-From" to "$from")) { c ->
+    /** The reply's sound while the Mac is still making it: 16-bit mono at [SPEECH_RATE], from byte [from] on. Returns what it couldn't say of it, mostly nothing.
+     * [onSentence] gets the words of each sentence just before its sound; an older Mac doesn't tell. */
+    suspend fun speechParts(id: String, from: Int, onSentence: ((String) -> Unit)? = null, onSound: (ByteArray) -> Unit): String =
+        call("GET", "/v1/speech/$id/parts", left = 15_000, headers = listOfNotNull("X-From" to "$from", onSentence?.let { "X-Says" to "1" }).toMap()) { c ->
             DataInputStream(c.body.buffered()).use { sound ->
                 var rest: String? = null
                 while (rest == null) {
@@ -163,7 +164,7 @@ class Mac(private val route: Route, private val token: String? = null) {
                     if (size !in 0..MAX_PART) throw IOException("Not a part of a reply")
                     val part = ByteArray(size)
                     sound.readFully(part)
-                    when (kind) { 0 -> rest = String(part); 2 -> onSound(unpack(part)); else -> onSound(part) }
+                    when (kind) { 0 -> rest = String(part); 2 -> onSound(unpack(part)); 3 -> onSentence?.invoke(String(part)); else -> onSound(part) }
                 }
                 rest
             }

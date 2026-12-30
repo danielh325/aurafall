@@ -454,6 +454,22 @@ extension SharedAgentTests {
         #expect(try await parts(id, other.token).status == 404)
         #expect(try await parts("x", phone.token).status == 404)
 
+        // A phone that shows what is being said gets each sentence's words just before its sound.
+        let told = try await reply("The first one is long enough. The second one is as well.") { _, part in part(first); part(first) }
+        func tale(from: Int) async throws -> [String] {
+            let data = try await scene.ask("GET", "/v1/speech/\(told)/parts", phone.token, ["X-Says": "1", "X-From": "\(from)"]).body
+            var at = data.startIndex, tale: [String] = []
+            while at + 5 <= data.endIndex {
+                let size = data[at + 1..<at + 5].reduce(0) { $0 << 8 | Int($1) }, body = data[(at + 5)...].prefix(size)
+                tale.append(data[at] == 1 ? "\(size)" : String(decoding: body, as: UTF8.self))
+                at += 5 + size
+            }
+            return tale
+        }
+        #expect(try await tale(from: 0) == ["The first one is long enough.", "12000", "12000", "12000", "4000", "The second one is as well.", "12000", "12000", "12000", "4000", ""])
+        #expect(try await tale(from: 44_000) == ["The second one is as well.", "12000", "12000", "12000", ""])
+        #expect(heard(try await parts(told, phone.token)) == (Wave.bytes(first + first), ""))   // older apps only get the sound
+
         // What the Mac can't say, the phone reads; what was already heard isn't said twice.
         let silent = try await reply("Not said.") { _, _ in throw Broken() }
         #expect(heard(try await parts(silent, phone.token)) == (Data(), "Not said."))

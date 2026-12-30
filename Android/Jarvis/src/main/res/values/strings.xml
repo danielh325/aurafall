@@ -257,4 +257,5 @@
     <string name="size_large">Large</string>
     <string name="diary_scroll">Scrolling on the live screen</string>
     <string name="live_screen">Live screen</string>
+    <string name="captions">Captions</string>
 </resources>

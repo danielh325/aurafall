@@ -304,7 +304,7 @@ private fun Conversation(ui: Ui, phone: Phone, modifier: Modifier) = Column(
     modifier.fillMaxWidth().verticalScroll(rememberScrollState()).animateContentSize().padding(vertical = 20.dp), Arrangement.spacedBy(16.dp),
 ) {
     val state = ui.state
-    val reply = state?.question ?: state?.reply
+    val reply = state?.shown
     ui.notice?.let { Notice(it, ui.unsent?.let { phone::sendAgain }) }
     if (!ui.glows && state?.heard == null && reply == null && state?.confirm == null && ui.notice == null) {
         Text(stringResource(R.string.welcome), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
