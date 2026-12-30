@@ -116,6 +116,19 @@ class MacTest {
         assertEquals(listOf("s1", "1", "0", "audio/x-jarvis-pcm", "3200"), listOf("X-Speech", "X-Sure", "X-Named", "Content-Type", "Content-Length").map { asked.requestHeaders.getFirst(it) })
     }
 
+    @Test fun `hears which sentence begins, if it asks`() = runBlocking {
+        fun part(kind: Int, body: ByteArray) = ByteBuffer.allocate(5 + body.size).put(kind.toByte()).putInt(body.size).put(body).array()
+        serve {
+            it.sendResponseHeaders(200, 0)
+            it.responseBody.write(part(3, "你好。".toByteArray()) + part(1, ByteArray(4)) + part(3, "Hi.".toByteArray()) + part(1, ByteArray(2)) + part(0, ByteArray(0)))
+        }
+        val got = mutableListOf<Any>()
+        assertEquals("", mac.speechParts("x", 0, { got += it }) { got += it.size })
+        assertEquals(listOf("你好。", 4, "Hi.", 2), got)
+        mac.speechParts("x", 0) { }
+        assertEquals(listOf("1", null), requests.map { it.requestHeaders.getFirst("X-Says") })
+    }
+
     @Test fun `scrolls once, and says why not`() = runBlocking {
         serve { if (requests.size == 1) it.answer(200, """{"way":"direct"}""") else it.answer(409, """{"error":"Somebody is using your Mac right now."}""") }
         assertEquals("direct", mac.scroll("view", 7, -600))

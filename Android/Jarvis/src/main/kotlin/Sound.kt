@@ -100,6 +100,7 @@ class Sound(private val context: Context) {
     fun finishRecording() { isFinished = true }
     /** Android gives the microphone to one app at a time. The others hear nothing, and aren't told unless they ask. */
     var onSilenced: (Boolean) -> Unit = { }
+
     /** Somebody is saying something without the button right now. */
     @Volatile var isMidSentence = false; private set
 
@@ -508,10 +509,10 @@ class Sound(private val context: Context) {
     }
 
     /** Plays 16-bit mono sound as it comes, or returns false if none does. */
-    suspend fun play(parts: ReceiveChannel<ByteArray>, rate: Int, since: Long): Boolean {
+    suspend fun play(parts: ReceiveChannel<Part>, rate: Int, since: Long, onSentence: (String) -> Unit = {}): Boolean {
         val first = parts.receiveCatching().getOrNull() ?: return false
         if (hasLostHeadphones(since)) return true
-        return withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) { play(first, parts, rate) }
+        return withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) { play(first, parts, rate, onSentence) }
     }
 
     fun close() {
@@ -690,7 +691,10 @@ class Sound(private val context: Context) {
         } finally { track.release() }
     }
 
-    private suspend fun play(first: ByteArray, more: ReceiveChannel<ByteArray>, rate: Int): Boolean {
+    /** Of a reply: some of its [sound], or the words of the sentence that begins there. */
+    class Part(val sound: ByteArray? = null, val sentence: String? = null)
+
+    private suspend fun play(first: Part, more: ReceiveChannel<Part>, rate: Int, onSentence: (String) -> Unit): Boolean {
         val format = AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
         val least = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val track = try {
@@ -708,8 +712,10 @@ class Sound(private val context: Context) {
                     track.play()
                     var written = 0   // frames, and silence where the next sentence isn't there yet, so that it stays known when each of them is heard
                     var said = 0
-                    var part: ByteArray? = first
+                    var part: ByteArray? = first.sound
                     var at = 0
+                    val sentences = ArrayDeque<Pair<Int, String>>()   // from which frame on they are heard
+                    first.sentence?.let { sentences += 0 to it }
                     var isOver = false
                     var overSince = 0L
                     fun put(from: ByteArray, start: Int, count: Int, isSound: Boolean): Int {
@@ -723,8 +729,9 @@ class Sound(private val context: Context) {
                         if (isUnplugged.isCompleted) return@withContext true
                         if (part == null && !isOver) {
                             val next = more.tryReceive()
-                            part = next.getOrNull()
+                            part = next.getOrNull()?.let { new -> new.sentence?.let { sentences += written to it }; new.sound }
                             at = 0
+                            if (next.isSuccess && part == null) continue
                             if (next.isClosed) { isOver = true; overSince = SystemClock.elapsedRealtime() }
                         }
                         val sound = part
@@ -743,6 +750,8 @@ class Sound(private val context: Context) {
                             // A short sound only starts once the buffer is full, and `stop` would forget how far it is: silence pushes the last word out.
                             if (isOver || head > 0 && written - head < rate / 20) put(silence, 0, silence.size, false)
                         }
+                        val heard = track.playbackHeadPosition
+                        while (sentences.isNotEmpty() && sentences.first().first <= heard && heard > 0) onSentence(sentences.removeFirst().second)
                         echo.tick()
                         delay(TICK_MS)
                     }
@@ -773,7 +782,8 @@ class Sound(private val context: Context) {
     private suspend fun playAll(recording: ByteArray, since: Long): Boolean {
         if (hasLostHeadphones(since)) return true
         val sound = Wav.read(recording) ?: return play(recording, since)
-        return play(sound.pcm, Channel<ByteArray>(1).apply { close() }, sound.rate)
+        val parts = Channel<Part>(1).apply { close() }
+        return play(Part(sound.pcm), parts, sound.rate) { }
     }
 
     /** False if Android can't play it. */

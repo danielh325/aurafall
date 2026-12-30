@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -60,6 +62,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -70,6 +74,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,22 +119,23 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
     var showsControls by remember { mutableStateOf(true) }
     val pausedText = stringResource(R.string.still_watching)
     val busyText = stringResource(R.string.scroll_later)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val captions by phone.captions.collectAsState()
     var trouble by remember { mutableStateOf<String?>(null) }
     var troubles by remember { mutableIntStateOf(0) }
-    LaunchedEffect(troubles) { delay(NOTICE_MS); trouble = null }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     BackHandler(onBack = onBack)
     KeepPrivate(isOver)
 
     // Without Tailscale it is a video; if that way fails, the pictures below take over.
     var isFilm by remember(round) { mutableStateOf(phone.films) }
+    var film by remember(round) { mutableStateOf<Size?>(null) }
+    var isFilmShown by remember(round) { mutableStateOf(false) }
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     var scrolled by remember { mutableStateOf<Int?>(null) }   // what the picture is the first to show
     val wasFilm by rememberUpdatedState(isFilm)
     DisposableEffect(Unit) { onDispose { phone.stoppedWatching(wasFilm) } }
     LaunchedEffect(scrolled) { scrolled?.let { withFrameNanos { }; withFrameNanos { }; phone.sawScroll(it, isVideo = false) } }   // drawn in the first, seen by the second
-    var film by remember(round) { mutableStateOf<Size?>(null) }
-    var isFilmShown by remember(round) { mutableStateOf(false) }
-    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    LaunchedEffect(troubles) { delay(NOTICE_MS); trouble = null }
 
     LaunchedEffect(round, isFilm, isOver) {
         if (!isFilm && !isOver) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -184,52 +192,110 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (showsControls || !hasPicture) RoundGlass(glass, 48, R.drawable.ic_back, stringResource(R.string.back), onClick = onBack)
-            }
-            Column(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
-                // A question that waits for a yes is always there, whatever is hidden.
-                val confirm = ui.state?.confirm
-                val step by phone.scrollSize.collectAsState()
-                if (confirm != null) Question(glass, confirm, ui.state.lang, phone)
-                else if (showsControls && hasPicture && !isOver) ScrollButtons(glass, isOn = ui.isConnected && ui.state?.isWorking != true, Modifier.align(Alignment.End).padding(end = 10.dp)) { way ->
-                    if (way == null) { trouble = busyText; troubles++ } else phone.scroll(way * step.scroll) { trouble = it; troubles++ }
+                if (showsControls || !hasPicture) {
+                    RoundGlass(glass, 48, R.drawable.ic_back, stringResource(R.string.back), onClick = onBack)
+                    Spacer(Modifier.weight(1f))
+                    CaptionSwitch(glass, captions, phone::showCaptions)
                 }
-                if (showsControls || ui.isListening) Controls(glass, ui, phone, onTalk, Modifier.align(Alignment.End), trouble)
+            }
+            // A question that waits for a yes is always there, whatever is hidden.
+            val confirm = ui.state?.confirm
+            val scrolls = showsControls && hasPicture && !isOver && confirm == null
+            val texts = LocalResources.current
+            val told = trouble ?: notice(ui) ?: if (!ui.isConnected || ui.isRetrying) ui.status { texts.getString(it, BuildConfig.NAME) } else ""
+            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+                if (confirm != null) Question(glass, confirm, ui.state.lang, phone)
+                Box(Modifier.fillMaxWidth()) {
+                    // In the middle of the screen and as far down as the button that talks, without ever touching what is at the side.
+                    Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = SIDE.dp).padding(bottom = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+                        if (told.isNotEmpty() && (showsControls || ui.isListening)) Text(told, Modifier.widthIn(max = 300.dp).glass(glass, RoundedCornerShape(16.dp), tint = 0.7f).padding(12.dp, 6.dp),
+                            color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        if (captions && !isOver) caption(ui)?.let { Captions(glass, it) }
+                    }
+                    val step by phone.scrollSize.collectAsState()
+                    Column(Modifier.align(Alignment.BottomEnd).padding(end = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (showsControls) LanguageButton(glass, phone)
+                        if (scrolls) ScrollButtons(glass, isOn = ui.isConnected && ui.state?.isWorking != true) { way ->
+                            if (way == null) { trouble = busyText; troubles++ } else phone.scroll(way * step.scroll) { trouble = it; troubles++ }
+                        }
+                        // Small and in the corner, as what the Mac shows in the middle matters more.
+                        if (showsControls || ui.isListening) TalkButton(ui, phone, 40, onTalk, face = Modifier.glass(glass, CircleShape, color = if (ui.glows || ui.tapStops) MaterialTheme.colorScheme.primary else Color.Gray))
+                    }
+                }
             }
         }
     }
 }
 
-/** Small and in the corner, as what the Mac shows in the middle matters more. */
+/** What there is to tell, for as long as it takes to read. */
 @Composable
-private fun Controls(glass: Glass, ui: Ui, phone: Phone, onTalk: () -> Unit, modifier: Modifier, trouble: String?) = Row(modifier.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    val spoken by phone.language.collectAsState()
-    val isAuto by phone.isLanguageAuto.collectAsState()
-    val texts = LocalResources.current
+private fun notice(ui: Ui): String? {
     var notice by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(ui.notice) {   // read by then
+    LaunchedEffect(ui.notice) {
         notice = ui.notice
         delay(NOTICE_MS)
         notice = null
     }
-    // While it works the text would cover what it does, and the button shows that already.
-    val text = trouble ?: notice ?: if (!ui.isConnected || ui.isRetrying) ui.status { texts.getString(it, BuildConfig.NAME) } else ""
-    if (text.isNotEmpty()) Text(text, Modifier.weight(1f, fill = false).widthIn(max = 300.dp).glass(glass, RoundedCornerShape(16.dp)).padding(12.dp, 6.dp),
-        color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-    if (!isAuto) {
-        val choose = stringResource(R.string.language) + ": " + stringResource(spoken.title)
-        Box(Modifier.padding(start = 8.dp).size(40.dp).glass(glass, CircleShape).clickable(role = Role.Button) { phone.speak(spoken.next) }.semantics { contentDescription = choose }, Alignment.Center) {
-            Text(spoken.short, Modifier.clearAndSetSemantics {}, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
-        }
+    return notice
+}
+
+/** Only for a Mac that can't tell languages apart. */
+@Composable
+private fun LanguageButton(glass: Glass, phone: Phone) {
+    val spoken by phone.language.collectAsState()
+    val isAuto by phone.isLanguageAuto.collectAsState()
+    if (isAuto) return
+    val choose = stringResource(R.string.language) + ": " + stringResource(spoken.title)
+    Box(Modifier.padding(bottom = 8.dp).size(40.dp).glass(glass, CircleShape).clickable(role = Role.Button) { phone.speak(spoken.next) }.semantics { contentDescription = choose }, Alignment.Center) {
+        Text(spoken.short, Modifier.clearAndSetSemantics {}, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
     }
-    TalkButton(ui, phone, 40, onTalk, face = Modifier.glass(glass, CircleShape, color = if (ui.glows || ui.tapStops) MaterialTheme.colorScheme.primary else Color.Gray))
 }
 
 /** Up and down for the Mac's active window, just above the button that talks. Dimmed while the Mac works: then a tap gives null, as what the Mac is about to click would move away. */
 @Composable
-private fun ScrollButtons(glass: Glass, isOn: Boolean, modifier: Modifier, onScroll: (way: Int?) -> Unit) = Column(modifier.alpha(if (isOn) 1f else 0.4f), Arrangement.spacedBy(8.dp)) {
+private fun ScrollButtons(glass: Glass, isOn: Boolean, onScroll: (way: Int?) -> Unit) = Column(Modifier.alpha(if (isOn) 1f else 0.4f), Arrangement.spacedBy(8.dp)) {
     RoundGlass(glass, 48, R.drawable.ic_up, stringResource(R.string.scroll_up), tint = 0.7f) { onScroll(if (isOn) -1 else null) }
     RoundGlass(glass, 48, R.drawable.ic_down, stringResource(R.string.scroll_down), tint = 0.7f) { onScroll(if (isOn) 1 else null) }
+}
+
+@Composable
+private fun CaptionSwitch(glass: Glass, isOn: Boolean, onChange: (Boolean) -> Unit) {
+    val title = stringResource(R.string.captions)
+    Box(Modifier.size(48.dp).glass(glass, CircleShape, color = if (isOn) MaterialTheme.colorScheme.primary else null).toggleable(isOn, role = Role.Switch, onValueChange = onChange)
+        .semantics { contentDescription = title }, Alignment.Center) {
+        Text("CC", Modifier.clearAndSetSemantics { }, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** A few lines that follow what is being said. The rest can be scrolled. */
+@Composable
+private fun Captions(glass: Glass, caption: Caption) {
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val scroll = rememberScrollState()
+    val screen = LocalConfiguration.current
+    val isLow = screen.screenHeightDp < 480
+    val style = MaterialTheme.typography.bodyLarge
+    val line = with(LocalDensity.current) { style.lineHeight.toDp() }
+    val now = caption.now
+    // A long sentence gets more lines, so that all of it can be read while it is said.
+    val needed = layout?.takeIf { now != null && it.layoutInput.text.length > now.last }?.let { it.getLineForOffset(now!!.last) - it.getLineForOffset(now.first) + 1 } ?: 0
+    val most = line * needed.coerceIn(if (isLow) 2 else 3, if (isLow) 3 else 6)
+    LaunchedEffect(now, layout) {
+        val shown = layout ?: return@LaunchedEffect
+        if (now == null) scroll.animateScrollTo(0)   // to be read from the beginning
+        else if (shown.layoutInput.text.length > now.last) scroll.animateScrollTo(shown.getLineTop(shown.getLineForOffset(now.first)).toInt())
+    }
+    val words = buildAnnotatedString {
+        append(caption.text)
+        if (now != null) {   // what isn't being said steps back
+            val dim = SpanStyle(Color.White.copy(alpha = 0.7f))
+            addStyle(dim, 0, now.first)
+            addStyle(dim, now.last + 1, caption.text.length)
+        }
+    }
+    Box(Modifier.widthIn(max = 640.dp).glass(glass, RoundedCornerShape(16.dp), tint = 0.82f).padding(14.dp, 10.dp)) {
+        Text(words, Modifier.heightIn(max = most).verticalScroll(scroll), color = Color.White, style = style, onTextLayout = { layout = it })
+    }
 }
 
 /** What waits for a yes. Its buttons are solid, as they have to be read on anything. */
@@ -325,3 +391,5 @@ private fun KeepPrivate(isOver: Boolean) {
 
 private const val UNTOUCHED_MS = 600_000L
 private const val NOTICE_MS = 7_000L
+/** As wide as the buttons at the side with some room, in dp. On the other side as well, so that the captions are in the middle. */
+private const val SIDE = 68
