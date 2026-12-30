@@ -77,6 +77,7 @@ struct GeneralSettings: View {
             SpeechSettings()
             LiveGuideSettings()
             ChatScanSettings()
+            QuietHoursSettings()
             Section {
                 TextEditor(text: $settings.customInstructions).font(.system(size: 12)).scrollContentBackground(.hidden).frame(height: 64).accessibilityLabel("Custom instructions")
             } header: { Text("Custom instructions") } footer: { Hint("Like “Use Google Docs instead of Word.” Counts from the next session on.") }

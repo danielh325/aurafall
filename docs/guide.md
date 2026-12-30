@@ -185,6 +185,8 @@ Aurafall follows jobs and messages it starts. **Settings › General › Chat al
 
 **When your usage has reset:** switch on **Tell me when my ChatGPT or Claude usage has reset** in the same place. You hear it once for each five hours or week, if you had used at least half. ChatGPT and Codex write the time down on your Mac, and Claude sends it along with its answers, so nothing is opened for it.
 
+**Quiet hours:** switch them on in **Settings › General** and choose from when to when, also over midnight. Then alerts wait until they are over, and more than two about chats become one sentence. There are no chimes, no "hi" and no "one moment". What you ask for is still answered, quietly, but a task you scheduled earlier only shows its result. A moon in the bar shows that it is quiet.
+
 ## Safety and privacy
 
 - **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. Lock Screen shortcuts on iPhone and optional headset sessions on Android can let someone else issue commands while the phone is locked; choosing **Only me** in Settings › My voice keeps most people out.

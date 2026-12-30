@@ -130,6 +130,9 @@ enum SettingsFile {
         item("awakeBattery", "Stay awake stops, on battery, at", \.awayBattery, show: { "\($0)%" }) { whole($0).flatMap { StayAwakeSettings.batteries.contains($0) ? $0 : nil } },
     ]) + items(.alerts, isByName: false, [
         flag("chatAlerts", "Tell me when any AI chat finishes", \.watchChats, .alerts),
+        flag("quietHours", "Quiet hours", \.quietHours),
+        item("quietFrom", "Quiet from", \.quietFrom, show: clock) { whole($0).flatMap { QuietHours.range.contains($0) ? $0 : nil } },
+        item("quietTo", "Quiet until", \.quietTo, show: clock) { whole($0).flatMap { QuietHours.range.contains($0) ? $0 : nil } },
         flag("usageAlerts", "Tell me when my ChatGPT or Claude usage has reset", \.usageAlerts, .usage),
         item("chatAlertApps", "Apps it watches", \.watchedChatApps, .alerts, show: names, write: { apps in ChatApp.allCases.filter(apps.contains).map(\.rawValue) }) { raw in
             guard let given = raw as? [String] else { return nil }
@@ -146,6 +149,7 @@ enum SettingsFile {
         let own = ConfirmKind.allCases.filter { levels[$0] != $0.usual }.map { "\($0.title): \((levels[$0] ?? $0.usual).title)" }
         return own.isEmpty ? "Standard" : own.joined(separator: ", ")
     }
+    private static func clock(_ minutes: Int) -> String { String(format: "%d:%02d", minutes / 60, minutes % 60) }
     private static func whole(_ raw: Any) -> Int? { bool(raw) == nil ? raw as? Int : nil }
 
     private static func isColor(_ text: String) -> Bool { text.isEmpty || text.count <= 20 && Color(hex: text) != nil }

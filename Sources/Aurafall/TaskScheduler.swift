@@ -63,6 +63,11 @@ final class TaskScheduler: ObservableObject {
     /// When the user didn't agree to a task.
     private var declined: [Date] = []
     var isActing: Bool { acting != nil }
+    /// What it is doing was agreed to earlier, and the user hasn't asked for anything since: in quiet hours nobody wants to hear about it.
+    var isUnasked: Bool {
+        guard let acting, tasks.first(where: { $0.id == acting.id })?.trigger != .now else { return false }   // that one they have just started
+        return !Session.shared.hasAskedMeanwhile
+    }
     /// Why the Mac isn't kept awake although a task asks for it.
     @Published private(set) var letsSleep: String?
 
