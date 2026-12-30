@@ -156,6 +156,12 @@ class Mac(private val route: Route, private val token: String? = null) {
             if (c.status == 204) null else Picture(c.header("ETag"), c.body.readBytes())
         }
 
+    /** The Mac's settings once they differ from those tagged [after], or null if nothing changes for a while. An older Mac refuses with 404. */
+    suspend fun settings(after: String?, lang: String): MacSettings? =
+        call("GET", "/v1/settings", headers = listOfNotNull("X-Language" to lang, after?.let { "If-None-Match" to it }).toMap(), isKept = true) { c ->
+            if (c.status == 204) null else answer(c, MacSettings::parse)
+        }
+
     /**
      * The screen as video until it is over; returns why, in the Mac's words. [onFrame] gets a function to call once the picture can be seen, and may hold the
      * thread. What is reported back tells the Mac how fast it may go. The parts are described in `ScreenVideo.swift`.
