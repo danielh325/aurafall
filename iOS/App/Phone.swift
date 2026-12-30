@@ -42,6 +42,7 @@ nonisolated enum Watched {
     private(set) var tally: Tally = saved("tally") ?? Tally() { didSet { save(tally, as: "tally") } }
     /// Not nil while the page that teaches the Mac the voice is open. Then nothing else uses the microphone or talks.
     private(set) var training: Training?
+    private(set) var controls: Controls?
     private var notifying: Task<Void, Never>?
     private(set) var acceptedCount = 0
 
@@ -147,6 +148,7 @@ nonisolated enum Watched {
     private func use(_ paired: Paired) {
         pending = nil
         mac = Mac(PairingLink.address(of: paired.host), token: paired.token, ticket: paired.ticket, key: paired.key)
+        controls = mac.map { Controls($0, owner: askForOwner) }
         ui = Ui(macName: paired.name)
     }
 
@@ -180,7 +182,7 @@ nonisolated enum Watched {
     private func forget(_ why: String?) {
         Vault.clear()
         leave()
-        mac = nil
+        (mac, controls) = (nil, nil)
         ui = Ui(notice: why.map { Notice(text: $0) })
     }
 

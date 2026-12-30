@@ -146,6 +146,112 @@ nonisolated struct VoiceLearned: Equatable, Decodable {
     var which: [Int]?
 }
 
+/// A setting's value goes back to the Mac in the form it came.
+nonisolated enum ControlValue: Hashable, Decodable {
+    case flag(Bool), number(Double), text(String)
+
+    init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let flag = try? value.decode(Bool.self) { self = .flag(flag) }
+        else if let number = try? value.decode(Double.self) { self = .number(number) }
+        else { self = .text(try value.decode(String.self)) }
+    }
+
+    var json: Any {
+        switch self {
+        case .flag(let flag): flag
+        case .number(let number): number
+        case .text(let text): text
+        }
+    }
+}
+
+nonisolated struct ControlAction: Equatable, Decodable {
+    private enum CodingKeys: String, CodingKey { case what = "do", on, title, ask, danger, owner }
+    var what: String
+    var on: ControlValue?
+    var title: String
+    /// To be asked first.
+    var ask: String?
+    var danger: Bool?
+    var owner: String?
+}
+
+nonisolated struct ControlRow: Equatable, Decodable {
+    enum Kind: String, Decodable { case toggle, choice, slider, time, text, info, note, item, button }
+    struct Option: Equatable, Decodable { var value: ControlValue, title: String }
+    var type: Kind
+    var key: String?
+    var title: String?
+    var detail: String?
+    var value: ControlValue?
+    var enabled: Bool?
+    /// Only the owner may change it: `always`, or only switch it `on`.
+    var owner: String?
+    var options: [Option]?
+    var min: Double?
+    var max: Double?
+    var step: Double?
+    var unit: String?
+    var limit: Int?
+    var hint: String?
+    var badge: String?
+    var actions: [ControlAction]?
+
+    /// "80%", "1.2×"
+    func shown(_ number: Double) -> String {
+        if unit == "%" { return "\(Int((number * 100).rounded()))%" }
+        return number.formatted(.number.precision(.fractionLength(0 ... 2)).grouping(.never)) + (unit ?? "")
+    }
+
+    /// The nearest step, without the crumbs of adding up fractions.
+    func snapped(_ number: Double) -> Double {
+        let low = min ?? 0, high = Swift.max(max ?? 1, low), step = step ?? 0
+        let near = step <= 0 ? number : ((low + ((number - low) / step).rounded() * step) * 1_000).rounded() / 1_000
+        return Swift.min(Swift.max(near, low), high)
+    }
+}
+
+nonisolated struct ControlSection: Equatable, Decodable {
+    private enum CodingKeys: CodingKey { case title, note, rows }
+    private struct Known: Decodable {
+        var row: ControlRow?
+        init(from decoder: any Decoder) { row = try? ControlRow(from: decoder) }
+    }
+    var title: String?
+    var note: String?
+    var rows: [ControlRow]
+
+    /// Leaves out what only a newer app can show.
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        title = try fields.decodeIfPresent(String.self, forKey: .title)
+        note = try fields.decodeIfPresent(String.self, forKey: .note)
+        rows = try fields.decode([Known].self, forKey: .rows).compactMap(\.row)
+    }
+}
+
+nonisolated struct ControlPage: Equatable, Decodable, Identifiable {
+    var id: String
+    var title: String
+    var detail: String?
+    var sections: [ControlSection]
+}
+
+/// A higher `seq` is newer.
+nonisolated struct MacSettings: Equatable, Decodable {
+    var pages: [ControlPage]
+    var seq: Int
+    var tag: String
+}
+
+/// `ok`, `refused`, `ask` if the Mac wants a yes first, or `owner` if only the owner may do that.
+nonisolated struct ControlAnswer: Equatable, Decodable {
+    var status: String
+    var message: String?
+    var page: MacSettings?
+}
+
 /// The link in the QR code on the Mac, as is, inside other text, or as `jarvis://pair?host=…&code=…` (`aurafall://` works too).
 nonisolated struct PairingLink: Equatable {
     var host: String

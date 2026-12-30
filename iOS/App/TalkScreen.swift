@@ -6,6 +6,7 @@ struct TalkScreen: View {
     @State private var isWatching = false
     @State private var asksToListen = false
     @State private var showsHelp = false
+    @State private var showsControls = false
     @State private var asksToRemove = false
     @Namespace private var screen
 
@@ -25,6 +26,7 @@ struct TalkScreen: View {
         }
         .fullScreenCover(isPresented: $isWatching) { WatchScreen().navigationTransition(.zoom(sourceID: "screen", in: screen)) }
         .sheet(isPresented: $showsHelp) { HelpScreen() }
+        .sheet(isPresented: $showsControls) { if let controls = phone.controls { ControlsScreen(controls: controls) } }
         .fullScreenCover(item: Binding(get: { phone.training }, set: { if $0 == nil { phone.endTraining() } })) { VoiceScreen(training: $0) }
         .sensoryFeedback(.success, trigger: phone.acceptedCount)
         .alert("Hands-Free", isPresented: $asksToListen) {
@@ -67,6 +69,7 @@ struct TalkScreen: View {
                 .pickerStyle(.menu)
                 Button("Enable Completion Alerts", systemImage: "bell") { phone.enableNotifications() }
                 Button("Teach Your Mac Your Voice", systemImage: "person.wave.2") { phone.train() }.disabled(!phone.canTrain)
+                Button("Settings of \(phone.ui.macName ?? "")", systemImage: "slider.horizontal.3") { showsControls = true }
                 Button("Help", systemImage: "questionmark.circle") { showsHelp = true }
                 Divider()
                 Button("Remove This Mac…", systemImage: "trash", role: .destructive) { asksToRemove = true }

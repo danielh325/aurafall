@@ -152,6 +152,44 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.buttons["Talk"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testTheMacsSettings() async throws {
+        guard FileManager.default.fileExists(atPath: "/tmp/jarvis-pages/settings-en.json") else { throw XCTSkip("Write the Mac's settings first, as Android/Jarvis/mock_mac.py says") }
+        let app = try await open(["JARVIS_OWNER": "yes"])
+        openSettings(app)
+        shoot("settings")
+        page("Voice and language", app).tap()
+        let aloud = app.switches["Read replies aloud"]
+        XCTAssert(aloud.waitForExistence(timeout: 5))
+        shoot("settings-voice")
+        let changed = aloud.value as? String == "1" ? "0" : "1"
+        aloud.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()   // the middle of the row does nothing
+        await fulfillment(of: [expectation(for: NSPredicate(format: "value == %@", changed), evaluatedWith: aloud)], timeout: 10)
+
+        app.terminate()
+        app.launch()   // now only the Mac can know what was changed
+        openSettings(app)
+        page("Voice and language", app).tap()
+        XCTAssert(aloud.waitForExistence(timeout: 5))
+        XCTAssertEqual(aloud.value as? String, changed)
+
+        app.navigationBars.buttons.firstMatch.tap()
+        page("Stay awake", app).tap()
+        app.buttons["Start"].firstMatch.tap()
+        XCTAssert(app.staticTexts["Saved."].waitForExistence(timeout: 10))
+        shoot("settings-saved")
+    }
+
+    @MainActor private func openSettings(_ app: XCUIApplication) {
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
+        app.buttons["More"].tap()
+        app.buttons["Settings of Test Mac"].tap()
+        XCTAssert(page("Voice and language", app).waitForExistence(timeout: 15))
+    }
+
+    @MainActor private func page(_ title: String, _ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+    }
+
     /// Opens the app, connected to the pretend Mac. Instead of the microphone it hears somebody talk for a second and a half.
     @MainActor private func open(_ environment: [String: String] = [:]) async throws -> XCUIApplication {
         do { try await mock("hear", "open chrome") } catch { throw XCTSkip("Start the pretend Mac first: python3 Android/Jarvis/mock_mac.py") }

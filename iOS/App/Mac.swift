@@ -171,6 +171,20 @@ final class Mac {
         try JSONDecoder().decode(VoiceLearned.self, from: await post("voice/learn", headers: ["X-Training": training], within: left))
     }
 
+    /// Waits up to 20 s for settings unlike those with this tag, nil if they stayed the same.
+    func settings(unlike tag: String?, language: String) async throws -> MacSettings? {
+        try await prepare()
+        var request = ask("settings", within: Self.patience)
+        request.setValue(language, forHTTPHeaderField: "X-Language")
+        request.setValue(tag, forHTTPHeaderField: "If-None-Match")
+        let body = try await once { try await answer(to: request, on: $0).file }
+        return body.isEmpty ? nil : try JSONDecoder().decode(MacSettings.self, from: body)
+    }
+
+    func change(_ fields: [String: Any], id: String, language: String, within left: TimeInterval) async throws -> ControlAnswer {
+        try JSONDecoder().decode(ControlAnswer.self, from: await post("settings/change", json(fields), headers: ["X-Request-ID": id, "X-Language": language], within: left))
+    }
+
     func speech(_ id: String) async throws -> Data {
         try await prepare()
         return try await once { try await answer(to: ask("speech/\(id)", within: 15), on: $0).file }
