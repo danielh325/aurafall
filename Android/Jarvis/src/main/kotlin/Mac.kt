@@ -34,6 +34,8 @@ class Request(val type: String, val body: ByteArray, val confirm: Confirm? = nul
               /** Also when the headphones' button was pressed, which belongs to whoever wears them. */
               val isPhoneLocked: Boolean = isLocked) {
     val isSpoken get() = type == WAV
+    /** How long somebody spoke, in ms. */
+    val duration get() = if (isSpoken) (body.size - 44).coerceAtLeast(0) / 32 else 0
     /** A recording in less space, made once however often it is tried. */
     val smaller: Pair<String, ByteArray>? by lazy { if (isSpoken) compress(body.copyOfRange(44, body.size))?.let { AAC to it } else null }
     private val born = System.currentTimeMillis()
@@ -85,14 +87,31 @@ class Mac(private val route: Route, private val token: String? = null) {
         return call("POST", "/v1/pair", JSON, body.toString().toByteArray()) { answer(it) { json -> Welcome(json.getString("token"), json.text("mac"), json.text("host")) } }
     }
 
+    /** False once this Mac has shown that it can't tell whether a sentence is whole. */
+    @Volatile var judges = true
+
+    /** Whether what was sent up to byte [offset] sounds like a whole sentence. */
+    suspend fun isWhole(id: String, offset: Int): Boolean =
+        call("POST", "/v1/audio/whole", left = 1_500, headers = mapOf("X-Request-ID" to id, "X-Offset" to "$offset")) { answer(it) { json -> json.getBoolean("whole") } }
+
+    /** Whether somebody is talking over the reply [speech], going by the words in [pcm]. [isSure]: the phone knows how its own voice sounds in this room. [isNamed]: it only wants to know
+     * whether "Hey Jarvis" or "bye" is in there. */
+    suspend fun isTheirs(speech: String, pcm: ByteArray, isSure: Boolean, isNamed: Boolean, lang: String): Boolean =
+        call("POST", "/v1/overheard", "audio/x-jarvis-pcm", pcm, 2_500, headers = mapOf("X-Speech" to speech, "X-Sure" to if (isSure) "1" else "0", "X-Named" to if (isNamed) "1" else "0", "X-Language" to lang)) { answer(it) { json -> json.getBoolean("theirs") } }
+
     suspend fun audio(id: String, lang: String, offset: Int, bytes: ByteArray, preview: Boolean) {
         val headers = mapOf("X-Request-ID" to id, "X-Language" to lang, "X-Offset" to "$offset", "X-Preview" to if (preview) "1" else "0")
         call("POST", "/v1/audio", "audio/x-jarvis-pcm", bytes, 1_500, headers = headers) { }
     }
 
-    suspend fun called(): Call = call("POST", "/v1/called", left = 1_600) {
+    /** Tells the Mac that this phone has heard its name and answers, so that the Mac doesn't. An older one decides itself. */
+    suspend fun called(): Call = call("POST", "/v1/called", left = 1_600, headers = mapOf("X-Answers" to "1")) {
         answer(it) { json -> if (json.getString("status") == "mac") Call.MAC else Call.PHONE }
     }
+
+    /** Whether [pcm] has "Hey Jarvis" in it, which this phone isn't sure of: `yes`, and then this phone answers, `noName` or `notYou`. */
+    suspend fun isName(pcm: ByteArray): String =
+        call("POST", "/v1/wake", WAV, wav(pcm), 2_000, headers = mapOf("X-Nearly" to "1", "X-Answers" to "1")) { answer(it) { json -> json.getString("status") } }
 
     // Reading aloud, so that the Mac knows the user's voice through this phone. See `PhoneTraining.swift`.
 

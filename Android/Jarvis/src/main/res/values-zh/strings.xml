@@ -140,7 +140,7 @@
     <string name="name_title">“Hey Jarvis”唤醒</string>
     <string name="name_switch">听到“Hey Jarvis”就开始</string>
     <string name="name_off">停止聆听</string>
-    <string name="name_text">说“Hi Jarvis”或“Hey Jarvis”开始。任何人都可以唤醒手机。手机会发信号与 Mac 协调，由一台设备回应。继续说话时会跳过问候。说“Bye Jarvis”或轻点按钮结束。Mac 工作或说话时，轻点会停止它。\n\n即使锁屏，手机也会在本地监听唤醒词。亮起时，手机会实时将语音请求发送到 Mac。声纹验证遵循 Mac 设置。请先解锁手机再确认操作。持续监听会更耗电。</string>
+    <string name="name_text">说“Hi Jarvis”或“Hey Jarvis”开始。任何人都可以唤醒手机。由手机回应，Mac 保持安静。如果手机不确定是否在叫它，会请 Mac 再听一遍这两秒的声音。继续说话时会跳过问候。朗读回复时也可以直接插话，它会停下来听。说“Bye Jarvis”或轻点按钮结束。Mac 工作或说话时，轻点会停止它。\n\n即使锁屏，手机也会在本地监听唤醒词。亮起时，手机会实时将语音请求发送到 Mac。声纹验证遵循 Mac 设置。请先解锁手机再确认操作。持续监听会更耗电。</string>
     <string name="name_impossible">这部手机不能识别“Hey Jarvis”。</string>
     <string name="hint_name">说“Hey Jarvis”开始，说“Bye Jarvis”结束</string>
     <string name="begin_talk">开始对话</string>
@@ -153,7 +153,7 @@
     <string name="name_background">让它一直运行</string>
     <string name="name_background_text">手机会为了省电关闭应用，那样“Hey Jarvis”就没反应了。手机重启后，请打开一次本应用。</string>
     <string name="tally_title">使用情况</string>
-    <string name="tally_text">已聆听 %1$d 小时 %2$d 分钟。检测到 %3$d 次唤醒，%4$d 次未收到 Mac 的回应。</string>
+    <string name="tally_text">已聆听 %1$d 小时 %2$d 分钟。检测到 %3$d 次唤醒。</string>
     <string name="news">结果和提醒</string>
     <string name="news_locked">有新消息。请解锁手机查看。</string>
     <string name="help_name_hold">也可以按住按钮或悬浮条说话，松开就发送。Mac 忙的时候也可以。</string>
@@ -202,4 +202,24 @@
     <string name="settings_unanswered">Mac 没有回应。请再看一下这里，确认是否已修改。</string>
     <string name="settings_choose">请选择</string>
     <string name="settings_save">保存</string>
+    <string name="how_far">离手机几步远</string>
+    <string name="how_normal">像平时那样说</string>
+    <string name="how_pause">两个词之间稍微停一下</string>
+    <string name="how_quick">说快一点</string>
+    <string name="how_quiet">小声说</string>
+    <string name="how_tired">慢慢说，像有点累那样</string>
+    <string name="lessons_again">再试一次</string>
+    <string name="lessons_begin">开始</string>
+    <string name="lessons_close">完成</string>
+    <string name="lessons_done">完成了。从现在起，手机会按你的说法来听。</string>
+    <string name="lessons_forget">忘记我的声音</string>
+    <string name="lessons_known">这部手机已经熟悉你的说法。</string>
+    <string name="lessons_learning">正在学习…</string>
+    <string name="lessons_no_better">这次没有变得更好，所以一切保持原样。请换个安静的地方再试一次。</string>
+    <string name="lessons_repeat">重新学习</string>
+    <string name="lessons_step">第 %1$d 句，共 %2$d 句</string>
+    <string name="lessons_text">屏幕会提示说什么、怎么说。请像平时一样拿着手机，或把它放在平时的位置。每句说一遍，然后等下一句。\n\n录音只留在这部手机上，学完立即删除。</string>
+    <string name="lessons_title">让手机熟悉“Hey Jarvis”</string>
+    <string name="lessons_why">如果它常常没听到你，请把“Hey Jarvis”、“Hi Jarvis”和“Bye Jarvis”一共说 20 遍，大约两分钟。</string>
+    <string name="earlier_unsent">上一个请求没有送到 Mac。你可以再发送一次。</string>
 </resources>

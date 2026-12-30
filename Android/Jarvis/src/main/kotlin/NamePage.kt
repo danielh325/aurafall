@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,6 +51,8 @@ fun NamePage(ui: Ui, phone: Phone, returns: Int, onName: (Boolean) -> Unit, onBa
     val hasBar = remember(returns) { Settings.canDrawOverlays(context) }
     val brand = Brand.of(Build.MANUFACTURER)
     var reads by rememberSaveable { mutableStateOf(false) }
+    var teaches by rememberSaveable { mutableStateOf(false) }
+    if (teaches) return Lessons(phone) { teaches = false }
     if (reads) return VoicePage(phone) { reads = false }
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize()) {
@@ -82,6 +85,11 @@ fun NamePage(ui: Ui, phone: Phone, returns: Int, onName: (Boolean) -> Unit, onBa
                 }
                 trained?.let { TrainedLine(it) } ?: Body(stringResource(R.string.voice_why))
                 OpenButton(stringResource(if (trained == null) R.string.voice_begin else R.string.voice_again)) { reads = true }
+                var knows by remember { mutableStateOf(phone.knowsVoice) }
+                Topic(stringResource(R.string.lessons_title))
+                Body(stringResource(if (knows) R.string.lessons_known else R.string.lessons_why))
+                OpenButton(stringResource(if (knows) R.string.lessons_repeat else R.string.lessons_begin)) { teaches = true }
+                if (knows) TextButton({ phone.forgetVoice(); knows = false }) { Text(stringResource(R.string.lessons_forget)) }
             }
             Topic(stringResource(R.string.name_background))
             Body(stringResource(R.string.name_background_text))
@@ -92,7 +100,7 @@ fun NamePage(ui: Ui, phone: Phone, returns: Int, onName: (Boolean) -> Unit, onBa
                 Topic(stringResource(R.string.tally_title))
                 val tally = phone.tally
                 val minutes = remember(returns, ui.waitsForName) { tally.time / 60_000 }
-                Body(stringResource(R.string.tally_text, minutes / 60, minutes % 60, tally.calls, tally.unanswered))
+                Body(stringResource(R.string.tally_text, minutes / 60, minutes % 60, tally.calls))
             }
         }
     }

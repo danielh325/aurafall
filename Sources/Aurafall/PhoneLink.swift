@@ -71,6 +71,8 @@ final class PhoneLink: ObservableObject {
     var recognize: ([Float]) async throws -> Heard = { try await ChineseSpeech.recognize($0) }
 
     init() {
+        audio.onWords = { [weak self] text, atPause, samples, phone, id in self?.openAhead(text, atPause: atPause, of: samples, from: phone, id: id) }
+        audio.onDiscard = { [weak self] _, id in self?.forgetOpened(for: id) }
         phonesChange = phones.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         direct.knows = { [unowned self] device in phones.all.contains { $0.device == device } }
         direct.serve = { [unowned self] wire, device in await server.serve(wire, from: device) }
@@ -184,6 +186,8 @@ final class PhoneLink: ObservableObject {
         followers.remove(id)
         alertClients.remove(id)
         knows[id] = nil
+        lastWords[id] = nil
+        (interruptions[id], talkedOver[id]) = (nil, nil)
         if agentAlerts.removeValue(forKey: id) != nil { agentAlertsChanged() }
         server.drop(id)
         ScreenWatch.shared.end(id)
@@ -203,7 +207,7 @@ final class PhoneLink: ObservableObject {
     /// What can be asked for, and how large its body may be.
     private static let routes: [String: (method: String, limit: Int)] = [
         "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/wake": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
-        "/v1/audio": ("POST", 96_000), "/v1/called": ("POST", 0),
+        "/v1/audio": ("POST", 300_000), "/v1/overheard": ("POST", 300_000), "/v1/audio/whole": ("POST", 0), "/v1/called": ("POST", 0),
         "/v1/agent-alert/ack": ("POST", 512),
         "/v1/voice": ("GET", 0), "/v1/voice/begin": ("POST", 512), "/v1/voice/sentence": ("POST", Wave.maxBytes), "/v1/voice/learn": ("POST", 0),
         "/v1/settings": ("GET", 0), "/v1/settings/change": ("POST", 64_000),
@@ -287,11 +291,17 @@ final class PhoneLink: ObservableObject {
         phones.noteUse(of: phone.id)
         switch r.path {
         case "/v1/say": return await say(r, by: phone.id)
-        case "/v1/called": return .json(["status": await isCalledToo() ? "mac" : "yes"])
+        case "/v1/called": return .json(["status": await answers(r)])
         case "/v1/voice", "/v1/voice/begin", "/v1/voice/sentence", "/v1/voice/learn": return await train(r, phone)
         case "/v1/audio":
             let named = isAuto(r) ? nil : language(of: r)
             return audio.append(r, from: phone.id, language: named) { [self] in try await transcribe($0, in: named) }
+        case "/v1/audio/whole":
+            // Asked in a pause. The phone hears that it is quiet, and only the words tell whether somebody is only thinking.
+            guard let id = r.headers["x-request-id"].flatMap(UUID.init), let offset = r.headers["x-offset"].flatMap(Int.init),
+                  let preview = audio.preview(of: phone.id, id: id, at: offset), let text = try? await preview.text.value else { return PhoneAudio.missing }
+            return .json(["whole": Voice.soundsWhole(text)])
+        case "/v1/overheard": return await overheard(r, by: phone.id)
         case "/v1/wake": return await wake(r)
         case "/v1/settings": return await controls(r, on: connection, phone)
         case "/v1/settings/change": return await change(r, by: phone.id)
@@ -367,23 +377,98 @@ final class PhoneLink: ObservableObject {
         guard await canHear(), let heard = try? await words(samples, { [self] in await hear($0) }) else { return .error(503, "Your Mac is still getting ready to understand speech. Try again in a minute, or type.") }
         let text = heard.text ?? "", isCertain = r.headers["x-certain"] != nil
         // Bad recordings are misheard, so a phone that is certain is believed.
-        guard !Voice.isGoodbye(text), isCertain || Self.names.contains(where: { $0.isIn(text) }) else { return .json(["status": "noName"]) }
+        // One that only thinks it may have been the name asks often, and people also talk about it. So then somebody has to call it.
+        let isNamed = r.headers["x-nearly"] == "1" ? Self.names.contains { $0.rest(of: text) != nil } : isCertain || Self.names.contains { $0.isIn(text) }
+        guard !Voice.isGoodbye(text), isNamed else { return .json(["status": "noName"]) }
         guard heard.who != .someoneElse else { return .json(["status": "notYou"]) }
-        return .json(["status": await isCalledToo() ? "mac" : "yes"])
+        return .json(["status": await answers(r)])
     }
+    /// Who answers to the name. A phone since 3.4 does it itself and only says so; before, this Mac came first.
+    private func answers(_ r: HTTPRequest) async -> String {
+        guard r.headers["x-answers"] == "1" else { return await isCalledToo() ? "mac" : "yes" }
+        phoneAnswers()
+        return "yes"
+    }
+    var phoneAnswers: () -> Void = { Voice.shared.phoneAnswered() }   // tests replace it
     /// Phones only know one name, whatever the Mac's is.
     private static var names: [WakeName] { [WakeName(AppSettings.shared.wakeName), WakeName(WakeName.standard)] }
     var isCalledToo: () async -> Bool = { await Voice.shared.isCalledToo() }
 
+    /// For the reply that each phone is reading out: what was heard over it so far.
+    private var interruptions: [UUID: (speech: String, looks: TalkOver.Interruption)] = [:]
+    /// When somebody last stopped a phone's reply that way.
+    private var talkedOver: [UUID: Date] = [:]
+    /// Somebody seems to talk while a phone reads out a reply. It has taken its own voice out of the sound as well as it can, and here the words tell whether
+    /// somebody talks over it, by the same rules as at the Mac. The phone then stops, and what it heard is the beginning of a request.
+    private func overheard(_ r: HTTPRequest, by phone: UUID) async -> PhoneAnswer {
+        let begun = Date(), speech = r.headers["x-speech"] ?? "", named = isAuto(r) ? nil : language(of: r)
+        guard r.headers["content-type"] == "audio/x-jarvis-pcm", r.body.count.isMultiple(of: 2), let samples = Wave.decode(Wave.file(r.body, rate: 16_000)) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
+        func saying() -> String {
+            let alert = agentAlerts[phone]?.first { $0.id.uuidString == speech }.map { $0.spoken(AgentJobs.shared.ongoing(for: phone)) }
+            return speeches.first { $0.id == speech && $0.phone == phone }?.script.text ?? alert ?? reply?.text ?? ""
+        }
+        guard let heard = try? await words(samples, { [self] in try await transcribe($0, in: named) }), let text = heard.text.map(HeardNames.correct), !text.isEmpty else { return .json(["theirs": false]) }
+        let isStop = Session.shared.asksToStop(text), isAddressed = Self.names.contains { $0.isNamedGoodbye(text) || $0.rest(of: text) == "" }
+        guard heard.who != .someoneElse || isStop else { return .json(["theirs": false]) }
+        // The phone thinks it heard "Hey Jarvis" or "bye". What is left of the reply can sound like that to it, so only the name itself counts.
+        if r.headers["x-named"] == "1" { return .json(["theirs": isStop || isAddressed || Self.names.contains { $0.isIn(text) && !$0.isIn(saying()) }]) }
+        var looks = interruptions[phone].flatMap { $0.speech == speech ? $0.looks : nil } ?? .init()
+        looks.countsSentences = true
+        let isTheirs = looks.isReal(Voice.wordsOrCharacters(text), over: Voice.wordsOrCharacters(saying()), isStop: isStop || isAddressed, isSure: r.headers["x-sure"] == "1", begun: begun)
+        interruptions[phone] = (speech, looks)
+        if isTheirs { talkedOver[phone] = Date() }
+        return .json(["theirs": isTheirs])
+    }
+
+    /// The recording that something was opened for while it was still going on.
+    private var openedFor: UUID?
+    /// Opens the apps and sites a request starts with while somebody is still talking to a phone, as `Voice` does at the Mac.
+    private func openAhead(_ said: String, atPause: Bool, of samples: [Float], from phone: UUID, id: UUID) {
+        let text = Self.unnamed(said)
+        func mayOpen() -> Bool {
+            let session = Session.shared
+            return audio.isGoingOn(phone, id) && session.isFree && !session.startedEarly && session.confirmID == nil && !Voice.isScreenLocked()
+                && !(session.micOn && Voice.shared.hasVoiceInProgress) && (openedFor == id || Agent.shared.opened.isEmpty)
+        }
+        func new() -> [QuickRoute] { QuickRoute.openings(in: text, soFar: atPause, appNamed: AppControl.installedName).filter { !Agent.shared.opened.contains($0) } }
+        guard mayOpen(), !ReactionLog.shared.knowsBetter(text), !new().isEmpty else { return }
+        Task {
+            guard let who = try? await words(samples, { _ in text }).who, who.isObeyed, mayOpen() else { return }
+            let places = new()
+            guard !places.isEmpty else { return }
+            openedFor = id
+            Agent.shared.opened += places
+            Agent.shared.startOpening(places)
+        }
+    }
+    private func forgetOpened(for id: UUID?) {
+        guard let id, openedFor == id else { return }
+        openedFor = nil
+        Agent.shared.opened = []
+    }
+    private static func unnamed(_ said: String) -> String {
+        let said = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        return names.lazy.compactMap { $0.rest(of: said) }.first ?? said
+    }
+
+    /// What each phone said last, and whose voice it was. People stop to think, and then the rest comes as a request of its own.
+    private var lastWords: [UUID: (text: String, by: String?, ended: Date)] = [:]
+    private static let thinks: TimeInterval = 5
+    private func goesOn(from phone: UUID, by speaker: String?, begun: Date) -> String? {
+        guard let last = lastWords[phone], last.by == speaker, (-1...Self.thinks).contains(begun.timeIntervalSince(last.ended)) else { return nil }
+        return "[Said right after \"\(last.text)\", so it may be the rest of that request. If so, do only what is still missing, and answer both together.]"
+    }
+
     private func run(_ r: HTTPRequest, by phone: UUID, preview: PhoneAudio.Preview?) async -> PhoneAnswer {
-        defer { preview?.text.cancel() }
+        let id = r.headers["x-request-id"].flatMap(UUID.init)
+        defer { preview?.text.cancel(); forgetOpened(for: id) }
         var said: String
         let came = Date(), isByItself = r.headers["x-by-itself"] != nil
         let ended = r.headers["x-spoken-ago"].flatMap(Int.init).flatMap { (0...600_000).contains($0) ? came.addingTimeInterval(-Double($0) / 1000) : nil }
         var during: ClosedRange<Date>?   // when it was said, if the phone knows
         var language = language(of: r)
         let stopsBefore = Session.shared.stops
-        var note: String?, byOwner = false   // typed words never unlock the Mac: anyone can type on a phone that isn't locked
+        var note: String?, speaker: String?, byOwner = false   // typed words never unlock the Mac: anyone can type on a phone that isn't locked
         switch r.headers["content-type"]?.prefix(while: { $0 != ";" }).lowercased() {
         case "audio/wav", "audio/aac":
             guard let samples = await Self.recording(in: r) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
@@ -403,7 +488,7 @@ final class PhoneLink: ObservableObject {
                 // "Hey Jarvis" in the middle of Mandarin becomes some other word, so then what comes after it is heard on its own.
                 if let end = r.headers["x-name-ends"].flatMap(Int.init).map({ min(max($0, 0) * 16, samples.count) }), end > 0, text.unicodeScalars.contains(where: \.properties.isIdeographic),
                    samples.count - end > Self.leastAfterName, let rest = try await words(Array(samples[end...]), { [self] in try await transcribe($0, in: named) }).text { text = rest }
-                (said, who, note) = (text, heard.who, heard.who.note)
+                (said, who, note, speaker) = (text, heard.who, heard.who.note, heard.who.note)
             } catch is NotReady {
                 return .error(503, "Your Mac is still getting ready to understand speech. Try again in a minute, or type.")
             } catch {
@@ -447,6 +532,10 @@ final class PhoneLink: ObservableObject {
             }
         }
 
+        // "Wait" over a reply did what it was for, and Claude would only start talking again.
+        let isOver = talkedOver.removeValue(forKey: phone).map { Date().timeIntervalSince($0) < 15 } ?? false
+        if isOver, session.confirmID == nil, Voice.onlyAsksForQuiet(text) { return .json(["status": "quiet", "heard": text]) }
+
         // It can take a while to get here. Begun or typed before the question came up, a yes was the answer to something else.
         let began = during?.lowerBound.addingTimeInterval(Self.keptFromBefore) ?? ended, isLate = began.map { $0 < session.confirmAsked } ?? false
         if session.confirmID != nil {
@@ -456,6 +545,10 @@ final class PhoneLink: ObservableObject {
         }
         if let during { SaidOnce.shared.did(text, by: .phone(phone), during: during) }
         if await settlesConfirm(text, from: phone, isLate: isLate, isLocked: r.headers["x-locked"] != nil) { return .json(["status": "accepted", "heard": text]) }
+        if let during {
+            if !isStop, let before = goesOn(from: phone, by: speaker, begun: during.lowerBound) { note = [note, before].compactMap { $0 }.joined(separator: "\n") }
+            lastWords[phone] = isStop ? nil : (text, speaker, during.upperBound)
+        }
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
         session.isPhoneLocked = r.headers["x-locked"] != nil || r.headers["x-phone-locked"] != nil
         spokenBy = r.headers["content-type"]?.hasPrefix("audio/") == true ? phone : nil

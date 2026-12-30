@@ -295,11 +295,13 @@ class Phone(private val context: Context) {
         alertWorker = null
         patience?.cancel()
         standby?.cancel()
+        overhearing?.cancel()
         talking?.cancel()
         inLine?.cancel()
         outgoing?.cancel()
         voice.cancelChildren()
         narrator.giveUp()
+        underway = null
         sound.release()
         sound.close()
         mac?.let { scope.launch { it.rest() } }
@@ -418,6 +420,7 @@ class Phone(private val context: Context) {
             val wav = if (isLocked) null else try { source.speech(alert.id) } catch (_: Refused) { null } catch (_: IOException) { null }
             if (source !== mac || !maySpeakAgentAlert()) return@async false
             update { copy(isSpeaking = true) }
+            val ear = overhear(alert.id, text, isAnswer = false)
             try {
                 News.show(context, alert, visible)
                 val played = sound.say(wav, text, if (text == alert.text) alert.lang else Lang.written(text))
@@ -425,7 +428,7 @@ class Phone(private val context: Context) {
                 // Remember before acknowledging, so a lost response or reopening the app does not normally replay it.
                 remember(alert)
                 true
-            } catch (_: SoundBusy) { false } finally { update { copy(isSpeaking = false) } }
+            } catch (_: SoundBusy) { false } finally { ear?.isOver = true; update { copy(isSpeaking = false) } }
         }
         alertPlayback = playback
         return try { playback.await() } catch (_: CancellationException) {
@@ -459,6 +462,7 @@ class Phone(private val context: Context) {
         if (!canRecord) return tell(context.words(R.string.allow_microphone))
         turnOnAgain()
         voice.cancelChildren()
+        overhearing?.cancel()
         freshen()
         isPressed.value = true
 
@@ -523,13 +527,33 @@ class Phone(private val context: Context) {
     suspend fun learnVoice(id: String): VoiceLearned = (mac ?: throw IOException("Not paired")).learnVoice(id)
     /** What came of the last training, to be shown for good. */
     val training = Training(context.getSharedPreferences("voice", Context.MODE_PRIVATE))
+    /** Teaching this phone how the user says its name. */
+    suspend fun lesson(onLevel: (Double) -> Unit): ShortArray? = sound.lesson(onLevel)
+    /** Learns from the recordings, each with what was said. False if that would make it wake up at more of what others say, or helps nothing; then all stays as it was. */
+    suspend fun learnVoice(sounds: List<Pair<ShortArray, Greeting>>): Boolean = withContext(Dispatchers.Default) {
+        val word = WakeWord.load(context) ?: return@withContext false   // one of its own, as the other may begin to listen again
+        val bank = OwnVoice.read(context.assets.open("bank.bin").use { it.readBytes() })
+        val weights = OwnVoice.teach(word.untaught, word.use { sounds.map { (sound, kind) -> it.learn(sound, kind) } }, bank) ?: return@withContext false
+        OwnVoice.save(context, weights)
+        reloadWord()
+        true
+    }
+    fun forgetVoice() { OwnVoice.forget(context); reloadWord() }
+    val knowsVoice get() = OwnVoice.isTaught(context)
+    @Synchronized private fun reloadWord() { word = null; triedWord = false; nudges.value++ }
     /** Begins to listen anew, after a tap. */
     private val nudges = MutableStateFlow(0)
     private var standby: Job? = null
     private var inLine: Job? = null
     /** When something was last said or done in this conversation. */
     @Volatile private var lastTalk = 0L
-    private val word by lazy { WakeWord.load(context) }
+    private var word: WakeWord? = null
+    private var triedWord = false
+    /** Loads for a moment, so not on the main thread. */
+    @Synchronized private fun word(): WakeWord? {
+        if (!triedWord) { word = WakeWord.load(context); triedWord = true }
+        return word
+    }
     private val ear = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aurafall:name").apply { setReferenceCounted(false) }
     private val isLocked get() = context.getSystemService(KeyguardManager::class.java).isDeviceLocked
 
@@ -541,8 +565,12 @@ class Phone(private val context: Context) {
         if (on) turnOnAgain() else if (state.value.isActive) fallAsleep()
     }
 
-    /** A tap on the bar or the big button: stops what is going on, or else is "Hey Jarvis" and "bye" with a finger. */
-    fun tap() { if (state.value.tapStops) stop() else toggle() }
+    /** A tap on the bar or the big button: stops what is going on, sends what is being said, or else is "Hey Jarvis" and "bye" with a finger. */
+    fun tap() {
+        if (state.value.tapStops) return stop()
+        if (isPressed.value || state.value.isActive && sound.isMidSentence) return sound.finishRecording()
+        toggle()
+    }
 
     private fun toggle() {
         if (!wantsName.value) return press()
@@ -579,13 +607,13 @@ class Phone(private val context: Context) {
         standby?.cancel()
         standby = scope.launch {
             val mayListen = combine(wantsName, onScreen, holdsMicrophone) { wants, isVisible, holds -> wants && (isVisible || holds) }
-            val isTaken = combine(isPressed, isTeaching) { pressed, teaching -> pressed || teaching }
+            val isTaken = combine(isPressed, isTeaching, isOverhearing) { pressed, teaching, overhears -> pressed || teaching || overhears }
             combine(mayListen, isTaken, state, nudges) { may, pressed, ui, nudge -> (may && !pressed && !ui.isSpeaking) to nudge }.distinctUntilChanged().collectLatest { (on) -> if (on) listenOn() }
         }
     }
 
     private suspend fun listenOn() {
-        val word = if (canRecord) withContext(Dispatchers.Default) { word } else null
+        val word = if (canRecord) withContext(Dispatchers.Default) { word() } else null
         if (word == null) {
             listenForName(false)
             return tell(context.words(if (canRecord) R.string.name_impossible else R.string.allow_microphone))
@@ -613,16 +641,12 @@ class Phone(private val context: Context) {
     private suspend fun awaitName(word: WakeWord) = coroutineScope {
         update { copy(waitsForName = true) }
         LiveAudio(this, mac ?: return@coroutineScope, spokenCode).use { live ->
-            val said = sound.waitForName(word, live, ::hears) {
+            val said = sound.waitForName(word, live, ::hears, ::isName) {
                 if (!wakeUp()) return@waitForName false
                 update { copy(waitsForName = false, isListening = true) }
-                val answer = whoAnswers()
-                tally.heard(answer)
-                if (answer == Call.MAC) {
-                    fallAsleep()
-                    update { copy(waitsForName = true, isListening = false) }
-                }
-                state.value.isActive
+                answerToName()
+                tally.heard()
+                true
             }
             update { copy(isListening = false, level = 0.0) }
             lastTalk = SystemClock.elapsedRealtime()
@@ -635,19 +659,7 @@ class Phone(private val context: Context) {
     private suspend fun converse(word: WakeWord) = coroutineScope {
         LiveAudio(this, mac ?: return@coroutineScope, spokenCode).use { live ->
             val said = sound.recordNext(word, live, { hasBegun -> update { copy(isListening = hasBegun) } }, ::hears, ::isOver)
-            if (said == null || said.goodbye) {
-                fallAsleep(keepsSound = true)
-                try {
-                    if (said == null) sound.mark(false) else sound.greet(greeting("bye"))
-                } catch (_: SoundBusy) {
-                } finally { sound.release() }
-                return@coroutineScope
-            }
-            if (said.nameEnds != null) {
-                if (whoAnswers() == Call.MAC) return@coroutineScope fallAsleep()
-                if (!said.goesOn) return@coroutineScope greet()
-            }
-            sendInLine(said, live)
+            take(said, live)
         }
     }
 
@@ -658,17 +670,38 @@ class Phone(private val context: Context) {
         return now - lastTalk > QUIET_MS
     }
 
-    /** The name stays local. A missed coordination signal leaves this phone in charge. */
-    private suspend fun whoAnswers(): Call? {
+    /** This phone always answers to its name, at once. The Mac only hears about it, so that it stays quiet. An older one may answer itself, and then it has the conversation. */
+    private fun answerToName() {
         freshen()
-        return try {
-            withTimeoutOrNull(1_650) { mac?.called() }
-        } catch (_: IOException) {
-            null
-        } catch (e: Refused) {
-            if (e.status == 401) forget(context.words(R.string.removed))
-            null
+        scope.launch {
+            try {
+                if (mac?.called() == Call.MAC) { voice.cancelChildren(); leaveToMac() }
+            } catch (_: IOException) {
+            } catch (e: Refused) { if (e.status == 401) forget(context.words(R.string.removed)) }
         }
+    }
+
+    /** The Mac listens again to what this phone isn't sure of. Out of its reach it wasn't the name. */
+    private suspend fun isName(pcm: ByteArray): Boolean {
+        val status = try { withTimeoutOrNull(ASKS_MS) { mac?.isName(pcm) } } catch (_: IOException) { null } catch (_: Refused) { null }
+        return status == "yes"
+    }
+
+    /** What was said in the conversation, or null if that is over. */
+    private suspend fun take(said: Sound.Said?, live: LiveAudio) {
+        if (said == null || said.goodbye) {
+            fallAsleep(keepsSound = true)
+            try {
+                if (said == null) sound.mark(false) else sound.greet(greeting("bye"))
+            } catch (_: SoundBusy) {
+            } finally { sound.release() }
+            return
+        }
+        if (said.nameEnds != null) {
+            answerToName()
+            if (!said.goesOn) return greet()
+        }
+        sendInLine(said, live)
     }
 
     /** One after the other: whoever goes on talking wants the first thing done as well. */
@@ -725,11 +758,21 @@ class Phone(private val context: Context) {
         if (request.timeLeft() > 0) send(request) else update { copy(notice = context.words(R.string.too_long_ago), unsent = null) }
     }
 
-    private fun send(request: Request) = reach {
+    /** What is on its way and hasn't been answered. The next request takes its place, but it isn't forgotten. */
+    private var underway: Request? = null
+
+    private fun send(request: Request) {
+        val earlier = underway?.takeIf { it.id != request.id && it.isSpoken && it.confirm == null }
+        underway = request
+        deliver(request, earlier)
+    }
+
+    private fun deliver(request: Request, earlier: Request?) = reach {
         update { copy(isSending = true, notice = null, unsent = null) }
         if (request.confirm == null || !narrator.waiting) narrator.sent()
         // Whoever only spoke doesn't see that it is still trying, and a minute later it would come as a surprise.
-        val answer = answered(if (request.byItself == null) request.timeLeft() else request.timeLeft().coerceAtMost(BY_ITSELF_LIMIT_MS)) { left -> mac?.say(request, left) }
+        val answer = answered(if (request.byItself == null) request.timeLeft() else request.timeLeft().coerceAtMost(BY_ITSELF_LIMIT_MS + request.duration)) { left -> mac?.say(request, left) }
+        if (underway === request) underway = null
         if (request.byItself != null) Log.i(TAG, "Said in the conversation: ${answer?.status}, name in it: ${request.byItself.nameEnds != null}, locked: ${request.isLocked}")
         if (request.byItself != null) lastTalk = if (answer?.status in UNHEARD) lastTalk else SystemClock.elapsedRealtime()
         if (answer == null) {
@@ -740,6 +783,8 @@ class Phone(private val context: Context) {
             return@reach tell(macProblem ?: context.words(R.string.not_reached), aloud = request.isSpoken)
         }
         if (answer.status == "accepted" || answer.status == "stopped") sound.buzz()
+        // The one before never got an answer from the Mac. It may be done twice only if the user wants that.
+        if (earlier != null && earlier.timeLeft() > 0) update { copy(unsent = earlier, notice = context.words(R.string.earlier_unsent)) }
         val confirm = request.confirm
         val isBye = request.isSpoken && answer.status == "accepted" && isGoodbye(answer.heard)
         when (if (isBye) "bye" else if (request.byItself != null && answer.status in UNHEARD) "noise" else answer.status) {
@@ -763,6 +808,7 @@ class Phone(private val context: Context) {
                     }
                 }
             }
+            "quiet" -> if (confirm == null) narrator.giveUp()   // "wait" over a reply: it has stopped, and that was all
             "locked" -> tell(context.words(R.string.unlock_first))
             "mac" -> {
                 if (confirm == null) narrator.takeBack()?.let(::speak)
@@ -772,6 +818,8 @@ class Phone(private val context: Context) {
             "noise" -> {
                 if (confirm == null) narrator.takeBack()?.let(::speak)
                 if (request.byItself?.nameEnds != null && answer.status == "nothing") scope.launch(voice) { greet() }
+                else if (answer.status == "nothing" && (request.byItself?.isCalled == true || request.duration >= LONG_MS))   // more than a noise, so nobody should wait for an answer that never comes
+                    tell(context.words(R.string.not_caught), aloud = request.byItself?.isCalled == true)
             }
             "nothing", "notYou" -> {
                 if (confirm == null) narrator.giveUp()
@@ -821,11 +869,13 @@ class Phone(private val context: Context) {
 
     fun stop() {
         beQuiet()
+        underway = null
         narrator.giveUp()
         reach { answered(STOP_LIMIT_MS) { left -> mac?.stop(left) } ?: tell(context.words(R.string.stop_not_reached)) }
     }
 
     private fun beQuiet() {
+        overhearing?.cancel()
         talking?.cancel()
         inLine?.cancel()
         voice.cancelChildren()
@@ -838,6 +888,7 @@ class Phone(private val context: Context) {
         outgoing?.cancel()
         outgoing = scope.launch {
             try { work() } catch (e: Refused) {
+                underway = null   // the Mac has said no, so it did get there
                 if (e.status == 401) return@launch forget(context.words(R.string.removed))
                 narrator.giveUp()
                 tell(e.message.orEmpty())
@@ -956,13 +1007,57 @@ class Phone(private val context: Context) {
             state.first { !it.isListening }
             if (sound.hasLostHeadphones(since)) return@launch
             update { copy(isSpeaking = true) }
+            val ear = overhear(line.speech, line.text, isAnswer = true)
             try {
                 val isSaid = line.speech?.let { sayAsItComes(it, line, since) } ?: sound.say(line.speech?.let { recording(it) }, line.text, line.lang, since)
                 if (!isSaid) context.words(if (line.lang.isChinese) R.string.no_voice_zh else R.string.no_voice_en).let { why ->
                     update { if (notice?.contains(why) == true) this else copy(notice = listOfNotNull(notice, why).joinToString("\n")) }
                 }
-            } catch (e: SoundBusy) { Log.i(TAG, "Not spoken: ${e.message}") } finally { update { copy(isSpeaking = false) } }
+            } catch (e: SoundBusy) { Log.i(TAG, "Not spoken: ${e.message}") } finally { ear?.isOver = true; update { copy(isSpeaking = false) } }
         }
+    }
+
+    private class Ear { @Volatile var isOver = false }
+    private val isOverhearing = MutableStateFlow(false)
+    private var overhearing: Job? = null
+
+    /**
+     * Listens while the phone reads out [text], for whoever talks over it, if it listens for its name anyway. Over an answer any words will do, once the Mac finds that
+     * they are somebody's own; over news nobody asked for, only its name. Then the reply stops, and what they say is the next request.
+     */
+    private fun overhear(speech: String?, text: String, isAnswer: Boolean): Ear? {
+        val target = mac ?: return null
+        if (!wantsName.value || !canRecord || !onScreen.value && !holdsMicrophone.value || isPressed.value || isTeaching.value || sound.isInCall) return null
+        val ear = Ear()
+        val before = overhearing
+        isOverhearing.value = true
+        overhearing = scope.launch {
+            val self = coroutineContext.job
+            try {
+                before?.join()
+                isOverhearing.value = true
+                val word = withContext(Dispatchers.Default) { word() }?.takeUnless { "jarvis" in text.lowercase() }   // it would hear its own
+                LiveAudio(this, target, spokenCode).use { live ->
+                    val isTheirs: suspend (ByteArray, Boolean, Boolean) -> Boolean = { pcm, isSure, isNamed ->
+                        try { target.isTheirs(speech.orEmpty(), pcm, isSure, isNamed, spokenCode) }
+                        catch (_: IOException) { false } catch (_: Refused) { false }   // an older Mac doesn't know: then only the name counts
+                    }
+                    val said = sound.overhear(word, live, ::hears, { ear.isOver }, onlyNamed = !isAnswer, isTheirs) { found ->
+                        if (!state.value.isActive && found != Greeting.BYE && !wakeUp()) return@overhear false
+                        voice.cancelChildren()
+                        update { copy(isListening = found != Greeting.BYE, waitsForName = false) }
+                        true
+                    } ?: return@use
+                    lastTalk = SystemClock.elapsedRealtime()
+                    update { copy(isListening = false, level = 0.0) }
+                    take(said, live)
+                }
+            } catch (_: SoundBusy) {
+            } finally {
+                if (overhearing === self) { isOverhearing.value = false; if (!isPressed.value) update { copy(isListening = false, level = 0.0) } }
+            }
+        }
+        return ear
     }
 
     /** Plays the Mac's sound from the first sentence on, while the rest is still being made. Null if the Mac can't do that or this phone can't play it. */
@@ -1013,7 +1108,9 @@ class Phone(private val context: Context) {
         /** After this long without a word the conversation is over. */
         const val QUIET_MS = 120_000L
         const val BUSY_MS = 3_000L
+        const val ASKS_MS = 2_000L
         const val BY_ITSELF_LIMIT_MS = 20_000L
+        const val LONG_MS = 3_000
         val WORKING = setOf("thinking", "acting")
         val UNHEARD = setOf("nothing", "notYou")
     }
@@ -1023,14 +1120,9 @@ class Phone(private val context: Context) {
 class Tally(private val prefs: SharedPreferences) {
     val time get() = prefs.getLong("time", 0)
     val calls get() = prefs.getInt("calls", 0)
-    val unanswered get() = prefs.getInt("unanswered", 0)
 
     fun listened(time: Long) = prefs.edit().putLong("time", this.time + time).apply()
-    fun heard(answer: Call?) {
-        val edit = prefs.edit().putInt("calls", calls + 1)
-        if (answer == null) edit.putInt("unanswered", unanswered + 1)
-        edit.apply()
-    }
+    fun heard() = prefs.edit().putInt("calls", calls + 1).apply()
     fun clear() = prefs.edit().remove("time").remove("calls").remove("mistakes").remove("unanswered").apply()
 }
 

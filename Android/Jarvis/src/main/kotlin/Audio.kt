@@ -16,6 +16,29 @@ fun wav(pcm: ByteArray, rate: Int = SAMPLE_RATE): ByteArray =
         .putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
         .put("data".toByteArray()).putInt(pcm.size).put(pcm).array()
 
+/** The sound in a plain recording: 16-bit, mono. */
+class Wav(val pcm: ByteArray, val rate: Int) {
+    companion object {
+        fun read(file: ByteArray): Wav? {
+            if (file.size < 44 || String(file, 0, 4) != "RIFF" || String(file, 8, 4) != "WAVE") return null
+            val data = ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN)
+            var at = 12
+            var rate = 0
+            while (at + 8 <= file.size) {
+                val name = String(file, at, 4)
+                val size = data.getInt(at + 4).let { if (it < 0 || at + 8 + it > file.size) file.size - at - 8 else it }   // some leave the size open
+                if (name == "fmt ") {
+                    if (size < 16 || data.getShort(at + 8).toInt() != 1 || data.getShort(at + 10).toInt() != 1 || data.getShort(at + 22).toInt() != 16) return null
+                    rate = data.getInt(at + 12)
+                }
+                if (name == "data") return if (rate in 8_000..48_000) Wav(file.copyOfRange(at + 8, at + 8 + size / 2 * 2), rate) else null
+                at += 8 + size + size % 2
+            }
+            return null
+        }
+    }
+}
+
 fun loudness(samples: ShortArray, count: Int): Double {
     if (count <= 0) return 0.0
     var sum = 0.0
@@ -30,7 +53,7 @@ fun voiceLevel(samples: ShortArray): Double {
 }
 
 /** Tells from loudness alone when someone has finished talking: well above the background and [atLeast], then quiet again. */
-class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter: Int = NOTHING_MS, private val atLeast: Double = 0.0, private val warmUp: Int = WARM_UP_MS, private val pause: Int = PAUSE_MS) {
+class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter: Int = NOTHING_MS, private val atLeast: Double = 0.0, private val warmUp: Int = WARM_UP_MS, /** How long a pause ends the request. See [LiveAudio.patience]. */ var patience: Int = PAUSE_MS) {
     enum class Verdict { LISTENING, FINISHED, NOTHING }
 
     private var total = 0
@@ -50,7 +73,7 @@ class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter
         if (loudness > maxOf(background * ABOVE_BACKGROUND, atLeast)) { speech += FRAME_MS; quiet = 0 } else quiet += FRAME_MS
         return when {
             total >= MAX_MS -> if (heardSpeech) Verdict.FINISHED else Verdict.NOTHING
-            heardSpeech && quiet >= pause -> Verdict.FINISHED
+            heardSpeech && quiet >= patience -> Verdict.FINISHED
             !heardSpeech && total >= nothingAfter -> Verdict.NOTHING
             else -> Verdict.LISTENING
         }
@@ -58,7 +81,12 @@ class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter
 
     companion object {
         const val MAX_MS = 60_000
+        /** Enough after a whole sentence … */
         const val PAUSE_MS = 600
+        /** … as long as nobody knows whether it was one … */
+        const val UNSURE_MS = 1_000
+        /** … and after "open Instagram and then". */
+        const val THINKS_MS = 2_000
         const val NOTHING_MS = 7_000
         const val MIN_SPEECH_MS = 150
         const val WARM_UP_MS = 150

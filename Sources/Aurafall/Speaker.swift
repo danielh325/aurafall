@@ -42,6 +42,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         guard maySpeak, !QuietHours.isNow(), !isSpeaking else { return }
         let hi = Script(Voice.greeting)
         hi.isBrief = true   // the microphone has to be free again at once
+        self.hi = hi
         read(hi, in: .en)
     }
 
@@ -53,7 +54,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         read(bye, in: .en)
         farewell = bye
     }
-    private var farewell: Script?
+    private var farewell: Script?, hi: Script?
+    /// A phone answers to the name instead.
+    func takeBackHi() { if let hi { stop(hi) } }
     var isSayingGoodbye: Bool { isSpeaking && farewell != nil && script === farewell }
 
     /// Says something short while the user waits for the reply, which then follows it. False if this isn't the moment.
