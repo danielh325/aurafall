@@ -215,6 +215,7 @@ final class Agent {
         let inChinese = early == nil ? PhoneLink.shared.language.noteForClaude : nil   // a head start is always from the Mac's microphone
         browserForm = nil
         let context = look && early == nil && first.isEmpty ? browserContext(text, front: requestFront) : nil
+        if context != nil, let before { Task { _ = await before.value; Tools.lastImageHash = nil } }   // Claude never saw it, so the next look can't be "unchanged"
         let screenTask: Task<ToolResult?, Never>? = !look || context != nil ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen(text) } : Task {
             // Better a picture of the app Aurafall is opening than of the one being left, if it's there soon.
             if await before?.value != nil { Tools.lastImageHash = nil }
