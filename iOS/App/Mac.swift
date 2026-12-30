@@ -135,9 +135,24 @@ final class Mac {
 
     private static let pcm = "audio/x-jarvis-pcm"
 
+    /// False once this Mac has shown that it can't tell whether a sentence is whole.
+    private(set) var judges = true
+
     func audio(_ data: Data, id: String, lang: Lang, offset: Int, preview: Bool) async throws {
-        _ = try await post("audio", data, type: Self.pcm, headers: ["X-Request-ID": id, "X-Language": lang.rawValue,
-            "X-Offset": String(offset), "X-Preview": preview ? "1" : "0"], within: 1.5)
+        _ = try await live("audio", data, ["X-Request-ID": id, "X-Language": lang.rawValue, "X-Offset": String(offset), "X-Preview": preview ? "1" : "0"])
+    }
+
+    /// Whether what was sent up to byte `offset` sounds like a whole sentence.
+    func isWhole(_ id: String, at offset: Int) async throws -> Bool {
+        struct Judged: Decodable { var whole: Bool }
+        return try JSONDecoder().decode(Judged.self, from: await live("audio/whole", Data(), ["X-Request-ID": id, "X-Offset": String(offset)])).whole
+    }
+
+    private func live(_ path: String, _ data: Data, _ headers: [String: String]) async throws -> Data {
+        do { return try await post(path, data, type: Self.pcm, headers: headers, within: 1.5) } catch let no as Refused where no.status == 404 {
+            judges = false   // an older Mac
+            throw no
+        }
     }
 
     func called() async throws -> Bool {

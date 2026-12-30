@@ -91,6 +91,7 @@ final class Sound {
                 let level = loudness(all[heard ..< heard + frame])
                 heard += frame
                 onLevel(level)
+                end.patience = patience(live, wake)
                 let verdict = end.hear(level)
                 wake?.append(all[heard - frame ..< heard])
                 // Withhold short greetings and goodbyes until the local recognizer has classified them.
@@ -107,6 +108,15 @@ final class Sound {
             }
         }
         return all.count > sampleRate / 2 ? all : nil   // less than half a second is a double press, not a request
+    }
+
+    /// How long a pause may last. What follows its name goes to the Mac only at the end, so the Mac can't judge that.
+    private func patience(_ live: LiveAudio?, _ wake: WakePhrase?) -> Int {
+        switch wake.map({ Greeting($0.words) }) {
+        case .hello, .bye: EndOfSpeech.pause
+        case .continuation: EndOfSpeech.unsure
+        case .other, nil: live?.patience ?? EndOfSpeech.pause
+        }
     }
 
     // MARK: Playing

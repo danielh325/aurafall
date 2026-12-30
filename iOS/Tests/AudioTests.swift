@@ -40,6 +40,15 @@ struct AudioTests {
 
     @Test func aShortPauseToThinkIsNotTheEnd() { #expect(listen([(20, 600), (900, 900), (20, 570), (900, 900)]).0 == .listening) }
 
+    @Test(arguments: [(EndOfSpeech.pause, 600), (EndOfSpeech.unsure, 1_020), (EndOfSpeech.thinking, 2_010)])
+    func waitsLongerIfASentenceIsNotWhole(_ patience: Int, _ ends: Int) {
+        var end = EndOfSpeech(), quiet = 0
+        end.patience = patience
+        for frame in 0 ..< 40 { _ = end.hear(frame < 20 ? 20 : 900) }
+        repeat { quiet += EndOfSpeech.frame } while end.hear(20) == .listening
+        #expect(quiet == ends)
+    }
+
     @Test func worksOnANoisyStreetAndWhenTalkingAtOnce() {
         #expect(listen([(250, 900), (2500, 900), (250, 90), (2500, 1500), (250, 3000)]).0 == .finished)
         #expect(listen(sentence + [(20, 3000)]).0 == .finished)
@@ -103,5 +112,34 @@ extension AudioTests {
         }
         let request = live.finish(samples, confirm: nil)
         #expect(request.uploaded == 0 && request.body == wav(samples))
+    }
+}
+
+extension AudioTests {
+    @Test(arguments: [(200, #"{"whole":true}"#, EndOfSpeech.pause), (200, #"{"whole":false}"#, EndOfSpeech.thinking),
+                      (503, #"{"error":"Not ready"}"#, EndOfSpeech.unsure), (404, #"{"error":"There is nothing here."}"#, EndOfSpeech.pause)])
+    func theMacKnowsWhetherAPauseIsTheEnd(_ status: Int, _ answer: String, _ patience: Int) async throws {
+        let server = try await Server { request, _ in request.path == "/v1/audio" ? .reply(204) : .reply(status, answer) }
+        let mac = Mac(server.address), live = LiveAudio(mac: mac, lang: .auto)
+        defer { live.cancel() }
+        var samples = [Int16](), end = EndOfSpeech()
+        func frames(_ count: Int, level: Int16) {
+            for _ in 0 ..< count {
+                samples += Array(repeating: level, count: 480)
+                _ = end.hear(Double(level))
+                live.write(samples[...], end: end)
+            }
+        }
+        var asked: Server.Request? { server.requests.last { $0.path == "/v1/audio/whole" } }
+        frames(8, level: 10)
+        frames(10, level: 900)
+        #expect(live.patience == EndOfSpeech.unsure)   // nobody knows yet
+        frames(8, level: 10)
+        for _ in 0 ..< 500 where asked == nil || live.patience != patience { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(live.patience == patience)
+        #expect(asked?.headers["x-offset"] == "23040")   // 24 frames of 30 ms
+        #expect(mac.judges == (status != 404))
+        frames(3, level: 900)   // they go on, so what was judged is over
+        #expect(live.patience == (mac.judges ? EndOfSpeech.unsure : EndOfSpeech.pause))
     }
 }

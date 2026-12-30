@@ -284,6 +284,7 @@ class Mac(BaseHTTPRequestHandler):
                 recording.extend(body)
                 self.note(f"{key[:8]} offset {offset}, preview {self.headers.get('X-Preview')}")
                 return self.answer(204)
+        if self.path == "/v1/audio/whole": return self.answer(200, {"whole": True})
         if self.path == "/v1/say": return self.say(body)
         if self.path == "/v1/wake":
             self.note(mock["wake"] + (", certain" if self.headers.get("X-Certain") else ""))

@@ -26,7 +26,7 @@ nonisolated struct EndOfSpeech {
 
     static let frame = 30
     static let longest = 60_000   // the Mac takes no longer recordings
-    static let pause = 600
+    static let pause = 600, unsure = 1_000, thinking = 2_000   // after a whole sentence, while nobody knows, after “open Instagram and then”
     static let nothing = 7_000
     private static let shortestSpeech = 150
     private static let warmUp = 150
@@ -37,6 +37,8 @@ nonisolated struct EndOfSpeech {
     private var total = 0
     private var speech = 0
     private(set) var quiet = 0
+    /// How long a pause may last before it counts as the end.
+    var patience = EndOfSpeech.pause
     var heardSpeech: Bool { speech >= Self.shortestSpeech }
     var isFull: Bool { total >= Self.longest }
 
@@ -53,7 +55,7 @@ nonisolated struct EndOfSpeech {
         } else { quiet += Self.frame }
         let hasSpoken = speech >= Self.shortestSpeech
         if isFull { return hasSpoken ? .finished : .nothing }
-        if hasSpoken { return quiet >= Self.pause ? .finished : .listening }
+        if hasSpoken { return quiet >= patience ? .finished : .listening }
         return total >= Self.nothing ? .nothing : .listening
     }
 }
@@ -70,13 +72,14 @@ nonisolated func tone(_ first: Double, _ second: Double) -> [Int16] {
 /// Keep the microphone independent of slow uploads. Only a final /say can trigger an action.
 final class LiveAudio {
     private let id = UUID().uuidString
-    private let lang: Lang
+    private let mac: Mac, lang: Lang
     private var queued = 0, received = 0, previewAt = 0
+    private var judged: (at: Int, isWhole: Bool)?   // what the Mac thinks of the words up to a pause, which was at this byte
     private let (parts, queue) = AsyncStream<(Data, Bool)>.makeStream(bufferingPolicy: .bufferingOldest(4))
-    private var upload: Task<Void, Never>?
+    private var upload: Task<Void, Never>?, asking: Task<Void, Never>?
 
     init(mac: Mac, lang: Lang) {
-        self.lang = lang
+        (self.mac, self.lang) = (mac, lang)
         upload = Task { [weak self, parts, id] in
             var offset = 0
             for await (data, preview) in parts {
@@ -84,8 +87,25 @@ final class LiveAudio {
                 catch { self?.cancel(); return }
                 offset += data.count
                 self?.received = offset
+                if preview { self?.ask(at: offset) }
             }
         }
+    }
+
+    /// Not in line with the sound: that goes on while the Mac thinks.
+    private func ask(at offset: Int) {
+        guard mac.judges else { return }
+        asking?.cancel()
+        asking = Task { [weak self, mac, id] in
+            if let isWhole = try? await mac.isWhole(id, at: offset) { self?.judged = (offset, isWhole) }
+        }
+    }
+
+    /// How long this pause may last. The phone only hears that it is quiet, the Mac knows the words. An older Mac doesn't say.
+    var patience: Int {
+        guard mac.judges else { return EndOfSpeech.pause }
+        guard let judged, judged.at == previewAt * 2 else { return EndOfSpeech.unsure }
+        return judged.isWhole ? EndOfSpeech.pause : EndOfSpeech.thinking
     }
 
     func write(_ samples: ArraySlice<Int16>, end: EndOfSpeech) {
@@ -114,6 +134,7 @@ final class LiveAudio {
         queue.finish()
         upload?.cancel()
         upload = nil
+        asking?.cancel()
     }
 }
 
