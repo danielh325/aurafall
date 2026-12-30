@@ -36,3 +36,21 @@ class CaptionsTest {
         assertNull(caption(ui.copy(state = state("It is late.", "a", confirm = Confirm("c", "Send it", null)))))
     }
 }
+
+class LingersTest {
+    @Test fun `long captions stay longer, and longest without sound`() {
+        val long = "word ".repeat(40)
+        assertEquals(3_160L, lingers("Good morning.", heard = true))
+        assertEquals(true, lingers("Good morning.", false) in 3_500L..5_000L && lingers(long, true) in 6_000L..7_000L && lingers(long, false) in 15_000L..18_000L)
+        assertEquals(10_000L, lingers("word ".repeat(500), heard = true))
+        assertEquals(60_000L, lingers("word ".repeat(500), heard = false))
+        assertEquals(true, lingers("今天早上地铁又晚点了，所以我们沿着河边走。", false) > lingers("好的。", false))
+    }
+
+    @Test fun `sizes grow, and medium is what everybody begins with`() {
+        assertEquals(LiveSize.MEDIUM, LiveSize.of(null))
+        assertEquals(LiveSize.LARGE, LiveSize.of("LARGE"))
+        assertEquals(250, LiveSize.MEDIUM.scroll)
+        assertEquals(LiveSize.entries, LiveSize.entries.sortedBy { it.scroll }.sortedBy { it.text })
+    }
+}

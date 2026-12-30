@@ -968,7 +968,9 @@ class Phone(private val context: Context) {
     /** Whether the live screen shows what Jarvis says. */
     val captions = MutableStateFlow(livePrefs.getBoolean("captions", false))
     fun showCaptions(on: Boolean) { captions.value = on; livePrefs.edit().putBoolean("captions", on).apply() }
-    /** How far one tap scrolls: only on this phone. */
+    /** How large the captions are, and how far one tap scrolls: only on this phone. */
+    val captionSize = MutableStateFlow(LiveSize.of(livePrefs.getString("captionSize", null)))
+    fun showCaptions(size: LiveSize) { captionSize.value = size; livePrefs.edit().putString("captionSize", size.name).apply() }
     val scrollSize = MutableStateFlow(LiveSize.of(livePrefs.getString("scrollSize", null)))
     fun scrollBy(size: LiveSize) { scrollSize.value = size; livePrefs.edit().putString("scrollSize", size.name).apply() }
 
