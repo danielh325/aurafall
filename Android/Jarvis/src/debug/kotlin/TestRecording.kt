@@ -21,3 +21,13 @@ fun testRecording(context: Context): ShortArray? {
 
 private var streamed = 0L
 private var began = 0L
+
+/** With a number such as 0.35 in `files/echo`, the pretend microphone also hears what the phone plays: [played], quieter and a little dull. */
+fun testEcho(context: Context, frame: ShortArray, played: FloatArray) {
+    val gain = File(context.filesDir, "echo").takeIf { it.exists() }?.readText()?.trim()?.toFloatOrNull() ?: return
+    for (i in frame.indices) {
+        dull += (played[i] - dull) * 0.6f
+        frame[i] = (frame[i] + kotlin.math.tanh(dull * 1.5f) / 1.5f * gain * 32_768).toInt().coerceIn(-32_768, 32_767).toShort()
+    }
+}
+private var dull = 0f

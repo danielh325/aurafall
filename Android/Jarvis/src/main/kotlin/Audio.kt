@@ -16,6 +16,29 @@ fun wav(pcm: ByteArray, rate: Int = SAMPLE_RATE): ByteArray =
         .putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
         .put("data".toByteArray()).putInt(pcm.size).put(pcm).array()
 
+/** The sound in a plain recording: 16-bit, mono. */
+class Wav(val pcm: ByteArray, val rate: Int) {
+    companion object {
+        fun read(file: ByteArray): Wav? {
+            if (file.size < 44 || String(file, 0, 4) != "RIFF" || String(file, 8, 4) != "WAVE") return null
+            val data = ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN)
+            var at = 12
+            var rate = 0
+            while (at + 8 <= file.size) {
+                val name = String(file, at, 4)
+                val size = data.getInt(at + 4).let { if (it < 0 || at + 8 + it > file.size) file.size - at - 8 else it }   // some leave the size open
+                if (name == "fmt ") {
+                    if (size < 16 || data.getShort(at + 8).toInt() != 1 || data.getShort(at + 10).toInt() != 1 || data.getShort(at + 22).toInt() != 16) return null
+                    rate = data.getInt(at + 12)
+                }
+                if (name == "data") return if (rate in 8_000..48_000) Wav(file.copyOfRange(at + 8, at + 8 + size / 2 * 2), rate) else null
+                at += 8 + size + size % 2
+            }
+            return null
+        }
+    }
+}
+
 fun loudness(samples: ShortArray, count: Int): Double {
     if (count <= 0) return 0.0
     var sum = 0.0

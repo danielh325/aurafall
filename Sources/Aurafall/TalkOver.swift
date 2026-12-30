@@ -109,6 +109,9 @@ final class TalkOver: @unchecked Sendable {
     /// Measured on 89 laptops and phones that played speech for 16 s: one look would stop 30 of them for nothing, two that agree 7.
     struct Interruption {
         private var before: Set<String> = [], wasTheirs = false, lookedAt = Date.distantPast   // `before`: words the reply doesn't have
+        /// Also in a room it doesn't know yet, a sentence with several words of their own that is heard twice. A phone begins anew whenever its app does.
+        var countsSentences = false
+        private var unsure: Set<String> = []
         /// What people begin with when they interrupt. The leftovers hardly ever do. Chinese comes character by character.
         private static let atOnce: Set<String> = ["stop", "wait", "no", "nope", "hold", "hey", "enough", "be", "quiet", "shut", "等", "别"], still: TimeInterval = 1
 
@@ -118,7 +121,8 @@ final class TalkOver: @unchecked Sendable {
             let said = Set(words), new = said.subtracting(reply), isTheirs = !new.isEmpty && new.count * 2 >= said.count
             if isTheirs, isStop || Self.atOnce.contains(words[0]) { return true }
             // People often talk about the reply ("What about the meeting on Friday?"), so one word of their own is enough if it is heard twice.
-            let isSaidStill = isRecent(at: begun ?? now) && !before.isDisjoint(with: new)
+            let isSaidStill = isRecent(at: begun ?? now) && (!before.isDisjoint(with: new) || countsSentences && new.count >= 3 && unsure.intersection(new).count >= 2)
+            unsure = isSure ? [] : new
             (before, wasTheirs, lookedAt) = (isSure ? new : [], isTheirs && isSure, now)
             return isSaidStill
         }

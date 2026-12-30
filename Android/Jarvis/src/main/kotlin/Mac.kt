@@ -94,6 +94,11 @@ class Mac(private val route: Route, private val token: String? = null) {
     suspend fun isWhole(id: String, offset: Int): Boolean =
         call("POST", "/v1/audio/whole", left = 1_500, headers = mapOf("X-Request-ID" to id, "X-Offset" to "$offset")) { answer(it) { json -> json.getBoolean("whole") } }
 
+    /** Whether somebody is talking over the reply [speech], going by the words in [pcm]. [isSure]: the phone knows how its own voice sounds in this room. [isNamed]: it only wants to know
+     * whether "Hey Jarvis" or "bye" is in there. */
+    suspend fun isTheirs(speech: String, pcm: ByteArray, isSure: Boolean, isNamed: Boolean, lang: String): Boolean =
+        call("POST", "/v1/overheard", "audio/x-jarvis-pcm", pcm, 2_500, headers = mapOf("X-Speech" to speech, "X-Sure" to if (isSure) "1" else "0", "X-Named" to if (isNamed) "1" else "0", "X-Language" to lang)) { answer(it) { json -> json.getBoolean("theirs") } }
+
     suspend fun audio(id: String, lang: String, offset: Int, bytes: ByteArray, preview: Boolean) {
         val headers = mapOf("X-Request-ID" to id, "X-Language" to lang, "X-Offset" to "$offset", "X-Preview" to if (preview) "1" else "0")
         call("POST", "/v1/audio", "audio/x-jarvis-pcm", bytes, 1_500, headers = headers) { }

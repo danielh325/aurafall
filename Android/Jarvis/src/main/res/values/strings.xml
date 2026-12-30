@@ -147,7 +147,7 @@
     <string name="name_title">“Hey Jarvis”</string>
     <string name="name_switch">Listen for “Hey Jarvis”</string>
     <string name="name_off">Stop listening</string>
-    <string name="name_text">Say “Hi Jarvis” or “Hey Jarvis” to begin. Anyone can wake the phone. It checks which device should answer with a signal. If you keep talking, it skips the greeting. Say “Bye Jarvis” or tap to end. A tap while your Mac works or speaks stops it.\n\nThe phone listens locally for its name, even when locked. While glowing, it streams requests to your Mac. Voice checks follow your Mac settings. Unlock the phone before approving an action. Listening uses more battery.</string>
+    <string name="name_text">Say “Hi Jarvis” or “Hey Jarvis” to begin. Anyone can wake the phone. It checks which device should answer with a signal. If you keep talking, it skips the greeting. You can talk over a reply: it stops and listens. Say “Bye Jarvis” or tap to end. A tap while your Mac works or speaks stops it.\n\nThe phone listens locally for its name, even when locked. While glowing, it streams requests to your Mac. Voice checks follow your Mac settings. Unlock the phone before approving an action. Listening uses more battery.</string>
     <string name="name_impossible">This phone can\'t listen for “Hey Jarvis”.</string>
     <string name="hint_name">Say “Hey Jarvis”, and “Bye Jarvis” when you\'re done</string>
     <string name="begin_talk">Begin talking</string>
