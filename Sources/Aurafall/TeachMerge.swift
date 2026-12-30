@@ -104,6 +104,7 @@ final class TeachMerge: ObservableObject {
     nonisolated static func disagree(_ a: TeachRule, _ b: TeachRule) -> Bool {
         guard a.section == b.section, isSameCase(a, b), !isSameWish(a.wish, b.wish) else { return false }
         if let one = TeachRules.brief(in: a.wish), let other = TeachRules.brief(in: b.wish) { return one != other }
+        if a.section == .act, let one = TabReuse.wish(in: a.wish), let other = TabReuse.wish(in: b.wish) { return one != other && RuleKey.sites(a.wish) == RuleKey.sites(b.wish) }
         guard a.section == .say, let one = isShort(a.wish), let other = isShort(b.wish) else { return false }
         return one != other
     }

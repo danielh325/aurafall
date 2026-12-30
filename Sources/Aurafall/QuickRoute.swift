@@ -356,6 +356,7 @@ enum QuickRoute: Equatable {
 
     /// Does it and returns the line to show the user.
     @MainActor func run() async throws -> String {
+        if case .openURL(let url) = self, let told = try await TabReuse.open(url, request: Session.shared.currentRequest, mayAsk: false) { return told.hasPrefix("Reused") ? "Went to your \(TabReuse.name(of: url)) tab." : "Opened \(TabReuse.name(of: url))." }
         if let standIn = Tools.standIn { return await standIn("quick", ["route": "\(self)"]).text }
         switch self {
         case .openApp(let name):

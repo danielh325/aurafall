@@ -86,7 +86,7 @@ final class Session: ObservableObject {
         }
     }
     private func hideHeard() { heardTask?.cancel(); if heardText != nil { heardText = nil } }
-    /// What came of something the user taught. Only shown, never said, and gone a few seconds after the work is over.
+    /// What came of something the user taught, such as "Reused an existing Instagram tab". Only shown, never said, and gone a few seconds after the work is over.
     @Published private(set) var preference: String? { didSet { fadePreference() } }
     func showPreference(_ text: String?) { preference = text }
     static var preferenceTime: TimeInterval = 4   // tests wait less
@@ -104,6 +104,8 @@ final class Session: ObservableObject {
             preference = nil
         }
     }
+    /// The latest request in the user's words, which come before anything they taught.
+    private(set) var currentRequest = ""
     /// A rule the app followed itself, and one that went to Claude with the request: whether it was followed is up to Claude.
     static func used(_ rule: TeachRule) -> String { "✓ " + tr("Used your rule: \(rule.wish)") }
     static func sent(_ rule: TeachRule) -> String { "✓ " + tr("Your rule went along: \(rule.wish)") }
@@ -179,7 +181,9 @@ final class Session: ObservableObject {
             return
         }
         dismiss { _ in true }
-        (reply, preference) = (nil, nil)
+        reply = nil
+        currentRequest = text
+        if Agent.shared.opened.isEmpty { preference = nil }   // else it is about what was opened while they were still talking
         if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
         Performance.trace.emitEvent("Route")
@@ -215,7 +219,7 @@ final class Session: ObservableObject {
         (lastRequest, hasAskedMeanwhile) = (Date(), false)
         ComputerControl.shared.requestWasSent()
         dismiss { _ in true }
-        (reply, lastRoutine, preference) = (nil, nil, nil)
+        (reply, lastRoutine, preference, currentRequest) = (nil, nil, nil, task)
         phase = .acting("Starting your task")
         Agent.shared.send(task, note: note)
     }

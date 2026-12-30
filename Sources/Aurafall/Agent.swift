@@ -522,6 +522,7 @@ final class Agent {
 
     func startOpening(_ places: [QuickRoute]) {
         let id = UUID(), before = opening?.isOver == false ? opening?.problem : nil
+        let request = Session.shared.input.isEmpty ? Session.shared.currentRequest : Session.shared.input   // the user may still be saying it
         opening = (id, Task {
             defer { if opening?.id == id { opening?.isOver = true } }
             if let problem = await before?.value { return problem }
@@ -529,6 +530,7 @@ final class Agent {
                 do {
                     switch place {
                     case .openApp(let name) where Tools.standIn != nil: _ = await Tools.standIn?("open_app", ["name": name])
+                    case .openURL(let url) where try await TabReuse.open(url, request: request, mayAsk: false) != nil: break
                     case .openURL(let url) where Tools.standIn != nil: _ = await Tools.standIn?("open_url", ["url": url.absoluteString])
                     default: _ = try await place.run()
                     }

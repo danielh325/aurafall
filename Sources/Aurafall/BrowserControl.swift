@@ -119,6 +119,40 @@ enum BrowserScript {
         return tell(b, body)
     }
 
+    /// For `TabReuse.read`: a line for each tab, asked for a window at a time, which is much faster with many tabs. "!" stands for a window that couldn't be read.
+    /// In a browser's script the word `tab` means one of its tabs, so the character between the parts is written as its number.
+    static func quickTabs(_ b: Browser) -> String {
+        tell(b, """
+        set out to ""
+        set sep to character id 9
+        set wi to 0
+        repeat with w in windows
+          set wi to wi + 1
+          try
+            set us to URL of every tab of w
+            set ns to \(tabTitle(b)) of every tab of w
+            set ai to 0
+            try
+              set ai to \(b.isSafari ? "index of current tab" : "active tab index") of w
+            end try
+            repeat with ti from 1 to count of us
+              set mark to " "
+              if ti is ai then set mark to "*"
+              set u to item ti of us
+              if u is missing value then set u to ""
+              set out to out & mark & wi & "." & ti & sep & (item ti of ns) & sep & u & linefeed
+            end repeat
+          on error
+            set out to out & "!" & linefeed
+          end try
+        end repeat
+        return out
+        """)
+    }
+
+    /// The address of the tab in front.
+    static func address(_ b: Browser) -> String { tell(b, "return URL of \(activeTab(b)) of front window") }
+
     static func closeTab(_ b: Browser, window: Int, tab: Int) -> String {
         tell(b, "close tab \(tab) of window \(window)")
     }
