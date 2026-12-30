@@ -52,7 +52,7 @@ final class Agent {
     Escape interrupts it, /clear starts afresh. Its permission questions are the user's to answer: press return only if they said yes
       Slack: cmd+k, type_text the channel or person, press_keys return, type_text the message; then confirm_action with the step press_keys return
       write something: open_app, press_keys cmd+n, type_text with ALL the text including line breaks
-      fill a form: click the first field, ONE type_text with a tab between all the entries, lists and dates too, then click the checkboxes
+      fill a form: use browser_fill when given ordered controls. Otherwise click the first field, ONE type_text with a tab between all the entries, lists and dates too, then click the checkboxes
       gather facts: browser_navigate, browser_read, browser_navigate, browser_read (look:false; the text comes back)
       go on with what a step brings up, without looking, when the user names it or you know its words: click Export, press_when_shown "PDF", press_when_shown "Save"
       go through pages, however long each takes: click Next, press_when_shown "Next", press_when_shown "Next", press_when_shown "Finish"
@@ -152,6 +152,34 @@ final class Agent {
         Self.record("User: \(text)")
     }
 
+    private var browserForm: (Browser, BrowserForm)?
+
+    private func formContext(_ text: String) -> ToolResult? {
+        guard Self.sharesScreen, Tools.standIn == nil, !TaskScheduler.shared.isActing,
+              !ComputerControl.shared.humanIsActive, BrowserForm.requested(text),
+              let front = requestFront, let browser = Browser(rawValue: front),
+              let raw = try? BrowserControl.run(BrowserScript.runJS(browser, BrowserForm.capture(text)), browser: browser),
+              let form = try? JSONDecoder().decode(BrowserForm.self, from: Data(raw.utf8)) else { return nil }
+        browserForm = (browser, form)
+        return form.context
+    }
+
+    func fillForm(_ args: [String: Any]) async throws -> ToolResult {
+        guard let (browser, form) = browserForm, !TaskScheduler.shared.isActing,
+              NSWorkspace.shared.frontmostApplication?.bundleIdentifier == browser.rawValue,
+              let values = args["values"] as? [String] else {
+            throw ToolError.failed("No matching foreground form. Look again and use the usual controls.")
+        }
+        browserForm = nil
+        let script = try form.apply(values, save: args["save"] as? Bool == true)
+        let result = try BrowserControl.run(BrowserScript.runJS(browser, script), browser: browser)
+        switch result {
+        case "filled": return try await Tools.actionResult("Verified the fields.", verified: true)
+        case "pressed": return try await Tools.actionResult("Verified the fields and pressed Save draft.", verified: true)
+        default: throw ToolError.failed("Could not verify the form. Inspect the page for partial changes before continuing with ordinary controls.")
+        }
+    }
+
     private func deliver(_ text: String, _ note: String?, _ length: ReplyLength.Choice?) {
         dropCheck()
         turnStart = Date()
@@ -171,14 +199,17 @@ final class Agent {
         let own = Self.openings(in: text, isSeen: early != nil), first = own + opened.filter { !own.contains($0) }, before = glance
         glance = nil
         let inChinese = early == nil ? PhoneLink.shared.language.noteForClaude : nil   // a head start is always from the Mac's microphone
-        let screenTask: Task<ToolResult?, Never>? = !look ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen() } : Task {
+        browserForm = nil
+        let form = look && early == nil && first.isEmpty && before == nil ? formContext(text) : nil
+        let screenTask: Task<ToolResult?, Never>? = !look || form != nil ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen() } : Task {
             // Better a picture of the app Aurafall is opening than of the one being left, if it's there soon.
             if await before?.value != nil { Tools.lastImageHash = nil }
             await AppControl.waitUntil(Self.openingWait) { self.opening?.isOver != false }
             return await Self.currentScreen()
         }
         Task {
-            let screen = await screenTask?.value
+            let captured = await screenTask?.value
+            let screen = form ?? captured
             guard let target, id == turn else {   // stopped while capturing, so Claude never sees this image
                 Tools.lastImageHash = nil
                 return
@@ -680,6 +711,7 @@ final class Agent {
 
     /// A fresh Claude has no turn under way and has seen no screenshots.
     private func forgetTurn() {
+        browserForm = nil
         early?.calls.forEach { $0.go.resume(returning: false) }
         early = nil
         (told, given, isFinished) = (nil, nil, false)
@@ -907,6 +939,7 @@ final class Agent {
                 }
             }
         case "result":
+            browserForm = nil
             if joinedTurn { session.phoneWorkMayGoOn = Date() + Self.nextTurnWait }
             (turnActive, joinedTurn, isReplying) = (false, false, false)
             headStart = nil

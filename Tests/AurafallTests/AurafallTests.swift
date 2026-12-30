@@ -207,7 +207,7 @@ func e2eBrowserScriptsCompile() {
     for b in Browser.allCases where NSWorkspace.shared.urlForApplication(withBundleIdentifier: b.rawValue) != nil {
         let sources = [BrowserScript.listTabs(b), BrowserScript.navigate(b, url: "https://example.com", newTab: true),
                        BrowserScript.navigate(b, url: "https://example.com", newTab: false), BrowserScript.switchTab(b, window: 1, tab: 1),
-                       BrowserScript.closeTab(b, window: 1, tab: 2), BrowserScript.runJS(b, "1+1"), BrowserScript.readPage(b)]
+                       BrowserScript.closeTab(b, window: 1, tab: 2), BrowserScript.runJS(b, "1+1"), BrowserScript.runJS(b, BrowserForm.capture("Fill this form")), BrowserScript.readPage(b)]
             + (b.isSafari ? [] : [BrowserScript.isLoading(b)])
         for src in sources {
             var err: NSDictionary?
