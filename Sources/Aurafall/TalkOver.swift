@@ -40,6 +40,8 @@ final class TalkOver: @unchecked Sendable {
     private var played = Track(), heard = Track()
     private var clean: [(sound: [Float], isVoice: Bool)] = [], sinceLook = again, began = 0   // where in `clean` somebody began to talk
     private var learned = 0   // blocks of a reply heard in this room
+    private var silent = 0    // blocks since the speakers last played anything
+    private static let echoGone = 24   // blocks: the canceller too expects echo up to 0.38 s late
 
     /// What the speakers play.
     func playing(_ samples: [Float], at time: TimeInterval) { lock.withLock { played.add(samples, at: time - Self.margin) } }
@@ -54,7 +56,7 @@ final class TalkOver: @unchecked Sendable {
             while heard.samples.count >= Self.block, played.end >= heard.start + Self.blockTime || heard.end - heard.start > Self.patience {
                 let playing = played.part(at: heard.start, count: Self.block)
                 let (next, damped) = canceller.clean(heard.samples.prefix(Self.block), playing: playing[...])
-                if AudioTap.level(playing) > Self.audible { learned += 1 }
+                if AudioTap.level(playing) > Self.audible { (learned, silent) = (learned + 1, 0) } else { silent += 1 }
                 heard.forget(before: heard.start + Self.blockTime)
                 detector.hear(damped)
                 clean.append((next, detector.hearsVoice))
@@ -80,6 +82,13 @@ final class TalkOver: @unchecked Sendable {
 
     /// Everything since somebody began to talk, without the reply.
     func words() -> [Float] { lock.withLock { clean[began...].flatMap(\.sound) } }
+    /// What was heard since the reply was paused and its echo has gone, so nothing of it is left in there: for how long somebody spoke, and how long they have been quiet.
+    func alone() -> (sound: [Float], voice: TimeInterval, quiet: TimeInterval) {
+        lock.withLock {
+            let part = clean.suffix(max(0, silent - Self.echoGone))
+            return (part.flatMap(\.sound), Double(part.count(where: \.isVoice)) * Self.blockTime, Double(part.reversed().prefix { !$0.isVoice }.count) * Self.blockTime)
+        }
+    }
     /// The reply was over before the last moment. If that is quiet, nothing earlier counts as somebody's words. Returns whether it isn't.
     func endsInWords(_ seconds: TimeInterval) -> Bool {
         lock.withLock {
@@ -96,7 +105,7 @@ final class TalkOver: @unchecked Sendable {
     func begin() {
         lock.withLock {
             canceller.begin()
-            (clean, played, heard, detector, sinceLook, began) = ([], Track(), Track(), SpeechDetector(), Self.again, 0)
+            (clean, played, heard, detector, sinceLook, began, silent) = ([], Track(), Track(), SpeechDetector(), Self.again, 0, 0)
         }
     }
     /// Another microphone or other speakers.
@@ -115,13 +124,20 @@ final class TalkOver: @unchecked Sendable {
         /// `isSure`: it knows how the reply sounds in this room. Before that, only what begins with a word like "stop" or "wait" counts.
         /// `begun`: when this look began. A slow Mac needs over a second for one, which says nothing about the pause between two.
         mutating func isReal(_ words: [String], over reply: [String], isStop: Bool, isSure: Bool, begun: Date? = nil, at now: Date = Date()) -> Bool {
-            let said = Set(words), new = said.subtracting(reply), isTheirs = !new.isEmpty && new.count * 2 >= said.count
+            let new = Set(words).subtracting(reply), isTheirs = Self.areTheirs(words, over: reply)
             if isTheirs, isStop || Self.atOnce.contains(words[0]) { return true }
             // People often talk about the reply ("What about the meeting on Friday?"), so one word of their own is enough if it is heard twice.
             let isSaidStill = isRecent(at: begun ?? now) && !before.isDisjoint(with: new)
             (before, wasTheirs, lookedAt) = (isSure ? new : [], isTheirs && isSure, now)
             return isSaidStill
         }
+        /// At least half of them aren't in the reply.
+        static func areTheirs(_ words: [String], over reply: [String]) -> Bool {
+            let said = Set(words), new = said.subtracting(reply)
+            return !new.isEmpty && new.count * 2 >= said.count
+        }
+        /// "Wait" or "hold on" can be over before the reply is silent. If there were more words, some would still be heard then, so those are only what is left of the reply.
+        static func isBrief(_ words: [String]) -> Bool { words.count <= 3 && words.first.map(atOnce.contains) == true }
         /// Seen once, a moment ago.
         func isLikely(at now: Date = Date()) -> Bool { wasTheirs && isRecent(at: now) }
         private func isRecent(at now: Date) -> Bool { now.timeIntervalSince(lookedAt) < Self.still }

@@ -156,7 +156,9 @@ final class Voice {
     /// While Aurafall talks, what the microphone hears is no request, so it never answers itself.
     /// `reply`: what it says, if its sound is known to `tap.talkOver`. Then talking over it stops it.
     func setMuted(_ muted: Bool, saying reply: String? = nil) {
-        (self.reply, interruption) = (Session.shared.micOn ? reply : nil, .init())
+        // Without a conversation only its name and "stop" count, so there has to be a microphone waiting for its name.
+        let canBeHeard = Session.shared.micOn || isForName && engine != nil && reply != Self.farewell
+        (self.reply, interruption, replies, needless, nextPause) = (canBeHeard ? reply : nil, .init(), replies + 1, 0, .distantPast)
         if self.reply != nil { tap.onTalkOver = { Task { @MainActor in await Voice.shared.talkedOver() } } }
         tap.setMuted(muted, overhearing: self.reply != nil)
     }
@@ -166,17 +168,71 @@ final class Voice {
     var canBeTalkedOver: Bool { reply != nil }
     private var isLookingWhoTalks = false, hasTalkedOver = false, interruption = TalkOver.Interruption()
 
-    /// Somebody seems to talk over the reply. If they do, it stops, and what they have said so far is the beginning of a request.
+    private var replies = 0, needless = 0, nextPause = Date.distantPast
+    /// Tests have nothing that really plays.
+    var player: (pause: () -> Bool, goOn: () -> Void) = (NaturalVoice.pause, NaturalVoice.goOn)
+    private static let enoughVoice: TimeInterval = 0.35, someVoice: TimeInterval = 0.1, longestPause: TimeInterval = 2.5, surelyOthers: TimeInterval = 1, noVoice: TimeInterval = 0.35, betweenWords: TimeInterval = 0.7
+
+    /// Somebody seems to talk over the reply, so it is silent at once. Only then, without its own sound in between, can it be told who that is and what they say.
+    /// If it is their turn, what they have said so far is the beginning of a request. If it was nothing, the reply goes on where it was.
     private func talkedOver() async {
         guard let reply, reply != Self.greeting, !isLookingWhoTalks else { return }   // that is over in a moment, and what is left of its sound could be a "hey"
         isLookingWhoTalks = true
         defer { isLookingWhoTalks = false }
-        let begun = Date(), heard = await OwnWords().words(in: tap.talkOver.words())
-        guard let now = self.reply, now.hasPrefix(reply), Session.shared.micOn, let text = heard.text.map(HeardNames.correct) else { return }
-        let isStop = Session.shared.asksToStop(text)
-        let addressed = Self.name.isNamedGoodbye(text) || Self.name.rest(of: text) == ""
-        guard heard.who != .someoneElse || isStop, interruption.isReal(Self.wordsOrCharacters(text), over: Self.wordsOrCharacters(now), isStop: isStop || addressed, isSure: tap.talkOver.knowsTheRoom, begun: begun) else { return }
-        letThemTalk()
+        let this = replies
+        guard Date() >= nextPause, player.pause() else {
+            let begun = Date()
+            guard let said = await saidOver(this) else { return }
+            let isTheirs = Session.shared.micOn && said.who != .someoneElse && interruption.isReal(said.words, over: Self.wordsOrCharacters(self.reply ?? reply), isStop: false, isSure: tap.talkOver.knowsTheRoom, begun: begun)
+            if said.isCall || isTheirs { giveWay(to: said) }
+            return
+        }
+        let (said, who) = await wordsInSilence(this)
+        guard this == replies, self.reply != nil else { return }   // something else has stopped it
+        if let said { return giveWay(to: said) }
+        needless += who == .someoneElse ? 2 : 1
+        nextPause = Date() + Double(needless - 1) * 3   // a noisy room must not chop up the whole reply
+        player.goOn()
+    }
+
+    private struct Said { let words: [String], who: VoiceCheck.Verdict, isStop: Bool, isCall: Bool }
+    /// Nil if that reply is over meanwhile or nothing was understood. `isCall`: "stop" from anyone, or its name.
+    private func saidOver(_ this: Int) async -> Said? {
+        let heard = await OwnWords().words(in: tap.talkOver.words())
+        guard this == replies, reply != nil, let text = heard.text.map(HeardNames.correct) else { return nil }
+        let isStop = Session.shared.asksToStop(text), rest = Self.name.rest(of: text)
+        let isName = Self.name.isNamedGoodbye(text) || rest == "" || Self.name.isAlone(text) || rest != nil && !Session.shared.micOn
+        return Said(words: Self.wordsOrCharacters(text), who: heard.who, isStop: isStop, isCall: isStop || isName && heard.who != .someoneElse)
+    }
+
+    /// While the reply is paused: what somebody who counts says, or nil if nobody does.
+    private func wordsInSilence(_ this: Int) async -> (said: Said?, who: VoiceCheck.Verdict) {
+        var latest = Date() + Self.longestPause, enough = Self.enoughVoice, who = VoiceCheck.Verdict.off
+        while Date() < latest {
+            try? await Task.sleep(for: .milliseconds(20))
+            guard this == replies, reply != nil else { break }
+            let alone = tap.talkOver.alone(), isOver = alone.quiet >= (alone.voice == 0 ? Self.noVoice : Self.betweenWords)
+            guard isOver || alone.voice >= enough else { continue }
+            enough = alone.voice + Self.enoughVoice
+            let said = await saidOver(this)
+            if let said, said.isCall { return (said, said.who) }
+            if alone.voice >= Self.enoughVoice {
+                who = await VoiceCheck.shared.verdict(alone.sound)   // the beginning still had the reply in it, and then nobody sounds like themselves
+                if let said, !said.words.isEmpty, who != .someoneElse, Session.shared.micOn { return (said, who) }
+                if alone.voice >= Self.surelyOthers { break }
+            } else if isOver, let said, said.who != .someoneElse, Session.shared.micOn,   // "make it five" was nearly over before it was silent, "wait" altogether
+                      alone.voice >= Self.someVoice || TalkOver.Interruption.isBrief(said.words), TalkOver.Interruption.areTheirs(said.words, over: Self.wordsOrCharacters(reply ?? "")) {
+                return (said, said.who)
+            }
+            guard isOver else { continue }
+            if tap.talkOver.alone().voice <= alone.voice { break }
+            latest = Date() + Self.longestPause   // it was nothing, but somebody has begun meanwhile
+        }
+        return (nil, who)
+    }
+
+    private func giveWay(to said: Said) {
+        if Session.shared.micOn || !said.isStop { letThemTalk() }   // else "stop" has done what it was for
         Speaker.shared.stop()
     }
     private func letThemTalk() {

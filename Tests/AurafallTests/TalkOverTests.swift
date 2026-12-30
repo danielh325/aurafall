@@ -54,6 +54,26 @@ private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSqu
     }
 }
 
+/// Aurafall falls silent as soon as somebody seems to talk. What it hears from then on tells who that is.
+@Test func afterAPauseOnlyTheirVoiceIsLeft() throws {
+    let second = 16_000, begins = 5 * second, paused = begins + second / 2, end = 8 * second, part = 1600
+    let said = try spoken(reply, by: "Daniel").prefix(paused), played = said + [Float](repeating: 0, count: end - said.count), echo = throughTheRoom(Array(played))
+    let voice = try spoken("The meeting should be at four, and please tell Sam about it", by: "Samantha").map { $0 * 0.6 }
+    for talks in [false, true] {
+        let ear = TalkOver()
+        ear.begin()
+        for at in stride(from: 0, to: end, by: part) {
+            let time = 500 + Double(at) / 16_000
+            ear.playing(Array(played[at..<at + part]), at: time)
+            _ = ear.hear((at..<at + part).map { echo[$0] + (talks && voice.indices.contains($0 - begins) ? voice[$0 - begins] : 0) }, at: time)
+        }
+        let alone = ear.alone()
+        #expect(abs(Double(alone.sound.count) / 16_000 - 2.1) < 0.25)   // the pause without the echo
+        #expect(talks ? alone.voice > 1 : alone.voice < 0.1 && alone.quiet > 1.5, "\(alone.voice) s of voice, \(alone.quiet) s quiet")
+        if talks { #expect(abs(loudness(alone.sound[...]) - loudness(voice[(end - begins - alone.sound.count)..<min(voice.count, end - begins)])) < 3) }
+    }
+}
+
 @Test func aSilentRoomIsNobodyTalking() throws {
     let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
     for (loudness, isTalk) in [(Float(0.0005), false), (0.004, true)] {
@@ -100,6 +120,8 @@ private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSqu
     #expect(looks(["wait"]) == [true] && looks(["no"]) == [true] && looks(["stop talking"], isStop: true) == [true])
     #expect(looks(["等 一 下"]) == [true] && looks(["别 说 了"]) == [true] && looks(["好 的"]) == [false])
     #expect(looks(["the meeting to three no"]) == [false])   // mostly its own
+    let brief = ["wait", "hold on", "等 一 下", "no no it's not", "thank you", ""].map { TalkOver.Interruption.isBrief($0.split(separator: " ").map(String.init)) }
+    #expect(brief == [true, true, true, false, false, false])
     #expect(Voice.onlyAsksForQuiet("Hold on a second.") && Voice.onlyAsksForQuiet("Wait, wait.") && !Voice.onlyAsksForQuiet("No.") && !Voice.onlyAsksForQuiet("Wait, open Notes.") && !Voice.onlyAsksForQuiet(""))
 }
 
@@ -115,13 +137,22 @@ func e2eTalkingOverAReply() async throws {
     let mac = PretendMac()
     Tools.standIn = { await mac.run($0, $1) }
     await Dictation.shared.load()
-    defer { voice.stop(); Agent.shared.interrupt(); (Tools.standIn, settings.speakReplies, settings.claudePath, session.phase) = (nil, true, path, .idle); try? FileManager.default.removeItem(at: silentClaude) }
+    let player = voice.player
+    var isPaused = false, pauses = 0
+    voice.player = ({ (isPaused, pauses) = (true, pauses + 1); return true }, { isPaused = false })
+    defer { voice.player = player; voice.stop(); Agent.shared.interrupt(); (Tools.standIn, settings.speakReplies, settings.claudePath, session.phase) = (nil, true, path, .idle); try? FileManager.default.removeItem(at: silentClaude) }
     let played = try spoken(reply, by: "Daniel"), echo = throughTheRoom(played), format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!, part = 1600
     let everyone = VoiceCheck.shared, samantha = try await ownersCheck()
     defer { (VoiceCheck.shared, settings.onlyMyVoice) = (everyone, false); for profile in samantha.profiles { try? samantha.forget(profile) } }
     let wait = "No wait, open the calendar and look at tomorrow", friday = "What about the meeting on Friday?"
-    for (words, speaker, key, isOnlyHer) in [("", "", "", false), (wait, "Samantha", "calendar", false), (friday, "Rishi", "friday", false), ("Actually, tell Claude Code to run the tests again", "Karen", "tests", false),
-                                             (wait, "Samantha", "calendar", true), (friday, "Samantha", "friday", true), (friday, "Rocko (English (US))", "", true)] {
+    // `alarm`: so many seconds before they begin, it pauses for nothing.
+    let every: [(words: String, speaker: String, key: String, isOnlyHer: Bool, alarm: Double?)] = [
+        ("", "", "", false, nil), (wait, "Samantha", "calendar", false, nil), (friday, "Rishi", "friday", false, nil), ("Actually, tell Claude Code to run the tests again", "Karen", "tests", false, nil),
+        (wait, "Samantha", "calendar", true, nil), (friday, "Samantha", "friday", true, nil), (friday, "Rocko (English (US))", "", true, nil),
+        ("The meeting should be at four", "Samantha", "four", true, nil), ("Can you also send it to my sister", "Karen", "sister", false, nil),
+        ("The meeting should be at four", "Samantha", "four", true, 0.8), ("The meeting should be at four", "Samantha", "four", true, 0.3),
+        ("Make it five", "Samantha", "make it", true, nil), ("Make it five", "Karen", "make it", false, nil), ("Make it five", "Rocko (English (US))", "", true, nil)]
+    for (words, speaker, key, isOnlyHer, alarm) in every {
         (VoiceCheck.shared, settings.onlyMyVoice) = (isOnlyHer ? samantha : everyone, isOnlyHer)
         Agent.shared.interrupt()
         session.phase = .idle
@@ -129,23 +160,26 @@ func e2eTalkingOverAReply() async throws {
         session.micOn = true
         voice.setMuted(true, saying: reply)
         let sent = session.transcript.count, talk = words.isEmpty ? [] : try spoken(words, by: speaker).map { $0 * 0.6 }, begins = 48_000, clock = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-        var stopped: Int?
-        for at in stride(from: 0, to: played.count + 48_000, by: part) {
+        var stopped: Int?, silentAt: Int?, next = 0   // `next`: how much of the reply was played
+        (isPaused, pauses) = (false, 0)
+        for at in stride(from: 0, to: played.count + 112_000, by: part) {
             try await Task.sleep(for: .seconds(max(0.001, Double(at + part) / 16_000 - (AVAudioTime.seconds(forHostTime: mach_absolute_time()) - clock))))   // a part comes when it is over
+            if let alarm, at == begins - Int(alarm * 10) * part { voice.tap.onTalkOver?() }
             if stopped == nil, !voice.canBeTalkedOver { stopped = at }
-            let isPlaying = at + part <= played.count && stopped == nil, buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part)))
-            if isPlaying { voice.tap.talkOver.playing(Array(played[at..<at + part]), at: clock + Double(at) / 16_000) }
-            if at >= played.count, stopped == nil { voice.setMuted(false); stopped = at }
+            if silentAt == nil, at > begins, isPaused || stopped != nil { silentAt = at }
+            let isPlaying = next + part <= played.count && stopped == nil && !isPaused, buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part)))
+            if stopped == nil { voice.tap.talkOver.playing(isPlaying ? Array(played[next..<next + part]) : [Float](repeating: 0, count: part), at: clock + Double(at) / 16_000) }
+            if next + part > played.count, stopped == nil, !isPaused { voice.setMuted(false); stopped = at }
             buffer.frameLength = AVAudioFrameCount(part)
             for i in 0..<part {
-                let n = at + i
-                buffer.floatChannelData![0][i] = (isPlaying ? echo[n] : .random(in: -0.0005...0.0005)) + (talk.indices.contains(n - begins) ? talk[n - begins] : 0)
+                buffer.floatChannelData![0][i] = (isPlaying ? echo[next + i] : .random(in: -0.0005...0.0005)) + (talk.indices.contains(at + i - begins) ? talk[at + i - begins] : 0)
             }
+            if isPlaying { next += part }
             voice.tap.ingest(buffer, at: clock + Double(at) / 16_000)
         }
         let requests = session.transcript.dropFirst(sent).filter { $0.hasPrefix("You:") }
-        print("TALKOVER\t\(isOnlyHer ? "only Samantha counts, " : "")\(speaker): \(words)\tstopped after \(String(format: "%.1f", Double((stopped ?? 0) - begins) / 16_000)) s\t→\t\(Array(requests))")
-        // Words that the reply has too could be its echo, so "the meeting" isn't enough to stop it, but "Friday" is.
-        if key.isEmpty { #expect(requests.isEmpty && (stopped ?? 0) >= played.count) } else { #expect(requests.count == 1 && requests.allSatisfy { $0.lowercased().contains(key) } && (stopped ?? .max) - begins < 40_000) }
+        print("TALKOVER\t\(isOnlyHer ? "only Samantha counts, " : "")\(speaker): \(words)\(alarm == nil ? "" : " (after a false alarm)")\tsilent after \(String(format: "%.1f", Double((silentAt ?? 0) - begins) / 16_000)) s, stopped after \(String(format: "%.1f", Double((stopped ?? 0) - begins) / 16_000)) s, \(pauses) pauses\t→\t\(Array(requests))")
+        // It is silent at once, whoever it is. Then it goes on to the end, or it is their turn.
+        if key.isEmpty { #expect(requests.isEmpty && next + part > played.count) } else { #expect(requests.count == 1 && requests.allSatisfy { $0.lowercased().contains(key) } && (silentAt ?? .max) - begins < 16_000 && next + part <= played.count) }
     }
 }
