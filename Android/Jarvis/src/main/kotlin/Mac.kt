@@ -21,7 +21,7 @@ class NotReady(val why: String?) : IOException(why ?: "${BuildConfig.NAME} isn't
 class Picture(val tag: String?, val file: ByteArray)
 
 /** The phone recorded this without a button: where the name ends in it, in ms, if it was said. */
-class ByItself(val nameEnds: Int?)
+class ByItself(val nameEnds: Int?, /** Said right after its name, so it is surely meant for the Mac. */ val isCalled: Boolean = false)
 
 /** Which device answers a locally detected greeting. */
 enum class Call { PHONE, MAC }
@@ -30,8 +30,12 @@ enum class Call { PHONE, MAC }
 class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code, val byItself: ByItself? = null, private val saidAt: Long = System.currentTimeMillis(),
               val id: String = UUID.randomUUID().toString(), val uploaded: Int = 0,
               /** Whoever talks to a locked phone, or presses something on it, may be anyone. */
-              val isLocked: Boolean = false) {
+              val isLocked: Boolean = false,
+              /** Also when the headphones' button was pressed, which belongs to whoever wears them. */
+              val isPhoneLocked: Boolean = isLocked) {
     val isSpoken get() = type == WAV
+    /** How long somebody spoke, in ms. */
+    val duration get() = if (isSpoken) (body.size - 44).coerceAtLeast(0) / 32 else 0
     /** A recording in less space, made once however often it is tried. */
     val smaller: Pair<String, ByteArray>? by lazy { if (isSpoken) compress(body.copyOfRange(44, body.size))?.let { AAC to it } else null }
     private val born = System.currentTimeMillis()
@@ -83,17 +87,44 @@ class Mac(private val route: Route, private val token: String? = null) {
         return call("POST", "/v1/pair", JSON, body.toString().toByteArray()) { answer(it) { json -> Welcome(json.getString("token"), json.text("mac"), json.text("host")) } }
     }
 
+    /** False once this Mac has shown that it can't tell whether a sentence is whole. */
+    @Volatile var judges = true
+
+    /** Whether what was sent up to byte [offset] sounds like a whole sentence. */
+    suspend fun isWhole(id: String, offset: Int): Boolean =
+        call("POST", "/v1/audio/whole", left = 1_500, headers = mapOf("X-Request-ID" to id, "X-Offset" to "$offset")) { answer(it) { json -> json.getBoolean("whole") } }
+
+    /** Whether somebody is talking over the reply [speech], going by the words in [pcm]. [isSure]: the phone knows how its own voice sounds in this room. [isNamed]: it only wants to know
+     * whether "Hey Jarvis" or "bye" is in there. */
+    suspend fun isTheirs(speech: String, pcm: ByteArray, isSure: Boolean, isNamed: Boolean, lang: String): Boolean =
+        call("POST", "/v1/overheard", "audio/x-jarvis-pcm", pcm, 2_500, headers = mapOf("X-Speech" to speech, "X-Sure" to if (isSure) "1" else "0", "X-Named" to if (isNamed) "1" else "0", "X-Language" to lang)) { answer(it) { json -> json.getBoolean("theirs") } }
+
     suspend fun audio(id: String, lang: String, offset: Int, bytes: ByteArray, preview: Boolean) {
         val headers = mapOf("X-Request-ID" to id, "X-Language" to lang, "X-Offset" to "$offset", "X-Preview" to if (preview) "1" else "0")
         call("POST", "/v1/audio", "audio/x-jarvis-pcm", bytes, 1_500, headers = headers) { }
     }
 
-    suspend fun called(): Call = call("POST", "/v1/called", left = 1_600) {
+    /** Tells the Mac that this phone has heard its name and answers, so that the Mac doesn't. An older one decides itself. */
+    suspend fun called(): Call = call("POST", "/v1/called", left = 1_600, headers = mapOf("X-Answers" to "1")) {
         answer(it) { json -> if (json.getString("status") == "mac") Call.MAC else Call.PHONE }
     }
 
+    /** Whether [pcm] has "Hey Jarvis" in it, which this phone isn't sure of: `yes`, and then this phone answers, `noName` or `notYou`. */
+    suspend fun isName(pcm: ByteArray): String =
+        call("POST", "/v1/wake", WAV, wav(pcm), 2_000, headers = mapOf("X-Nearly" to "1", "X-Answers" to "1")) { answer(it) { json -> json.getString("status") } }
+
+    // Reading aloud, so that the Mac knows the user's voice through this phone. See `PhoneTraining.swift`.
+
+    suspend fun voice(): VoiceState = call("GET", "/v1/voice") { answer(it, VoiceState::parse) }
+    /** Only once the phone knows that its owner is there. Null if the Mac doesn't know their voice itself yet. */
+    suspend fun beginVoice(mandarin: Boolean): VoiceLessons? =
+        call("POST", "/v1/voice/begin", JSON, JSONObject().put("owner", true).put("mandarin", mandarin).toString().toByteArray()) { answer(it, VoiceLessons::parse) }
+    suspend fun readAloud(id: String, index: Int, pcm: ByteArray): ReadAloud =
+        call("POST", "/v1/voice/sentence", WAV, wav(pcm), headers = mapOf("X-Training" to id, "X-Index" to "$index")) { answer(it, ReadAloud::parse) }
+    suspend fun learnVoice(id: String): VoiceLearned = call("POST", "/v1/voice/learn", headers = mapOf("X-Training" to id)) { answer(it, VoiceLearned::parse) }
+
     suspend fun say(request: Request, left: Long): Answer {
-        fun result(reply: Reply) = answer(reply) { json -> Answer(json.getString("status"), json.text("heard")) }
+        fun result(reply: Reply) = answer(reply, Answer::parse)
         if (request.uploaded > 0) {
             val tail = request.body.copyOfRange(44 + request.uploaded, request.body.size)
             try {
@@ -143,6 +174,16 @@ class Mac(private val route: Route, private val token: String? = null) {
         call("GET", "/v1/screen", headers = listOfNotNull("X-Live" to view, after?.let { "If-None-Match" to it }).toMap(), isKept = true) { c ->
             if (c.status == 204) null else Picture(c.header("ETag"), c.body.readBytes())
         }
+
+    /** The Mac's settings once they differ from those tagged [after], or null if nothing changes for a while. An older Mac refuses with 404. */
+    suspend fun settings(after: String?, lang: String): MacSettings? =
+        call("GET", "/v1/settings", headers = listOfNotNull("X-Language" to lang, after?.let { "If-None-Match" to it }).toMap(), isKept = true) { c ->
+            if (c.status == 204) null else answer(c, MacSettings::parse)
+        }
+
+    /** One change of them. The same [id] never counts twice. */
+    suspend fun change(body: JSONObject, id: String, lang: String, isLocked: Boolean, left: Long): Changed =
+        call("POST", "/v1/settings/change", JSON, body.toString().toByteArray(), left, headers = listOfNotNull("X-Request-ID" to id, "X-Language" to lang, if (isLocked) "X-Phone-Locked" to "1" else null).toMap()) { answer(it, Changed::parse) }
 
     /**
      * The screen as video until it is over; returns why, in the Mac's words. [onFrame] gets a function to call once the picture can be seen, and may hold the
@@ -206,6 +247,9 @@ class Mac(private val route: Route, private val token: String? = null) {
             request?.let { "X-Request-ID" to it.id }, request?.let { "X-Language" to it.lang },
             request?.byItself?.nameEnds?.let { "X-Name-Ends" to "$it" }, if (request?.isLocked == true) "X-Locked" to "1" else null,
             request?.byItself?.let { "X-By-Itself" to "1" },
+            request?.takeIf { it.isPhoneLocked }?.let { "X-Phone-Locked" to "1" },
+            request?.takeIf { it.isSpoken && it.byItself?.isCalled != false }?.let { "X-Called" to "1" },   // with the button too. The Mac then says "one moment" if it takes long.
+            request?.let { "X-Knows" to "aside, countdown" },   // it tells that from a reply, and shows a step that goes ahead by itself
             request?.let { "X-Parts" to "1" },   // this app plays a reply as it is made
             if (method == "POST") "X-Aurafall" to "1" else null)
         val late = { request?.let { mapOf("X-Spoken-Ago" to "${it.ago()}") } ?: emptyMap() }

@@ -51,6 +51,16 @@ class ProtocolTest {
         assertTrue(MacState.parse("""{"seq":4,"phase":"idle"}""").agentAlerts.isEmpty())
     }
 
+    @Test fun `the one button stops what is going on, and otherwise talks`() {
+        val idle = Ui(isConnected = true, state = MacState.parse("""{"seq":1,"phase":"idle"}"""))
+        assertFalse(idle.tapStops)
+        for (busy in listOf(idle.copy(isSending = true), idle.copy(isWaiting = true), idle.copy(isSpeaking = true), idle.copy(state = idle.state!!.copy(phase = "acting")))) assertTrue(busy.tapStops)
+        assertFalse(idle.copy(isListening = true).tapStops)   // that sends
+        // A question is answered by talking.
+        assertFalse(idle.copy(isWaiting = true, state = idle.state!!.copy(question = "Which Sam?")).tapStops)
+        assertFalse(idle.copy(isWaiting = true, state = idle.state!!.copy(confirm = Confirm("c", "Send it?"))).tapStops)
+    }
+
     @Test fun `only a question for this phone is shown as one`() {
         fun shown(state: MacState) = Ui(macName = "Mac", isConnected = true, state = state).run { status(Texts.english) to publicStatus(Texts.english) }
         assertEquals("Has a question for you" to "Has a question for you", shown(MacState(1, "asking", "Waiting for you", question = "Which Sam?")))
@@ -99,5 +109,24 @@ class ProtocolTest {
         listOf("No.", "nope", "No, thanks.", "Don’t.", "Stop!", "No, don't do it", "Cancel that").forEach { assertEquals(it, false, yesOrNo(it)) }
         listOf("yes but change the title", "yes no", "okay", "mm", "not sure", "no yes", "yesterday", "I don't know", "send it to Alex", "please", "", null, "...")
             .forEach { assertNull(it, yesOrNo(it)) }
+    }
+
+    @Test fun `quiet hours go over midnight, and nonsense is none`() {
+        fun quiet(json: String) = MacState.parse("""{"seq": 1, "phase": "idle"$json}""").quiet
+        assertTrue(MacState.parse("""{"seq":1,"phase":"idle","unasked":true}""").isUnasked && !MacState.parse("""{"seq":1,"phase":"idle"}""").isUnasked)
+        assertEquals(Quiet(1380, 540), quiet(""", "quiet": {"from": 1380, "to": 540}"""))
+        for (json in listOf("", """, "quiet": null""", """, "quiet": {"from": 1380}""", """, "quiet": {"from": -5, "to": 1440}""")) assertNull(quiet(json))
+        val night = Quiet(1380, 540)
+        assertTrue(night.contains(1380) && night.contains(0) && night.contains(539) && !night.contains(540) && !night.contains(1379))
+        assertTrue(Quiet(60, 120).contains(60) && !Quiet(60, 120).contains(120) && !Quiet(600, 600).contains(600))
+    }
+
+    @Test fun `a countdown and what is said meanwhile`() {
+        val state = MacState.parse("""{"seq": 1, "phase": "confirming", "confirm": {"id": "c1", "what": "Send it", "secondsLeft": 7}, "aside": {"id": "a1", "text": "Just one moment.", "lang": "en", "speech": null}}""")
+        assertEquals(Confirm("c1", "Send it", 7), state.confirm)
+        assertEquals(Aside("a1", "Just one moment.", null, Lang.EN), state.aside)
+        val plain = MacState.parse("""{"seq": 1, "phase": "confirming", "confirm": {"id": "c1", "what": "Send it"}, "aside": {"text": "No number"}}""")
+        assertNull(plain.confirm?.secondsLeft)
+        assertNull(plain.aside)
     }
 }

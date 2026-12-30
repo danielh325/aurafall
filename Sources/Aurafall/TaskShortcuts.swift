@@ -87,7 +87,7 @@ final class TaskShortcuts: ObservableObject {
         }
         let question = shortcut.readBack(in: language, starting: true, now: scheduler.hands.now()) + extra + (zh ? "要开始吗？" : " Start it?")
         // The user made it, so it is up to them whether it asks. What it buys or deletes counts as that, too.
-        let kinds = ConfirmKind.all(claimed: .shortcuts, in: shortcut.action), level = phone != nil && session.isPhoneLocked ? .ask : AppSettings.shared.confirmLevel(for: kinds)
+        let kinds = ConfirmKind.all(claimed: .shortcuts, in: shortcut.action), level = session.confirmLevel(for: kinds)
         var isAgreed = level == .never
         // If the answer is a change, Claude hears it and should know what it is about.
         if !isAgreed {

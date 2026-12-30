@@ -1,18 +1,20 @@
 import SwiftUI
 
-/// Settings › My voice: whose requests count, reading a few sentences aloud so their voices are known, and trying it out.
+/// Settings › My voice: whose requests count, reading sentences aloud so their voices are known, and trying it out.
 struct VoiceCheckSettings: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject private var check = VoiceCheck.shared
     @State private var listening: Task<Void, Never>?
     @State private var step: Step?   // nil: getting ready
-    @State private var reading = ReadAlong(sentences)
+    @State private var reading = ReadAlong([])
+    @State private var part = (now: 1, of: 1)
     @State private var newName = ""
     @State private var result: (text: String, icon: String)?
 
-    private enum Step { case reading, learning, trying }
+    private enum Step { case reading, repeating, learning, testing, trying }
     private enum Who { case everyone, me, people }
 
+    /// What was read aloud before. Tests still learn voices from them.
     static let sentences = ["The morning train was late again, so we walked along the river.", "Please bring three warm jackets and a bottle of water.",
                             "Could you tell me which bus goes to the museum?", "Fresh bread, green apples and a little cheese would be perfect."]
 
@@ -36,11 +38,11 @@ struct VoiceCheckSettings: View {
             if settings.onlyMyVoice, check.state == .ready {
                 Section {
                     if listening != nil { hearing } else { voices }
-                    if let result { Label(result.text, systemImage: result.icon).fixedSize(horizontal: false, vertical: true) }
+                    if let result { Label(Interface.text(result.text), systemImage: result.icon).fixedSize(horizontal: false, vertical: true) }
                 } header: { Text("Voices") } footer: {
                     if listening == nil {
-                        Hint("Read aloud for 20 seconds, once per microphone.",
-                             more: "The voice stays on this Mac, with three seconds of its sound. A recording, an AI copy or a very similar voice can still get through.")
+                        Hint("Read 12 short and long sentences aloud, about 2 minutes. Then do the same in the phone app.",
+                             more: "Each round has other sentences and adds to what it knows. The voice stays on this Mac, with three seconds of its sound. A recording, an AI copy or a very similar voice can still get through.")
                     }
                 }
             }
@@ -83,13 +85,14 @@ struct VoiceCheckSettings: View {
                 Button("Record", systemImage: "mic", action: addPerson).disabled(VoiceCheck.name(from: newName) == nil)
             }
         }
+        Toggle("I also speak Mandarin", isOn: Binding { settings.readsMandarin } set: { settings.readsMandarin = $0 })
         if check.isOn { LabeledContent("Does it know you?") { Button("Try it") { listen(tryIt) } } }
     }
 
     private func row(for guest: String?) -> some View {
-        let known = check.profiles.filter { $0.guest == guest }, name = guest ?? "You", microphones = known.filter(\.isMicrophoneKnown).map(\.microphone)
+        let known = check.profiles.filter { $0.guest == guest }, name = guest ?? tr("You"), microphones = known.filter(\.isMicrophoneKnown).map(\.microphone)
         return LabeledContent {
-            Button(known.isEmpty ? "Record" : "Record again", systemImage: "mic") { record(guest) }
+            Button(known.isEmpty ? "Record" : "Train more", systemImage: "mic") { record(guest) }
             if !known.isEmpty {
                 Button("Delete", systemImage: "trash", role: .destructive) { delete(guest) }
                     .labelStyle(.iconOnly).help("Delete this voice").accessibilityLabel("Delete the voice of \(name)")
@@ -97,7 +100,7 @@ struct VoiceCheckSettings: View {
         } label: {
             Text(name)
             if !known.isEmpty {
-                Text(microphones.isEmpty ? "Recorded" : microphones.joined(separator: ", "))
+                Text(microphones.isEmpty ? tr("Recorded") : microphones.joined(separator: ", "))
                 if known.allSatisfy({ $0.sample == nil }) { Text("Record again for noisy rooms.").foregroundStyle(Brand.ember) }
             }
         }
@@ -111,9 +114,16 @@ struct VoiceCheckSettings: View {
 
     @ViewBuilder private var hearing: some View {
         switch step {
-        case .reading, .learning:
-            ProgressView(value: Double(reading.read), total: Double(reading.total)) {
-                Text(step == .learning ? "Getting to know the voice…" : "Read aloud. Pause after each.").font(.caption)
+        case .reading, .repeating, .testing, .learning:
+            ProgressView(value: Double(reading.read), total: Double(max(1, reading.total))) {
+                Group {
+                    switch step {
+                    case .learning: Text("Getting to know the voice…")
+                    case .repeating: Text("These didn't come through well. Please read them once more.")
+                    case .testing: Text("Now a test, with sentences it hasn't heard. Read aloud.")
+                    default: Text("Part \(part.now) of \(part.of). Read aloud. Pause after each.")
+                    }
+                }.font(.caption)
             }
             .animation(.default, value: reading.read)
             ReadAlongView(reading: reading)
@@ -133,21 +143,52 @@ struct VoiceCheckSettings: View {
 
     private func record(_ guest: String?) {
         listen {
-            let heard = try await VoiceCheck.readAloud($reading, to: Voice.shared.tap) { step = .reading }
+            let training = VoiceTraining(check, guest: guest, microphone: check.microphone ?? "this microphone", withMandarin: settings.readsMandarin, used: &settings.readSentences)
+            let lessons = Array(training.lessons.indices), parts = stride(from: 0, to: lessons.count, by: 4).map { Array(lessons[$0..<min(lessons.count, $0 + 4)]) }
+            for (n, some) in parts.enumerated() {
+                part = (n + 1, parts.count)
+                try await read(some, of: training, .reading)
+            }
             step = .learning
-            try await check.learn(heard, microphone: check.microphone ?? "this microphone", guest: guest)
-            result = ("Done. \(AppName.current) now knows \(guest.map { "\($0)'s" } ?? "your") voice.", "checkmark.circle")
+            learning: while true {
+                switch try await training.learn() {
+                case .again(let some):
+                    // The Mac shows no more than fit.
+                    for from in stride(from: 0, to: some.count, by: 4) { try await read(Array(some[from..<min(some.count, from + 4)]), of: training, .repeating) }
+                    step = .learning
+                case .learned, .different: break learning
+                }
+            }
+            let tests = Array(training.lessons.count..<training.all.count)
+            var known = 0
+            try await read(tests, of: training, .testing)
+            for n in tests where training.test(n).now { known += 1 }
+            let score = tr("It recognized \(known) of \(tests.count) new sentences.")
+            result = ((guest.map { tr("Done. \(AppName.current) now knows \($0)'s voice.") } ?? tr("Done. \(AppName.current) now knows your voice.")) + " " + score, known * 2 > tests.count ? "checkmark.circle" : "exclamationmark.triangle")
+        }
+    }
+
+    /// Those that didn't come through are read again, twice at most: `learn` asks for what is still missing.
+    private func read(_ some: [Int], of training: VoiceTraining, _ step: Step) async throws {
+        var left = some
+        for round in 0..<3 where !left.isEmpty {
+            let heard = try await VoiceCheck.readAloud($reading, left.map { training.all[$0] }, to: Voice.shared.tap) { self.step = round == 0 ? step : .repeating }
+            var missing: [Int] = []
+            for (n, sound) in zip(left, heard) {
+                if try await training.take(sound, for: n, heard: { await Dictation.shared.transcribe($0) }) != nil { missing.append(n) }
+            }
+            left = missing
         }
     }
 
     private func tryIt() async throws {
         step = .trying
         result = switch await OwnWords(check).listen(to: try await VoiceCheck.nextSentence(from: Voice.shared.tap)).who {
-        case .owner: ("That's you.", "checkmark.circle")
-        case .guest(let name): ("That's \(name).", "checkmark.circle")
-        case .several(let people): ("That's \(people.map { $0 ?? "you" }.formatted(.list(type: .and))).", "checkmark.circle")
-        case .unsure, .someoneElse: ("That didn't sound like \(settings.alsoGuests && !check.guests.isEmpty ? "anyone I know" : "you"). If it was, record again.", "person.fill.xmark")
-        case .off: ("Something went wrong. Please try again.", "exclamationmark.triangle")
+        case .owner: (tr("That's you."), "checkmark.circle")
+        case .guest(let name): (tr("That's \(name)."), "checkmark.circle")
+        case .several(let people): (tr("That's \(people.map { $0 ?? tr("you") }.formatted(.list(type: .and).locale(settings.ownLanguage.locale)))."), "checkmark.circle")
+        case .unsure, .someoneElse: (settings.alsoGuests && !check.guests.isEmpty ? tr("That didn't sound like anyone I know. If it was, record again.") : tr("That didn't sound like you. If it was, record again."), "person.fill.xmark")
+        case .off: (tr("Something went wrong. Please try again."), "exclamationmark.triangle")
         }
     }
 
@@ -158,7 +199,7 @@ struct VoiceCheckSettings: View {
         listening = Task {
             defer { listening = nil }
             guard await Voice.requestAuthorization() else {
-                result = ("\(AppName.current) needs Microphone access in System Settings › Privacy & Security.", "mic.slash")
+                result = (tr("\(AppName.current) needs Microphone access in System Settings › Privacy & Security."), "mic.slash")
                 return
             }
             Voice.shared.stop()
@@ -174,7 +215,7 @@ struct VoiceCheckSettings: View {
     }
 
     private func delete(_ guest: String?) {
-        do { try check.save(check.profiles.filter { $0.guest != guest }); result = nil } catch { result = ("Couldn't delete it: \(error.localizedDescription)", "exclamationmark.triangle") }
+        do { try check.save(check.profiles.filter { $0.guest != guest }); result = nil } catch { result = (tr("Couldn't delete it: \(error.localizedDescription)"), "exclamationmark.triangle") }
     }
 }
 
@@ -186,10 +227,11 @@ extension VoiceCheck {
     }
 
     /// The sound of each sentence. `reading` follows along, word by word.
-    static func readAloud(_ reading: Binding<ReadAlong>, to tap: AudioTap, whenReady: () -> Void = {}) async throws -> [[Float]] {
-        let new = ReadAlong(VoiceCheckSettings.sentences)
+    static func readAloud(_ reading: Binding<ReadAlong>, _ sentences: [VoiceSentence], to tap: AudioTap, whenReady: () -> Void = {}) async throws -> [[Float]] {
+        let new = ReadAlong(sentences.map(\.text)), isEnglish = !sentences.contains(where: \.isMandarin)
         // shortcut: without Apple's speech models a sentence lights up after its pause, not word by word. Use `SFPartials` too if many Macs lack them.
-        let live = await AnalyzerPartials.make(wordByWord: true) { text in
+        // It only follows English; Mandarin sentences light up after their pause.
+        let live = !isEnglish ? nil : await AnalyzerPartials.make(wordByWord: true) { text in
             Task { @MainActor in if reading.wrappedValue.id == new.id { reading.wrappedValue = reading.wrappedValue.hearing(text) } }
         }
         defer { live?.cancel() }
@@ -200,22 +242,31 @@ extension VoiceCheck {
         whenReady()
         var heard: [[Float]] = []
         while heard.count < new.sentences.count {
-            let said = try await nextSentence(from: tap, readingFor: 60) { live == nil || reading.wrappedValue.endsWithPause(after: heard.count) ? 0.7 : 2.5 }
-            heard += parts(of: said, count: max(1, reading.wrappedValue.finished - heard.count))
+            let said = try await nextSentence(from: tap, readingFor: 60, atLeast: VoiceTraining.shortest(sentences[heard.count].size)) {
+                // Without live text the tap begins anew after 0.8 s of quiet, so a longer pause would never be seen.
+                live == nil || reading.wrappedValue.endsWithPause(after: heard.count) ? 0.7 : 2.5
+            }
+            let read = max(1, min(sentences.count, reading.wrappedValue.finished) - heard.count)
+            heard += parts(of: said, lengths: sentences[heard.count..<heard.count + read].map(\.text.count))
             reading.wrappedValue = reading.wrappedValue.finishing(heard.count)
         }
         return heard
     }
 
     /// Several sentences read without a pause, as if there had been one after each.
-    nonisolated static func parts(of said: [Float], count: Int) -> [[Float]] {
-        let speech = stretches(in: said)
-        guard count > 1, let start = speech.first?.lowerBound, let end = speech.last?.upperBound else { return [said] }
-        return (0..<count).map { Array(said[start + (end - start) * $0 / count..<start + (end - start) * ($0 + 1) / count]) }
+    /// `lengths`: how long each of them is, compared with the others.
+    nonisolated static func parts(of said: [Float], lengths: [Int]) -> [[Float]] {
+        let speech = stretches(in: said), total = max(1, lengths.reduce(0, +))
+        guard lengths.count > 1, let start = speech.first?.lowerBound, let end = speech.last?.upperBound else { return [said] }
+        var before = 0
+        return lengths.map { length in
+            defer { before += length }
+            return Array(said[start + (end - start) * before / total..<start + (end - start) * (before + length) / total])
+        }
     }
 
-    /// The next thing said for a second and a half or more, once there is a `pause` of that many seconds. Gives way when the user starts a request instead.
-    static func nextSentence(from tap: AudioTap, giveUpAfter limit: TimeInterval = 20, readingFor longest: TimeInterval = 20, pause: () -> TimeInterval = { 0.7 }) async throws -> [Float] {
+    /// The next thing said for `atLeast` this many seconds, once there is a `pause` of that many seconds. Gives way when the user starts a request instead.
+    static func nextSentence(from tap: AudioTap, giveUpAfter limit: TimeInterval = 20, readingFor longest: TimeInterval = 20, atLeast: TimeInterval = 1.5, pause: () -> TimeInterval = { 0.7 }) async throws -> [Float] {
         _ = tap.takeSamples()
         let began = Date()
         while Date().timeIntervalSince(began) < (tap.lastLoud > began ? longest : limit) {
@@ -225,7 +276,7 @@ extension VoiceCheck {
             tap.keepEverything()
             guard tap.quietTime > pause() else { continue }
             let said = tap.samplesSoFar()
-            if Double(stretches(in: said).reduce(0) { $0 + $1.count }) >= 1.5 * Dictation.sampleRate { return said }
+            if Double(stretches(in: said).reduce(0) { $0 + $1.count }) >= atLeast * Dictation.sampleRate { return said }
         }
         throw ToolError.failed("I couldn't hear a whole sentence. Check the microphone in System Settings › Sound, then try again.")
     }

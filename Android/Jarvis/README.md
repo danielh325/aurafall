@@ -30,6 +30,8 @@ HyperOS may warn about an app from outside its store, or refuse until its extra 
 
 ## Mandarin and English
 
+The texts of the app are in English or Chinese, like the phone or as chosen under **⋮ › App language**. What you speak is a separate choice.
+
 Just talk: the Mac works out the language (`X-Language: auto` in `/v1/say`). It detects Mandarin and English.
 An older Mac can't do that (its state has no `"auto": true`). Then choose 普 (Mandarin), or EN next to the big button before you talk; it also applies to the headset button. A request that is sent again keeps its language. The texts of the app follow the phone's language; sentences from the Mac appear as they come.
 The phone recognizes greetings locally. The Mac transcribes requests. The phone can read replies aloud when the Mac sends text alone.
@@ -38,14 +40,25 @@ The phone recognizes greetings locally. The Mac transcribes requests. The phone 
 
 Use the sound wave button to enable hands-free listening. The microphone stays on while the phone is locked. Calls suspend listening.
 
-- Say “Hi Jarvis” or “Hey Jarvis” to begin. Anyone can wake the phone. The phone glows and sends an empty `POST /v1/called` to coordinate the greeting. If the Mac heard you too, it takes over. If coordination times out, the phone answers. Keep talking to skip the greeting.
+- Say “Hi Jarvis” or “Hey Jarvis” to begin, also with a pause between the words. Anyone can wake the phone. The phone glows, answers at once and tells the Mac with an empty `POST /v1/called` and `X-Answers: 1`, so the Mac stays quiet, or gives up the conversation it has just begun. If the phone isn't sure, it sends the last two seconds to `/v1/wake` with `X-Nearly: 1` and goes on listening meanwhile. An older Mac still comes first. Keep talking to skip the greeting.
 - The button and floating bar glow during a conversation and turn gray when inactive. A vibration confirms the Mac accepted the request. “Pending” covers thinking and working.
-- Say “Bye Jarvis” to end locally, or tap the button or bar. The conversation also ends after two quiet minutes when the Mac is idle. The phone pauses listening during playback.
+- Say “Bye Jarvis” to end locally, or tap the button or bar. The conversation also ends after two quiet minutes when the Mac is idle. You can talk over a reply: see below.
 - The Mac applies its configured voice checks to requests. Unlock the phone before approving an action.
 
-Audio travels in 16 kHz mono PCM fragments to `POST /v1/audio`. During a conversation, the phone first buffers enough audio to check for a greeting or goodbye. Short requests can stay on the phone until 330 ms of quiet. A pause lets the Mac prepare a transcript. Speech that resumes invalidates the preview. After 600 ms of quiet, or a manual stop, `/v1/say` submits the request. If the stream fails, the phone can send the full recording with the same request ID.
+**If "Hey Jarvis" doesn't work,** look at **What happened lately** at the bottom of its page. It lists the last 200 events: heard its name and how sure it was, nearly heard it, asked the Mac again, the microphone was taken by another app, what the Mac made of a request, and how well a voice fit. There is no sound and no word in it. It stays on this phone, left out of backups, until you share or clear it ([Diary.kt](src/main/kotlin/Diary.kt)).
 
-The build downloads and checks the [openWakeWord](https://github.com/dscripka/openWakeWord) models by David Scripka (CC BY-NC-SA 4.0, non-commercial use). The personal build also uses `assets/greetings.bin`, a three-class classifier trained on synthetic greetings, sound-alike phrases and LibriSpeech speech samples. It reads 16 successive 96-value embeddings. The file contains little-endian float32 weights and biases for a 48-unit ReLU layer and three output scores, in output-major order.
+**Talking over a reply:** with "Hey Jarvis" on, the phone keeps listening while it reads a reply out. It takes its own voice out of the sound ([TalkOver.kt](src/main/kotlin/TalkOver.kt), [EchoCanceller.kt](src/main/kotlin/EchoCanceller.kt), the same method as on the Mac). [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), which the build downloads, notices whether there is a voice in what is left. Then `POST /v1/overheard` asks the Mac whether the words are somebody's own or only a rest of the reply. If they are, the reply stops, and what was said from the first word on is the next request. Over an alert nobody asked for, only the name counts. An older Mac can't tell, so then only "Hey Jarvis", "Bye Jarvis" and the button stop a reply.
+
+Audio travels in 16 kHz mono PCM fragments to `POST /v1/audio`. During a conversation, the phone first buffers enough audio to check for a greeting or goodbye. Short requests can stay on the phone until 330 ms of quiet. A pause lets the Mac prepare a transcript. Speech that resumes invalidates the preview. In each pause the phone asks the Mac whether the words so far are a whole sentence (`POST /v1/audio/whole`): then 600 ms of quiet end the request, after "open Instagram and then" 2 seconds, and 1 second while it doesn't know. An older Mac doesn't say, and it stays at 600 ms. Then, or after a manual stop, `/v1/say` submits the request. If the stream fails, the phone can send the full recording with the same request ID.
+
+The build downloads and checks the [openWakeWord](https://github.com/dscripka/openWakeWord) models by David Scripka (CC BY-NC-SA 4.0, non-commercial use). On top of them the app uses two small classifiers of its own, and either is enough:
+
+- `assets/greetings.bin` knows the greeting said in one go. It was trained on synthetic greetings, sound-alike phrases and [LibriSpeech](https://www.openslr.org/12) recordings (CC BY 4.0).
+- `assets/greetings-2.bin` also knows pauses between the words, more accents, and muffled sound. No person was recorded for it either: its greetings come from [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0) and macOS voices, with rooms, noise and pauses added by calculation, and its counterexamples from sound-alike phrases and LibriSpeech.
+
+Both read 16 successive 96-value embeddings and hold little-endian float32 weights and biases: a 48-unit ReLU layer, then three output scores (other speech, Hi/Hey, Bye), in output-major order. `GreetingTest` runs them on greetings and sound-alikes from voices neither was trained on.
+
+**If it often misses you,** teach it on its page: the sound wave button, then **Teach this phone “Hey Jarvis”**. You say the phrases twenty times, about two minutes. The phone fits only the last layer to your voice, and keeps it only if it then understands you at least as well on phrases it set aside, and doesn't wake more often at the examples of other speech in `assets/bank.bin` (made like the training sounds above). The recordings stay in memory and are gone afterwards; what remains is 147 numbers on this phone, left out of backups. **Forget my voice** removes them. This is separate from teaching the *Mac* whose voice it is.
 
 ## See the Mac's screen
 

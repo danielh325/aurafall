@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// What runs on this Mac and who started it.
 struct ProcessTree: Sendable {
@@ -76,6 +77,10 @@ struct ClaudeCodeRecords: Sendable {
 
     struct Session { let id: String, pid: pid_t, name: String, entry: String, status: String, since: Date }
 
+    /// Chats are looked at every few seconds, and an idle one's file stays as it is.
+    private struct Known { let file: URL, size: UInt64, changed: Date, ending: AgentAlert.Outcome }
+    private let known = OSAllocatedUnfairLock<[String: Known]>(uncheckedState: [:])
+
     func sessions() -> [Session]? {
         let folder = home.appendingPathComponent("sessions")
         guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return nil }
@@ -108,6 +113,23 @@ struct ClaudeCodeRecords: Sendable {
         return folders.map { $0.appendingPathComponent(session + ".jsonl") }.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
+    /// Whether a chat was made shorter with /compact at about that time and has said nothing since. That is no answer.
+    func wasCompacted(near time: Date, within seconds: TimeInterval = 20) -> Bool {
+        let projects = home.appendingPathComponent("projects"), keys: [URLResourceKey] = [.contentModificationDateKey]
+        let folders = (try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
+        return folders.lazy.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: keys)) ?? [] }.contains { file in
+            guard file.pathExtension == "jsonl", let changed = try? file.resourceValues(forKeys: Set(keys)).contentModificationDate, changed > time.addingTimeInterval(-seconds),
+                  let (lines, _) = LogTail.lines(of: file, last: 400_000) else { return false }
+            for line in lines.reversed() {
+                if Self.turn(line)?.type == "assistant" { return false }
+                guard line.range(of: Data("compact_boundary".utf8)) != nil, let mark = LogTail.json(line), mark["subtype"] as? String == "compact_boundary" else { continue }
+                let at = (mark["timestamp"] as? String).flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+                return at.map { abs($0.timeIntervalSince(time)) < seconds } ?? false
+            }
+            return false
+        }
+    }
+
     private static func turn(_ line: Data) -> (type: String, content: [String: Any], failed: Bool)? {
         guard let data = LogTail.json(line), let type = data["type"] as? String, type == "assistant" || type == "user",
               data["isSidechain"] as? Bool != true, data["isMeta"] as? Bool != true,
@@ -125,9 +147,23 @@ struct ClaudeCodeRecords: Sendable {
         return false
     }
 
-    /// From the end of what was said. Idle alone could also mean that the user stopped it.
     func ending(of session: String) -> AgentAlert.Outcome {
-        guard let file = transcript(for: session) else { return .unconfirmed }
+        let last = known.withLockUnchecked { $0[session] }
+        if let last, let now = Self.stamp(last.file), now == (last.size, last.changed) { return last.ending }
+        // The stamp comes first: what is written while reading counts as new next time.
+        guard let file = transcript(for: session), let (size, changed) = Self.stamp(file) else { return .unconfirmed }
+        let ending = ending(in: file)
+        known.withLockUnchecked { $0[session] = Known(file: file, size: size, changed: changed, ending: ending) }
+        return ending
+    }
+
+    private static func stamp(_ file: URL) -> (size: UInt64, changed: Date)? {
+        guard let now = try? FileManager.default.attributesOfItem(atPath: file.path), let size = now[.size] as? UInt64, let changed = now[.modificationDate] as? Date else { return nil }
+        return (size, changed)
+    }
+
+    /// From the end of what was said. Idle alone could also mean that the user stopped it.
+    private func ending(in file: URL) -> AgentAlert.Outcome {
         for limit in [200_000, 3_000_000] {
             guard let (lines, _) = LogTail.lines(of: file, last: limit) else { return .unconfirmed }
             for line in lines.reversed() where line.range(of: Data(#""message""#.utf8)) != nil {
@@ -172,7 +208,7 @@ final class CodexRecords: @unchecked Sendable {   // guarded by `lock`
             // Orca tells about its own, and what other programs start isn't a chat.
             guard isDesktop || (file.from.hasPrefix("codex_cli") || file.from.hasPrefix("codex-tui") || file.from.hasPrefix("codex_tui")) else { return nil }
             guard let host = isDesktop ? open.bundles.values.first(where: ChatApp.chatGPTBundles.contains) : terminal else { return nil }
-            return SeenChat(app: isDesktop ? .chatGPT : .terminal, key: file.id, agent: isDesktop ? "ChatGPT" : "Codex", place: isDesktop ? .desktop : .terminal, title: titles[file.id] ?? "", state: turn.state, host: host)
+            return SeenChat(app: isDesktop ? .chatGPT : .terminal, key: file.id, agent: isDesktop ? "ChatGPT" : "Codex", place: isDesktop ? .desktop : .terminal, title: titles[file.id] ?? "", state: turn.state, host: host, askedAt: turn.state == .needsInput(.question) ? turn.at : nil)
         })
     }
 
@@ -218,10 +254,13 @@ final class CodexRecords: @unchecked Sendable {   // guarded by `lock`
         }
     }
 
-    private static let marks = ["task_started", "task_complete", "turn_aborted"].map { Data("\"\($0)\"".utf8) }
+    private static let marks = ["task_started", "task_complete", "turn_aborted", "request_user_input", "request_user_input_async"].map { Data("\"\($0)\"".utf8) }
     static func turn(_ line: Data) -> Turn? {
-        guard marks.contains(where: { line.range(of: $0) != nil }), let d = LogTail.json(line), d["type"] as? String == "event_msg", let event = d["payload"] as? [String: Any] else { return nil }
+        guard marks.contains(where: { line.range(of: $0) != nil }), let d = LogTail.json(line), let event = d["payload"] as? [String: Any] else { return nil }
         let at = (d["timestamp"] as? String).flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) } ?? .distantPast
+        // The app's own way to ask: a card in the chat, while the turn goes on.
+        if d["type"] as? String == "response_item", event["type"] as? String == "function_call", (event["name"] as? String)?.hasPrefix("request_user_input") == true { return Turn(state: .needsInput(.question), at: at) }
+        guard d["type"] as? String == "event_msg" else { return nil }
         switch event["type"] as? String {
         case "task_started": return Turn(state: .running, at: at)
         case "task_complete": return Turn(state: .ended(event["error"] is [String: Any] ? .failed : .finished), at: at)

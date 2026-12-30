@@ -21,7 +21,7 @@ struct PhoneSettings: View {
             }
             if settings.phoneLink {
                 Section {
-                    if let problem = link.problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember) } else {
+                    if let problem = link.problem { Label(Interface.text(problem), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember) } else {
                         Toggle("Connect without Tailscale", isOn: $settings.directLink).onChange(of: settings.directLink) { Task { await link.applyDirect() } }
                         if settings.directLink { DirectRow(state: link.direct.state) }
                         // Once phones get here by themselves, Tailscale is only worth a word if it is there as well.
@@ -50,7 +50,7 @@ struct PhoneSettings: View {
             }
         }
         .onDisappear { link.phones.endCode() }
-        .confirmationDialog("Remove \(leaving?.name ?? "this phone")?", isPresented: Binding { leaving != nil } set: { if !$0 { leaving = nil } }, presenting: leaving) { phone in
+        .confirmationDialog("Remove \(leaving?.name ?? tr("this phone"))?", isPresented: Binding { leaving != nil } set: { if !$0 { leaving = nil } }, presenting: leaving) { phone in
             Button("Remove", role: .destructive) { link.remove(phone.id) }
         } message: { _ in Text("It can't use this Mac any more, and what it asked for stops. You can pair it again later.") }
     }
@@ -71,9 +71,9 @@ struct PhoneSettings: View {
             Spacer()
             if link.isReachable, session.phase == .idle, session.reply?.isEmpty == false {
                 Button("Send last reply") {
-                    handoff = link.shareLastReply(with: phone.id) ? "Reply available to " + phone.name : "Couldn’t share. Wait for the current request to finish."
+                    handoff = link.shareLastReply(with: phone.id) ? tr("Reply available to \(phone.name)") : tr("Couldn’t share. Wait for the current request to finish.")
                 }
-                    .accessibilityLabel("Send the last reply to " + phone.name)
+                    .accessibilityLabel("Send the last reply to \(phone.name)")
             }
             Button("Remove") { leaving = phone }.accessibilityLabel("Remove \(phone.name)")
         }
@@ -91,8 +91,8 @@ private struct DirectRow: View {
             case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text(detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(Interface.text(title))
+                Text(Interface.text(detail)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
         }
     }
@@ -101,7 +101,7 @@ private struct DirectRow: View {
         switch state {
         case .off, .connecting: "This Mac has to be online."
         case .ready: "Works from anywhere while this Mac is awake."
-        case .failed(let why): "\(why) Turn it off and on again."
+        case .failed(let why): "\(Interface.text(why)) \(tr("Turn it off and on again."))"
         }
     }
 }
@@ -117,11 +117,11 @@ private struct ConnectionRow: View {
                 Image(systemName: state == .ready ? "checkmark.circle.fill" : "circle.dashed").foregroundStyle(state == .ready ? .green : .secondary).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(info.title)
-                Text(info.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(Interface.text(info.title))
+                Text(Interface.text(info.detail)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
             Spacer()
-            if let (title, page) = info.next { Button(title) { NSWorkspace.shared.open(page) }.buttonStyle(.glass) }
+            if let (title, page) = info.next { Button(Interface.text(title)) { NSWorkspace.shared.open(page) }.buttonStyle(.glass) }
         }
     }
 
@@ -184,7 +184,7 @@ private struct PairingCard: View {
 
     private func start(_ text: String) -> some View {
         HStack {
-            Hint("\(text)")
+            Hint("\(Interface.text(text))")
             Button("Show a code") { phones.newCode() }.buttonStyle(.glassProminent)
         }
     }

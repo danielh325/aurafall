@@ -1,5 +1,7 @@
 package local.aurafall.phone
 
+import android.os.Build
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.animateContentSize
@@ -43,7 +45,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,6 +102,7 @@ fun Aurafall(
     ui: Ui, phone: Phone, link: String, returns: Int, onName: (Boolean) -> Unit, onLink: (String) -> Unit, onPaired: () -> Unit, onStay: (Boolean) -> Unit, onTalk: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit,
 ) {
     var showsHelp by rememberSaveable { mutableStateOf(false) }
+    var showsSettings by rememberSaveable { mutableStateOf(false) }
     var isWatching by rememberSaveable { mutableStateOf(false) }
     var showsName by rememberSaveable { mutableStateOf(false) }
     if (isWatching && ui.macName != null && link.isEmpty()) return Watching(ui, phone, onTalk) { isWatching = false }
@@ -111,7 +113,8 @@ fun Aurafall(
                     showsHelp -> Help { showsHelp = false }
                     ui.macName == null || link.isNotEmpty() -> Pair(ui, phone, link, onLink, onPaired) { showsHelp = true }
                     showsName -> NamePage(ui, phone, returns, onName) { showsName = false }
-                    else -> Talk(ui, phone, onTalk, onName = { showsName = true }, onHelp = { showsHelp = true }, onStay, onHeadset, onTurnOff, onWatch = { isWatching = true })
+                    showsSettings -> ControlsPage(ui, phone) { showsSettings = false }
+                    else -> Talk(ui, phone, onTalk, onName = { showsName = true }, onSettings = { showsSettings = true }, onHelp = { showsHelp = true }, onStay, onHeadset, onTurnOff, onWatch = { isWatching = true })
                 }
             }
         }
@@ -122,27 +125,24 @@ fun Aurafall(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onName: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
+private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onName: () -> Unit, onSettings: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
     val isLow = maxHeight < 480.dp
     Column(Modifier.fillMaxSize()) {
-        Header(ui, phone, onName, onHelp, onStay, onHeadset, onTurnOff, onWatch)
+        Header(ui, phone, onName, onSettings, onHelp, onStay, onHeadset, onTurnOff, onWatch)
         Conversation(ui, phone, Modifier.weight(1f))
         Text(LocalResources.current.let { texts -> ui.status { texts.getString(it, BuildConfig.NAME) } }, Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { if (!ui.isListening) liveRegion = LiveRegionMode.Polite },   // or TalkBack talks into the recording
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 2)
         val showsButton = !WindowInsets.isImeVisible
         val isAuto by phone.isLanguageAuto.collectAsState()
         if (showsButton && !isLow) Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-            if (isAuto) Box(Modifier.size(56.dp)) else LanguageSwitch(phone)   // as wide as Stop, which keeps the big button in the middle
+            if (!isAuto) LanguageSwitch(phone)
             TalkButton(ui, phone, 112, onTalk)
-            StopButton(ui, phone::stop)
+            if (!isAuto) Box(Modifier.size(56.dp))   // as wide as the languages, which keeps the button in the middle
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!isAuto && (!showsButton || isLow)) LanguageSwitch(phone, Modifier.padding(end = 8.dp), isFlat = true)
             TypeField(phone::type, Modifier.weight(1f))
-            if (showsButton && isLow) {
-                TalkButton(ui, phone, 64, onTalk)
-                StopButton(ui, phone::stop)
-            }
+            if (showsButton && isLow) TalkButton(ui, phone, 64, onTalk)
         }
     }
 }
@@ -190,19 +190,43 @@ private fun ChooseLanguage(phone: Phone, onDone: () -> Unit) {
     )
 }
 
+/** The language of the app: the phone's, or one of its own. What is spoken is another choice. */
 @Composable
-private fun StopButton(ui: Ui, onStop: () -> Unit) = Box(Modifier.size(56.dp)) {
-    if (ui.canStop) FilledTonalIconButton(onStop, Modifier.size(56.dp)) {
-        Icon(painterResource(R.drawable.ic_stop), stringResource(R.string.stop_everything), Modifier.size(28.dp))
-    }
+private fun ChooseAppLanguage(phone: Phone, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val chosen = remember { AppLanguage.chosen(context) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(stringResource(R.string.app_language)) },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                for (lang in listOf(null) + Lang.entries) {
+                    val isChosen = lang == chosen
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(isChosen, role = Role.RadioButton) {
+                        onDone()
+                        if (!isChosen) {
+                            phone.useLanguage(lang)
+                            if (Build.VERSION.SDK_INT < 33) (context as? Activity)?.recreate()
+                        }
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(isChosen, null)
+                        Text(lang?.ownName ?: stringResource(R.string.same_as_phone), Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                Text(stringResource(R.string.app_language_text), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+        confirmButton = { TextButton(onDone) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @Composable
-private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
+private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onSettings: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
     var showsMenu by remember { mutableStateOf(false) }
     var asksHeadset by remember { mutableStateOf(false) }
     var asksToRemove by remember { mutableStateOf(false) }
     var asksForLanguage by remember { mutableStateOf(false) }
+    var asksForAppLanguage by remember { mutableStateOf(false) }
     val listens by phone.listensForName.collectAsState()
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(36.dp))
@@ -222,6 +246,8 @@ private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onHelp: () -> Unit,
             IconButton({ showsMenu = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more)) }
             DropdownMenu(showsMenu, { showsMenu = false }) {
                 if (ui.state?.isClever == true) DropdownMenuItem({ Text(stringResource(R.string.language)) }, { showsMenu = false; asksForLanguage = true })
+                DropdownMenuItem({ Text(stringResource(R.string.app_language)) }, { showsMenu = false; asksForAppLanguage = true })
+                DropdownMenuItem({ Text(stringResource(R.string.mac_settings)) }, { showsMenu = false; onSettings() })
                 DropdownMenuItem({ Text(stringResource(R.string.help)) }, { showsMenu = false; onHelp() })
                 DropdownMenuItem({ Text(stringResource(R.string.name_title)) }, { showsMenu = false; onName() })
                 val stays = phone.staysConnected
@@ -234,6 +260,7 @@ private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onHelp: () -> Unit,
         }
     }
     if (asksForLanguage) ChooseLanguage(phone) { asksForLanguage = false }
+    if (asksForAppLanguage) ChooseAppLanguage(phone) { asksForAppLanguage = false }
     if (asksHeadset) AlertDialog(
         onDismissRequest = { asksHeadset = false },
         text = { Text(stringResource(R.string.headset_notice)) },
@@ -284,6 +311,7 @@ private fun ConfirmCard(confirm: Confirm, lang: Lang, phone: Phone) {
     Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, shape = RoundedCornerShape(28.dp)) {
         Column(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(16.dp)) {
             Text(Narrator.question(confirm, lang), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            confirm.secondsLeft?.let { Text(stringResource(R.string.goes_ahead, it), style = MaterialTheme.typography.bodyLarge) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilledTonalButton({ phone.decide(confirm, false) }, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(stringResource(R.string.no), style = MaterialTheme.typography.titleMedium) }
                 Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 56.dp), enabled = isSeen(confirm)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }
@@ -311,18 +339,19 @@ private fun Notice(text: String, onSendAgain: (() -> Unit)?) =
         }
     }
 
-/** Hold it, talk and let go; or tap it, talk, and it notices the end by itself. With "Hey Jarvis" on, a tap begins or ends the conversation instead. */
+/** The only button. Hold it, talk and let go; or tap it, talk, and it notices the end by itself. With "Hey Jarvis" on, a tap begins or ends the conversation instead.
+ * While the Mac works or speaks, a tap stops that, and holding talks. */
 @Composable
 fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifier? = null) {
     val loudness by animateFloatAsState(if (ui.isListening) 1.08f + (ui.level / 4_000).coerceIn(0.0, 1.0).toFloat() * 0.3f else 1f, label = "halo")
     val listens by phone.listensForName.collectAsState()
-    val label = stringResource(if (listens) (if (ui.isActive) R.string.end_talk else R.string.begin_talk) else if (ui.isListening) R.string.finish_talking else R.string.talk)
-    val action = stringResource(if (ui.isListening && !listens) R.string.action_send else R.string.action_talk)
+    val label = stringResource(if (ui.tapStops) R.string.stop_everything else if (listens) (if (ui.isActive) R.string.end_talk else R.string.begin_talk) else if (ui.isListening) R.string.finish_talking else R.string.talk)
+    val action = stringResource(if (ui.tapStops) R.string.stop else if (ui.isListening && !listens) R.string.action_send else R.string.action_talk)
     val ask by rememberUpdatedState(onAsk)
     Box(Modifier.size((size * 1.5f).dp), Alignment.Center) {
         if (ui.glows) Box(Modifier.size((size + 8).dp).scale(loudness).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), CircleShape))
         Box(
-            Modifier.size(size.dp).then(face ?: Modifier.clip(CircleShape).background(if (ui.glows) MaterialTheme.colorScheme.primary else Color.Gray))
+            Modifier.size(size.dp).then(face ?: Modifier.clip(CircleShape).background(if (ui.glows || ui.tapStops) MaterialTheme.colorScheme.primary else Color.Gray))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown().consume()
@@ -330,8 +359,8 @@ fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifie
                             waitForUpOrCancellation()
                             return@awaitEachGesture ask()
                         }
-                        if (phone.listensForName.value) {
-                            if (withTimeoutOrNull(HOLD_MS) { awaitRelease() } != null) return@awaitEachGesture phone.toggle()
+                        if (phone.listensForName.value || phone.ui.value.tapStops) {
+                            if (withTimeoutOrNull(HOLD_MS) { awaitRelease() } != null) return@awaitEachGesture phone.tap()
                             val hasStarted = phone.touch()
                             awaitRelease()
                             return@awaitEachGesture phone.letGo(hasStarted, wasHeld = true)
@@ -345,8 +374,8 @@ fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifie
                 .semantics { contentDescription = label; role = Role.Button; onClick(action) { ask(); true } },   // TalkBack and keyboards only click
             Alignment.Center,
         ) {
-            Icon(painterResource(if (listens) (if (ui.isActive) R.drawable.ic_off else R.drawable.ic_mic) else if (ui.isListening) R.drawable.ic_send else R.drawable.ic_mic), null,
-                Modifier.size((size * 0.4f).dp), tint = if (face != null || !ui.glows) Color.White else MaterialTheme.colorScheme.onPrimary)
+            Icon(painterResource(if (ui.tapStops) R.drawable.ic_stop else if (listens) (if (ui.isActive) R.drawable.ic_off else R.drawable.ic_mic) else if (ui.isListening) R.drawable.ic_send else R.drawable.ic_mic), null,
+                Modifier.size((size * 0.4f).dp), tint = if (face != null || !ui.glows && !ui.tapStops) Color.White else MaterialTheme.colorScheme.onPrimary)
         }
     }
 }

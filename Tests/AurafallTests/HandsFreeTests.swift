@@ -35,9 +35,33 @@ extension SharedAgentTests {
         #expect(try await wake("Bye Jarvis", certain: true) == "noName")
         #expect(try await wake("Hey Jarvis", who: .someoneElse, macHeard: true) == "notYou")
         #expect(try await wake("Hey Jarvis", who: .unsure) == "yes")
+        // A phone that says it answers does so, whatever the Mac heard, and the Mac stays quiet.
+        let before = scene.link.phoneAnswers
+        defer { scene.link.phoneAnswers = before }
+        var told = 0
+        scene.link.phoneAnswers = { told += 1 }
+        scene.link.isCalledToo = { Issue.record("nobody should wait for this"); return true }
+        #expect(try await scene.ask("POST", "/v1/called", phone.token, ["X-Answers": "1"]).json["status"] as? String == "yes" && told == 1)
+        // What it isn't sure of only counts if somebody calls it, not if they talk about it.
+        for (words, who, status) in [("Hi Jarvis", VoiceCheck.Verdict.owner, "yes"), ("Jarvis is my app", .owner, "noName"), ("I told her about Jarvis", .owner, "noName"), ("Hey Jarvis", .someoneElse, "notYou")] {
+            scene.link.words = { _, _ in (words, who) }
+            #expect(try await scene.ask("POST", "/v1/wake", phone.token, ["Content-Type": "audio/wav", "X-Nearly": "1", "X-Answers": "1"], wav).json["status"] as? String == status, "\(words)")
+        }
+        #expect(told == 2)
         #expect(try await scene.ask("POST", "/v1/wake", nil, ["Content-Type": "audio/wav"], wav).status == 401)
         #expect(try await scene.ask("POST", "/v1/wake", phone.token, ["Content-Type": "audio/wav"], Data("no".utf8)).status == 415)
         #expect(scene.requests.isEmpty)
+    }
+
+    /// The Mac was quicker, and gives the conversation up.
+    @MainActor @Test func aPhoneThatAnswersTakesOver() {
+        let voice = Voice.shared, session = Session.shared, isLocked = Voice.isScreenLocked
+        defer { Voice.isScreenLocked = isLocked; session.micOn = false; session.reply = nil }
+        Voice.isScreenLocked = { false }
+        session.reply = "It's 12 degrees."
+        session.micOn = true
+        voice.phoneAnswered()
+        #expect(!session.micOn && session.reply == "It's 12 degrees.")
     }
 
     @MainActor @Test func theMacKnowsWhetherItHeardTheNameToo() async throws {
@@ -77,9 +101,13 @@ extension SharedAgentTests {
         #expect(try await say("Hey Jarvis, write a haiku") == "write a haiku", "phones only know one name")
     }
 
-    /// Anybody near a locked phone can say "Hi Jarvis", but not yes. A no is harmless.
+    /// Anybody near a locked phone can say "Hi Jarvis", but not yes, in however many words. A no is harmless.
     @MainActor @Test func aLockedPhoneCantSayYes() async throws {
-        for (words, status, isDone) in [("yes", "locked", false), ("go ahead", "locked", false), ("no", "accepted", true)] {
+        let judge = ConfirmAnswer.judge
+        ConfirmAnswer.judge = { _, _ in .yes }
+        defer { ConfirmAnswer.judge = judge }
+        for (words, status, isDone) in [("yes", "locked", false), ("go ahead", "locked", false), ("no", "accepted", true),
+                                        ("I think that looks good to me so let's send it to him now", "accepted", true)] {
             let scene = try await PhoneScene()
             defer { scene.end() }
             let phone = try scene.pair()

@@ -62,6 +62,10 @@ class RealMacTest {
         }
         until { it.phase == "idle" }
 
+        // Whether the voice can be trained: the page of the training waits for this.
+        withTimeout(5_000) { mac.voice() }
+        assertEquals(409, assertThrows(Refused::class.java) { runBlocking { mac.readAloud("none", 0, ByteArray(64_000)) } }.status)
+
         // Typed, sent twice, done once, and answered with the Mac's own recording.
         val poem = Request.typed("Write a short poem about the rain.")
         assertEquals("Write a short poem about the rain.", ask(poem))

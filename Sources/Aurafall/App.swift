@@ -24,6 +24,11 @@ struct AurafallApp: App {
             let ok = MainActor.assumeIsolated { AppIcon.writePNG(to: url) }
             exit(ok ? 0 : 1)
         }
+        // For looking at the settings in both languages without opening the app: `--draw-settings <folder>`.
+        if let i = CommandLine.arguments.firstIndex(of: "--draw-settings"), i + 1 < CommandLine.arguments.count {
+            MainActor.assumeIsolated { Interface.drawSettings(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])) }
+            exit(0)
+        }
         signal(SIGPIPE, SIG_IGN)   // or a request sent to a Claude that has just stopped would end the app without a word; the programs it starts don't inherit this
     }
 
@@ -42,6 +47,7 @@ struct AurafallApp: App {
                 throw ToolError.failed("Missing resource \(path)")
             }
         }
+        guard Interface.translate("Quiet hours", .zh) == "安静时段", Interface.translate("Quiet hours", .en) == "Quiet hours" else { throw ToolError.failed("Missing Chinese texts") }
         let tools = Tools.definitions.compactMap { $0["name"] as? String }
         let required = ["do_steps", "ui_tree", "browser_read", "start_agents", "agent_results", "confirm_action", "annotate"]
         guard tools.count == Set(tools).count, required.allSatisfy(tools.contains),
@@ -51,7 +57,7 @@ struct AurafallApp: App {
               LiveGuide.question("/live check") == "check" else {
             throw ToolError.failed("Tool registration or local routing failed")
         }
-        print("Bundle OK. \(tools.count) tools, local command chain, live command, phone assets and four Core ML models.")
+        print("Bundle OK. \(tools.count) tools, local command chain, live command, phone assets, four Core ML models and the Chinese texts.")
     }
 
     var body: some Scene {
@@ -97,6 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkey.shared.register(AppSettings.shared.shortcut)
 
         AppSettings.shared.expectChoiceOfAI()
+        Language.standard = AppSettings.shared.ownLanguage
+        AppSettings.shared.splitConfirmations()
         Agent.shared.prewarm()
         if Self.needsSetup { showOnboarding() } else { showBarOrChoice() }
         Speaker.shared.warmUp()
@@ -105,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Voice.shared.updateStandby()
         ReactionLog.shared.applySetting()
         ChatScan.shared.applySetting()
+        UsageAlerts.shared.applySetting()
         ChineseSpeech.shared.applySetting()
         if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }
@@ -123,10 +132,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Open \(AppName.current) Bar", action: #selector(openBar), keyEquivalent: "")
-        menu.addItem(withTitle: "Stop", action: #selector(stopSession), keyEquivalent: "")
-        let left = Away.shared.timeLeft.map { " (\(AwakeTime.short($0)) left)" } ?? ""
-        menu.addItem(withTitle: "Stay awake\(left)", action: #selector(toggleAway), keyEquivalent: "").state = Away.shared.isOn ? .on : .off
+        menu.addItem(withTitle: tr("Open \(AppName.current) Bar"), action: #selector(openBar), keyEquivalent: "")
+        menu.addItem(withTitle: tr("Stop"), action: #selector(stopSession), keyEquivalent: "")
+        let left = Away.shared.timeLeft.map { tr(" (\(AwakeTime.short($0)) left)") } ?? ""
+        menu.addItem(withTitle: tr("Stay awake") + left, action: #selector(toggleAway), keyEquivalent: "").state = Away.shared.isOn ? .on : .off
         return menu
     }
 

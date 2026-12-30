@@ -19,14 +19,14 @@ object News {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
         val manager = context.getSystemService(NotificationManager::class.java)
         // Without a sound or a buzz of its own, as the app sees to that.
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.news), NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(false) })
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, context.words(R.string.news), NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(false) })
         if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         if (sees) return true
         fun build(text: String) = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_mark).setColor(context.getColor(R.color.ember))
-            .setContentTitle(context.getString(R.string.app_name)).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+            .setContentTitle(context.words(R.string.app_name)).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         manager.notify(alert.id, 2, build(alert.text).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(build(context.getString(R.string.news_locked)).build()).build())
+            .setPublicVersion(build(context.words(R.string.news_locked)).build()).build())
         return true
     }
 }

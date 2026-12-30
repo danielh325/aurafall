@@ -19,6 +19,7 @@ What it "hears" in a recording is set by the test, and so is trouble:
     curl -d 'mac'         localhost:47616/mock/wake      who answers to "Hey Jarvis" ('yes': the phone, the default; 'mac'; 'noName'; 'notYou')
     curl -d '1380-540'    localhost:47616/mock/quiet     quiet hours from 23:00 to 9:00, in minutes since midnight ('': none, the default)
     curl -d 'first'       localhost:47616/mock/voice     training the voice: the Mac doesn't know it yet ('ready': the default; 'old': a Mac without training)
+Settings come from /tmp/jarvis-pages/settings-en.json and -zh.json, which the Mac's tests write: AURAFALL_PAGES=/tmp/jarvis-pages swift test --filter thePagesFitTogether
 Words it knows: "send" asks for a yes, "send" with "soon" goes ahead by itself after 15 s if the app knows countdowns,
 "ask" asks a question, "slow" takes 8 s and says so if the app knows remarks, "silent" replies without a recording.
 In Chinese: 发, 马上, 问, 慢, 安静. It answers in the language of X-Language, English without one.
@@ -40,6 +41,7 @@ ended = set()
 recording = bytearray()
 recording_id = None
 
+chosen = {}   # settings changed on the phone
 CHINESE = {"Which Sam do you mean?": "你说的是哪个小王？", "Send this to Sam: “{}”": "发给小王：“{}”", "Should I go ahead? ": "可以继续吗？",
            "Sent.": "已发送。", "I didn't send it.": "没有发送。", "Chrome is open.": "Chrome 已打开。", "One moment.": "稍等。"}
 CANTONESE = {"Which Sam do you mean?": "你讲嘅系边个小明？", "Send this to Sam: “{}”": "发俾小明：“{}”", "Should I go ahead? ": "要唔要继续？",
@@ -166,6 +168,7 @@ class Mac(BaseHTTPRequestHandler):
         if self.path.startswith("/v1/speech/"): return self.answer(200, speech(), "audio/wav")
         if self.path == "/v1/voice" and mock["voice"] != "old":
             return self.answer(200, {"status": "ready" if mock["voice"] == "ready" else "macFirst", "isUsed": True, "mandarin": False, "isKnown": mock["voice"] == "ready" and len(read) > len(READ)})
+        if self.path == "/v1/settings": return self.settings(self.headers.get("If-None-Match"))
         if self.path == "/v1/screen": return self.screen(self.headers.get("X-Live"), self.headers.get("If-None-Match"))
         self.answer(404, {"error": "Not found."})
 
@@ -182,6 +185,29 @@ class Mac(BaseHTTPRequestHandler):
         read.append(n)
         if read == [0]: return self.answer(200, {"status": "again", "why": "words"})
         self.answer(200, {"status": "ok"} if n < 2 else {"status": "ok", "now": True, "before": False})
+
+    def pages(self):
+        lang = "zh" if self.headers.get("X-Language") == "zh" else "en"
+        with open(f"/tmp/jarvis-pages/settings-{lang}.json") as file: pages = json.load(file)
+        for page in pages["pages"]:
+            for section in page["sections"]:
+                for row in section["rows"]: row["value"] = chosen.get(row.get("key"), row.get("value"))
+        return pages | {"seq": int(time.time() * 1000), "tag": f"{lang}{len(chosen)}{hash(json.dumps(chosen))}"}
+
+    def settings(self, tag):
+        until = time.time() + 10
+        while time.time() < until and not self.is_down():
+            pages = self.pages()
+            if pages["tag"] != tag: return self.answer(200, pages)
+            time.sleep(0.3)
+        self.answer(204)
+
+    def change_setting(self, asked):
+        """Keeps values, and says yes to everything else."""
+        if "set" in asked:
+            chosen.update(asked["set"])
+            return self.answer(200, {"status": "ok", "message": None, "page": self.pages()})
+        self.answer(200, {"status": "ok", "message": "Saved.", "page": self.pages()})
 
     def screen(self, view, tag):
         if mock["screen"] == "ended": ended.add(view); mock["screen"] = "moving"
@@ -264,6 +290,7 @@ class Mac(BaseHTTPRequestHandler):
             return self.answer(200, {"status": mock["wake"]})
         if self.path.startswith("/v1/voice/"): return self.train(body) if mock["voice"] != "old" else self.answer(404, {"error": "Not found."})
         self.note(body.decode())
+        if self.path == "/v1/settings/change": return self.change_setting(json.loads(body))
         if self.path == "/v1/confirm":
             asked = json.loads(body)
             if not state["confirm"] or state["confirm"]["id"] != asked["id"]: return self.answer(409, {"error": "That is no longer waiting."})

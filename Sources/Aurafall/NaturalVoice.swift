@@ -130,9 +130,10 @@ final class NaturalVoice: ObservableObject {
         let change = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in signal.finish() }
         defer { NotificationCenter.default.removeObserver(change) }
         try engine.start()
-        defer { player.stop(); engine.stop() }
+        defer { player.stop(); engine.stop(); if Self.playing === player { Self.playing = nil } }
         Self.tellTalkOver(what: engine)
         player.play()
+        Self.playing = player
         let heard = Heard(), counting = Task { await heard.follow(events) { engine.isRunning } }
         defer { counting.cancel() }
 
@@ -156,7 +157,7 @@ final class NaturalVoice: ObservableObject {
         guard heard.count < scheduled else { return nil }
         heard.total = scheduled
         // macOS's sound service can get stuck, and until the end nobody would be listened to.
-        let limit = Task { try await Task.sleep(for: .seconds(seconds + 10)); signal.finish() }
+        let limit = Task { try await Task.sleep(for: .seconds(seconds + 20)); signal.finish() }   // it may be paused meanwhile
         defer { limit.cancel() }
         await withTaskCancellationHandler { await counting.value } onCancel: { signal.finish() }
         try Task.checkCancellation()
@@ -164,6 +165,15 @@ final class NaturalVoice: ObservableObject {
         guard !engine.isRunning else { throw ToolError.failed("nothing was played") }
         return heard.count
     }
+
+    private static weak var playing: AVAudioPlayerNode?
+    /// Silent at once, in the middle of a word. False if nothing is playing.
+    static func pause() -> Bool {
+        guard let playing, playing.isPlaying else { return false }
+        playing.pause()
+        return true
+    }
+    static func goOn() { if let playing, playing.engine?.isRunning == true { playing.play() } }
 
     /// Whoever listens has to tell this from the user's words.
     private static func tellTalkOver(what engine: AVAudioEngine) {

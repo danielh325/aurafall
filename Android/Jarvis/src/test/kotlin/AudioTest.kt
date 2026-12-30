@@ -45,6 +45,19 @@ class AudioTest {
         assertEquals(Verdict.FINISHED, listen(20.0 to 600, 900.0 to 900, 20.0 to 630, 900.0 to 900).first)
     }
 
+    @Test fun `waits longer while a sentence isn't whole, and no longer than that`() {
+        fun ends(patience: Int): Int {
+            val end = EndOfSpeech(20.0, warmUp = 0).apply { this.patience = patience }
+            repeat(30) { assertEquals(Verdict.LISTENING, end.hear(900.0)) }
+            var quiet = 0
+            while (end.hear(20.0) == Verdict.LISTENING) quiet += FRAME_MS
+            return quiet + FRAME_MS
+        }
+        assertEquals(600, ends(EndOfSpeech.PAUSE_MS))
+        assertEquals(1_020, ends(EndOfSpeech.UNSURE_MS))
+        assertEquals(2_010, ends(EndOfSpeech.THINKS_MS))
+    }
+
     @Test fun `works on a noisy street and when talking at once`() {
         assertEquals(Verdict.FINISHED, listen(250.0 to 900, 2500.0 to 900, 250.0 to 90, 2500.0 to 1500, 250.0 to 3000).first)
         assertEquals(Verdict.FINISHED, listen(*sentence, 20.0 to 3000).first)

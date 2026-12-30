@@ -22,6 +22,7 @@ struct SettingsView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .frame(width: 680, height: 480)
+        .inOwnLanguage()
         .containerBackground(.thinMaterial, for: .window)
     }
 }
@@ -31,13 +32,14 @@ struct GeneralSettings: View {
 
     var body: some View {
         Form {
+            InterfaceSettings()
             Section {
                 Picker("Shortcut", selection: $settings.shortcutRaw) {
                     ForEach(ShortcutPreset.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 }
                 .onChange(of: settings.shortcutRaw) { _, _ in Hotkey.shared.register(settings.shortcut) }
                 if settings.shortcut.isTaken {
-                    Text("macOS uses \(settings.shortcut.rawValue) as well, so it may not open \(AppName.current).\(ShortcutPreset.free.map { " \($0.rawValue) is free." } ?? "")").font(.caption).foregroundStyle(.secondary)
+                    Text("macOS uses \(settings.shortcut.rawValue) as well, so it may not open \(AppName.current).\(ShortcutPreset.free.map { tr(" \($0.rawValue) is free.") } ?? "")").font(.caption).foregroundStyle(.secondary)
                 }
                 LoginItem()
             }
@@ -45,13 +47,13 @@ struct GeneralSettings: View {
                 if settings.mustChooseAI { Button("Choose your AI…") { AIChoice.shared.show() } } else { ServiceSettings() }
                 if settings.provider == .claude, !settings.mustChooseAI {
                     Picker("Model", selection: $settings.speedTierRaw) {
-                        ForEach(SpeedTier.allCases) { Text("\($0.rawValue) (\($0.model))").tag($0.rawValue) }
+                        ForEach(SpeedTier.allCases) { Text("\(Interface.text($0.rawValue)) (\($0.model))").tag($0.rawValue) }
                     }
                 }
             }
             Section("Control") {
                 Picker("Action speed", selection: $settings.actionSpeedRaw) {
-                    ForEach(ActionSpeed.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                    ForEach(ActionSpeed.allCases) { Text(Interface.text($0.rawValue)).tag($0.rawValue) }
                 }
                 .pickerStyle(.segmented)
                 LabeledContent("Mouse speed") {
@@ -77,6 +79,7 @@ struct GeneralSettings: View {
             SpeechSettings()
             LiveGuideSettings()
             ChatScanSettings()
+            QuietHoursSettings()
             Section {
                 TextEditor(text: $settings.customInstructions).font(.system(size: 12)).scrollContentBackground(.hidden).frame(height: 64).accessibilityLabel("Custom instructions")
             } header: { Text("Custom instructions") } footer: { Hint("Like “Use Google Docs instead of Word.” Counts from the next session on.") }
@@ -117,7 +120,7 @@ struct ServiceSettings: View {
     var body: some View {
         if hasPicker {
             Picker("Service", selection: $settings.providerRaw) {
-                ForEach(Provider.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                ForEach(Provider.allCases) { Text(Interface.text($0.rawValue)).tag($0.rawValue) }
             }
             .onChange(of: settings.providerRaw) { refresh(); Agent.shared.restartWhenIdle() }
             .onAppear(perform: refresh)
@@ -150,14 +153,14 @@ struct ServiceSettings: View {
                 }
             }
             if let page = settings.provider.preset.flatMap({ URL(string: $0.keyPage) }) { Link("Get a key", destination: page).font(.caption) }
-            if let problem { Text(problem).font(.caption).foregroundStyle(.red) } else { note }
+            if let problem { Text(Interface.text(problem)).font(.caption).foregroundStyle(.red) } else { note }
         }
     }
 
     private var note: Hint {
         guard let service = settings.service else { return Hint("Needs a model that sees pictures.", more: "The address has to be an Anthropic-compatible HTTPS base URL without credentials, query or fragment. HTTP works on this Mac.") }
         if service.isLocal { return Hint("Pictures of your screen go to \(service.model) on this Mac.") }
-        let passesOn = settings.provider == .openRouter ? " passes them on to the maker of the model and" : ""
+        let passesOn = settings.provider == .openRouter ? tr(" passes them on to the maker of the model and") : ""
         return Hint("Your requests and pictures of your screen go to \(service.url.host() ?? ""), which\(passesOn) bills you.", more: "Claude doesn't bill you for these. The key is kept in your Keychain.")
     }
 
@@ -175,7 +178,7 @@ struct ServiceSettings: View {
     }
 
     private func showKeyError(_ error: Error) {
-        problem = "Couldn't save the key: \((error as? ToolError)?.message ?? error.localizedDescription)"
+        problem = tr("Couldn't save the key: \((error as? ToolError)?.message ?? error.localizedDescription)")
     }
 
     private var canSave: Bool {
@@ -201,12 +204,14 @@ struct ChatScanSettings: View {
                 .onChange(of: settings.watchChats) { ChatScan.shared.applySetting() }
             if settings.watchChats {
                 ForEach(ChatApp.allCases) { app in
-                    Toggle(app.name, isOn: Binding { settings.watchedChatApps.contains(app) } set: { on in
+                    Toggle(Interface.text(app.name), isOn: Binding { settings.watchedChatApps.contains(app) } set: { on in
                         if on { settings.watchedChatApps.insert(app) } else { settings.watchedChatApps.remove(app) }
                         ChatScan.shared.applySetting()
                     })
                 }
             }
+            Toggle("Tell me when my ChatGPT or Claude usage has reset", isOn: $settings.usageAlerts)
+                .onChange(of: settings.usageAlerts) { UsageAlerts.shared.applySetting() }
         } header: { Text("Chat alerts") } footer: {
             Hint("Also for chats you started yourself, not only those \(AppName.current) sent.",
                  more: "It checks supported apps without switching windows, with a five-second pause between scans. It can tell you when an agent asks a question or needs approval, including in the chat you have open. Completion alerts are quiet for the chat you are looking at. If you are away, your phone tells you.\n\nJarvis checks titles, status, and where available the end of a recent reply on this Mac. It sends only the short alert to your phone. In ChatGPT it can follow the open chat and longer work.")
@@ -230,7 +235,7 @@ struct SpeechSettings: View {
             }
             .disabled(!settings.speakReplies)
             Picker("Mandarin voice", selection: $settings.mandarinVoiceID) {
-                ForEach(NaturalVoice.mandarinVoices, id: \.id) { Text("\($0.name) (natural)").tag($0.id == NaturalVoice.mandarinVoices[0].id ? "" : $0.id) }
+                ForEach(NaturalVoice.mandarinVoices, id: \.id) { Text("\(Interface.text($0.name)) (natural)").tag($0.id == NaturalVoice.mandarinVoices[0].id ? "" : $0.id) }
                 Divider()
                 ForEach(mandarin, id: \.identifier) { Text(ChineseVoice.label($0)).tag($0.identifier) }
             }
@@ -282,7 +287,7 @@ struct AppearanceSettings: View {
     }
 
     private func row(_ title: String, _ value: Binding<String>) -> some View {
-        LabeledContent(title) {
+        LabeledContent(Interface.text(title)) {
             HStack(spacing: 6) {
                 ForEach(Self.swatches, id: \.self) { s in
                     Button { value.wrappedValue = s } label: {
@@ -292,7 +297,7 @@ struct AppearanceSettings: View {
                             .frame(width: 20, height: 20)
                     }
                     .buttonStyle(.plain)
-                    .help(s.isEmpty ? "Glass (default)" : s)
+                    .help(s.isEmpty ? tr("Glass (default)") : Interface.text(s))
                 }
             }
         }
@@ -309,7 +314,7 @@ struct UsageView: View {
                 LabeledContent("Equivalent API cost", value: settings.usageWeekCost.formatted(.currency(code: "USD")))
             } header: { Text("This week") } footer: {
                 if settings.provider == .claude { Hint("Counts toward your Claude plan. Type /usage in Claude Code to see what's left.") } else {
-                    Hint("Claude only. What \(settings.provider == .other ? "your AI service" : settings.provider.rawValue) charges is on its website.")
+                    Hint("Claude only. What \(settings.provider == .other ? tr("your AI service") : settings.provider.rawValue) charges is on its website.")
                 }
             }
         }
@@ -342,8 +347,8 @@ struct PermissionsView: View {
             Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
                 .font(.title2).foregroundStyle(granted ? .green : .secondary)
             VStack(alignment: .leading) {
-                Text(title).font(.headline)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text(Interface.text(title)).font(.headline)
+                Text(Interface.text(detail)).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if !granted, let request {

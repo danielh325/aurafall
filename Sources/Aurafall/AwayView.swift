@@ -21,7 +21,7 @@ private struct Countdown: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
-            Text(away.timeLeft.map { "\(AwakeTime.clock($0)) left" } ?? "No time limit").monospacedDigit()
+            Text(away.timeLeft.map { tr("\(AwakeTime.clock($0)) left") } ?? tr("No time limit")).monospacedDigit()
         }
     }
 }
@@ -40,7 +40,7 @@ struct StayAwakeSettings: View {
             Section {
                 Group {
                     Picker("For", selection: Binding(get: { isCustom || !Self.times.contains(settings.awakeMinutes) ? -1 : settings.awakeMinutes }, set: { choose($0) })) {
-                        ForEach(Self.times, id: \.self) { Text($0 == 0 ? "No limit" : StayAwakeRequest.spoken($0, inChinese: false)).tag($0) }
+                        ForEach(Self.times, id: \.self) { Text($0 == 0 ? tr("No limit") : Interface.time($0)).tag($0) }
                         Text("Custom").tag(-1)
                     }
                     if isCustom || !Self.times.contains(settings.awakeMinutes) {
@@ -72,9 +72,9 @@ struct StayAwakeSettings: View {
                     }
                 }
                 .controlSize(.large)
-                if let problem, !away.isOn { Text(problem).font(.caption).foregroundStyle(.red) }
+                if let problem, !away.isOn { Text(Interface.text(problem)).font(.caption).foregroundStyle(.red) }
                 if let ended = away.ended, !away.isOn {
-                    Hint("Last ended \(ended.at.formatted(date: .abbreviated, time: .shortened)) because \(ended.why.text).")
+                    Hint("Last ended \(ended.at.formatted(date: .abbreviated, time: .shortened)) because \(Interface.text(ended.why.text)).")
                 }
             } footer: {
                 Hint("Your Mac and its screen stay on, so it doesn't lock by itself.",
@@ -124,14 +124,14 @@ struct AwayCheckView: View {
             Text("The lid is closed. Open it after about 30 seconds.")
         case .done(let lines):
             ForEach(lines, id: \.text) { line in
-                Label { Text(line.text) } icon: {
+                Label { Text(Interface.text(line.text)) } icon: {
                     Image(systemName: line.good ? "checkmark.circle.fill" : "xmark.circle.fill").foregroundStyle(line.good ? .green : .red)
                         .accessibilityLabel(line.good ? "Good" : "Problem")
                 }
             }
             button("Try again")
         case .failed(let why):
-            Text(why)
+            Text(Interface.text(why))
             button("Try again")
         case .ready:
             HStack {
@@ -159,14 +159,14 @@ struct LoginItem: View {
                 Button("Open") { SMAppService.openSystemSettingsLoginItems() }
             }
         }
-        if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+        if let problem { Text(Interface.text(problem)).font(.caption).foregroundStyle(.red) }
     }
 
     private func set(_ on: Bool) {
         do {
             try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
             problem = nil
-        } catch { problem = "macOS didn't change it: \(error.localizedDescription)" }
+        } catch { problem = tr("macOS didn't change it: \(error.localizedDescription)") }
         status = SMAppService.mainApp.status
     }
 }
@@ -189,7 +189,7 @@ struct AwaySign: View {
             .modifier(AwayChip())
         } else if let ended = away.ended, ended != seen, ended.why.isNews {
             HStack(spacing: 6) {
-                Text("Stay awake ended at \(ended.at.formatted(date: .omitted, time: .shortened)) because \(ended.why.text).\(ended.locked ? " Your Mac was locked then, so \(AppName.current) couldn't use your apps." : "")")
+                Text("Stay awake ended at \(ended.at.formatted(date: .omitted, time: .shortened)) because \(Interface.text(ended.why.text)).\(ended.locked ? tr(" Your Mac was locked then, so \(AppName.current) couldn't use your apps.") : "")")
                 Button { seen = ended } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }.help("Clear").accessibilityLabel("Clear")
             }
             .modifier(AwayChip())

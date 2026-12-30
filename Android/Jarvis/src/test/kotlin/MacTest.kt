@@ -46,6 +46,7 @@ class MacTest {
         }
         assertEquals(Call.MAC, mac.called())
         assertEquals("0", requests.single().requestHeaders.getFirst("Content-Length"))
+        assertEquals("1", requests.single().requestHeaders.getFirst("X-Answers"))
         val live = LiveAudio(this, mac, Request.AUTO)
         val end = EndOfSpeech(20.0, warmUp = 0)
         val frame = ByteArray(FRAME_SAMPLES * 2)
@@ -69,6 +70,24 @@ class MacTest {
         assertTrue(requests.drop(1).all { it.requestHeaders.getFirst("X-Request-ID") == request.id })
     }
 
+    @Test fun `reads aloud for the Mac`() = runBlocking {
+        serve {
+            when (it.requestURI.path) {
+                "/v1/voice" -> it.answer(200, """{"status":"ready","isUsed":true,"mandarin":true,"isKnown":false}""")
+                "/v1/voice/begin" -> it.answer(200, """{"status":"ready","id":"t1","lessons":1,"sentences":[{"text":"Go back.","size":"short"},{"text":"Zoom in.","size":"short"}]}""")
+                "/v1/voice/learn" -> it.answer(200, """{"status":"again","which":[0]}""")
+                else -> if (it.requestHeaders.getFirst("X-Index") == "0") it.answer(200, """{"status":"again","why":"words"}""") else it.answer(200, """{"status":"ok","now":true,"before":false}""")
+            }
+        }
+        assertEquals(VoiceState(isReady = true, isUsed = true, mandarin = true, isKnown = false), mac.voice())
+        val all = mac.beginVoice(mandarin = true)!!
+        assertEquals(VoiceLessons("t1", listOf("Go back.", "Zoom in."), 1), all)
+        assertEquals("words", mac.readAloud(all.id, 0, ByteArray(100)).why)
+        assertEquals(ReadAloud(null, now = true, before = false), mac.readAloud(all.id, 1, ByteArray(100)))
+        assertEquals(VoiceLearned(listOf(0), false), mac.learnVoice(all.id))
+        assertTrue(requests.drop(2).all { it.requestHeaders.getFirst("X-Training") == "t1" })
+    }
+
     @Test fun `tries again with the same id until the Mac answers`() = runBlocking {
         serve { if (requests.size < 3) it.close() else it.answer(200, """{"status":"accepted","heard":"open chrome"}""") }
         val request = Request.typed("open chrome")
@@ -79,6 +98,51 @@ class MacTest {
         assertEquals("Bearer secret", headers.getFirst("Authorization"))
         assertEquals("1", headers.getFirst("X-Aurafall"))
         assertNull(headers.getFirst("Origin"))
+    }
+
+    @Test fun `lets the Mac listen again to what may have been the name`() = runBlocking {
+        serve { it.answer(200, """{"status":"yes"}""") }
+        assertEquals("yes", mac.isName(ByteArray(64_000)))
+        val asked = requests.single()
+        assertEquals("/v1/wake", asked.requestURI.path)
+        assertEquals(listOf("1", "1", "audio/wav", "64044"), listOf("X-Nearly", "X-Answers", "Content-Type", "Content-Length").map { asked.requestHeaders.getFirst(it) })
+    }
+
+    @Test fun `asks whose words it hears over a reply`() = runBlocking {
+        serve { it.answer(200, """{"theirs":true}""") }
+        assertEquals(true, mac.isTheirs("s1", ByteArray(3_200), isSure = true, isNamed = false, lang = Request.AUTO))
+        val asked = requests.single()
+        assertEquals("/v1/overheard", asked.requestURI.path)
+        assertEquals(listOf("s1", "1", "0", "audio/x-jarvis-pcm", "3200"), listOf("X-Speech", "X-Sure", "X-Named", "Content-Type", "Content-Length").map { asked.requestHeaders.getFirst(it) })
+    }
+
+    /** Speaks, pauses and returns how long the pause may last once the Mac has had its say. */
+    private suspend fun kotlinx.coroutines.CoroutineScope.patience(answer: (HttpExchange) -> Unit): Int {
+        serve { if (it.requestURI.path == "/v1/audio") it.sendResponseHeaders(204, -1) else answer(it) }
+        val live = LiveAudio(this, mac, Request.AUTO)
+        val end = EndOfSpeech(20.0, warmUp = 0)
+        val frame = ByteArray(FRAME_SAMPLES * 2)
+        repeat(10) { end.hear(800.0); live.write(frame, end) }
+        delay(100)
+        assertEquals(EndOfSpeech.UNSURE_MS, live.patience)   // nobody knows yet
+        repeat(8) { end.hear(20.0); live.write(frame, end); delay(10) }
+        withTimeout(3000) { while (synchronized(requests) { requests.none { it.requestURI.path == "/v1/audio/whole" } }) delay(10) }
+        delay(150)
+        val asked = requests.last { it.requestURI.path == "/v1/audio/whole" }.requestHeaders
+        assertEquals("${(10 + 6) * frame.size}", asked.getFirst("X-Offset"))
+        val patience = live.patience
+        // They go on, so what was judged is over.
+        repeat(3) { end.hear(800.0); live.write(frame, end) }
+        if (mac.judges) assertEquals(EndOfSpeech.UNSURE_MS, live.patience)
+        live.close()
+        return patience
+    }
+    @Test fun `a whole sentence ends soon`() = runBlocking { assertEquals(EndOfSpeech.PAUSE_MS, patience { it.answer(200, """{"whole":true}""") }) }
+    @Test fun `an unfinished one gets more time`() = runBlocking { assertEquals(EndOfSpeech.THINKS_MS, patience { it.answer(200, """{"whole":false}""") }) }
+    @Test fun `without an answer it waits a little longer, to be safe`() = runBlocking { assertEquals(EndOfSpeech.UNSURE_MS, patience { it.answer(503, """{"error":"Not ready"}""") }) }
+    @Test fun `an older Mac is as quick as before`() = runBlocking {
+        assertEquals(EndOfSpeech.PAUSE_MS, patience { it.answer(404, """{"error":"There is nothing here."}""") })
+        assertEquals(false, mac.judges)
     }
 
     @Test fun `says which language it is in, and the same again when tried again`() = runBlocking {

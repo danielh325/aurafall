@@ -233,8 +233,8 @@ extension SharedAgentTests {
     /// The phone needs nothing new: it sends the words, and the Mac asks. A yes from a locked phone doesn't count.
     @MainActor @Test func aPhoneStartsAShortcutButNotWhileLocked() async throws {
         let scene = try await PhoneScene(), scheduler = TaskScheduler.shared, store = TaskShortcuts.shared, hands = scheduler.hands
-        AppSettings.shared.confirmLevels[.shortcuts] = .ask
-        defer { AppSettings.shared.confirmLevels = [:]; scheduler.hands = hands; scheduler.tasks.forEach { scheduler.remove($0.id) }; store.replace(with: []); scene.end() }
+        AppSettings.shared.farConfirmLevels[.shortcuts] = .ask   // on a phone that one counts, not the Mac's
+        defer { AppSettings.shared.farConfirmLevels = [:]; scheduler.hands = hands; scheduler.tasks.forEach { scheduler.remove($0.id) }; store.replace(with: []); scene.end() }
         (scheduler.hands.holdAwake, scheduler.hands.ticks) = ({ _ in }, false)
         PhoneLink.confirmSeconds = 20
         let phone = try scene.pair()
@@ -282,8 +282,8 @@ extension SharedAgentTests {
         clear()
 
         // Whatever is chosen, what comes through a locked phone waits for its owner.
-        (AppSettings.shared.confirmLevels, AppSettings.shared.confirmsAway) = ([.sending: .never], false)
-        defer { (AppSettings.shared.confirmLevels, AppSettings.shared.confirmsAway) = ([:], true) }
+        (AppSettings.shared.confirmLevels, AppSettings.shared.farConfirmLevels) = ([.sending: .never], [.sending: .never])
+        defer { (AppSettings.shared.confirmLevels, AppSettings.shared.farConfirmLevels) = ([:], [:]) }
         for isLocked in [false, true] {
             _ = try await scene.ask("POST", "/v1/say", phone.token, ["X-Request-ID": UUID().uuidString, "X-Locked": isLocked ? "1" : ""], try JSONSerialization.data(withJSONObject: ["text": "tell Sam I'm late"]))
             let answer = Task { await session.confirm("Send “I'm late” to Sam", kinds: [.sending], seconds: 0.1) }

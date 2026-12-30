@@ -271,6 +271,20 @@ private func folder() throws -> URL {
         #expect(read()["term"]?.state == .ended(outcome), "\(outcome)")
     }
     #expect(records.ending(of: "nobody") == .unconfirmed)
+
+    // Read again only once the file has changed.
+    let file = home.appendingPathComponent("projects/b/term.jsonl"), day = Date(timeIntervalSince1970: 1_798_397_583)
+    func write(_ line: String, at date: Date) throws { try say("term", [line]); try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path) }
+    let asLong = answer.replacingOccurrences(of: "end_turn", with: "max_tokens").replacingOccurrences(of: "Done.", with: "Don")
+    #expect(asLong.utf8.count == answer.utf8.count)
+    try write(answer, at: day)
+    #expect(records.ending(of: "term") == .finished)
+    try write(asLong, at: day)
+    #expect(records.ending(of: "term") == .finished)
+    try write(asLong, at: day + 1)
+    #expect(records.ending(of: "term") == .failed)
+    try FileManager.default.moveItem(at: file, to: home.appendingPathComponent("projects/a/term.jsonl"))
+    #expect(records.ending(of: "term") == .failed)
     guard case .closed = ClaudeCodeRecords(home: home.appendingPathComponent("none")).read(open) else { Issue.record("Claude Code isn't there"); return }
 }
 
@@ -325,6 +339,40 @@ private func folder() throws -> URL {
     guard case .chats(let none) = CodexRecords(home: old).read(open), none.isEmpty else { Issue.record("an old turn counted"); return }
 }
 
+@Test func makingAChatShorterIsNoAnswer() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), folder = home.appendingPathComponent("projects/one")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let now = Date(), records = ClaudeCodeRecords(home: home), stamp = now.addingTimeInterval(-2).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    let answer = #"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Built."}]}}"#
+    let compact = #"{"type":"system","subtype":"compact_boundary","timestamp":"\#(stamp)"}"#, summary = #"{"type":"user","message":{"content":"This session is being continued"}}"#
+    func write(_ lines: String...) throws { try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: folder.appendingPathComponent("a.jsonl")) }
+    try write(answer, compact, summary)
+    #expect(records.wasCompacted(near: now) && !records.wasCompacted(near: now.addingTimeInterval(60)) && !records.wasCompacted(near: now.addingTimeInterval(-60)))
+    try write(answer, compact, summary, answer)   // it became too long in the middle of the work, and then it answered
+    #expect(!records.wasCompacted(near: now))
+    try write(answer)
+    #expect(!records.wasCompacted(near: now))
+}
+
+@Test func chatGPTsOwnQuestionsAreNoticed() {
+    func line(_ json: String) -> CodexRecords.Turn? { CodexRecords.turn(Data(json.utf8)) }
+    let asked = line(#"{"timestamp":"2026-12-29T00:28:08.123Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"Can you attach it?\"}]}"}}"#)
+    #expect(asked?.state == .needsInput(.question) && asked?.at != .distantPast)
+    #expect(line(#"{"timestamp":"2026-12-29T00:28:08.123Z","type":"event_msg","payload":{"type":"task_started"}}"#)?.state == .running)
+    // Somebody only wrote about it.
+    #expect(line(#"{"timestamp":"2026-12-29T00:28:08Z","type":"response_item","payload":{"type":"message","name":"x","content":"\"request_user_input_async\""}}"#) == nil)
+
+    var ledger = ChatLedger()
+    func look(_ state: SeenChat.State, _ asked: Double? = nil) -> [AgentAlert.Outcome] {
+        ledger.take(.chats([SeenChat(app: .chatGPT, key: "1", agent: "ChatGPT", place: .desktop, title: "Avatar", state: state, askedAt: asked.map(Date.init(timeIntervalSince1970:)))])).map(\.outcome)
+    }
+    #expect(look(.running).isEmpty)
+    #expect(look(.needsInput(.question), 10) == [.needsInput(.question)] && look(.needsInput(.question), 10).isEmpty)
+    #expect(look(.needsInput(.question), 20) == [.needsInput(.question)])   // it went on, and asks something else
+    #expect(look(.ended(.finished)) == [.finished])
+}
+
 @Test func programsAreTracedToTheirApp() {
     let tree = ProcessTree.now(), me = ProcessInfo.processInfo.processIdentifier
     #expect(tree.line(of: me).first == me && tree.line(of: me).count > 1 && tree.names[me]?.isEmpty == false)
@@ -353,7 +401,12 @@ extension SharedAgentTests {
             scan.hands.announce = { [unowned self] in told.append(($0.text, $1)) }
         }
         func end() { (settings.watchChats, settings.watchedChatApps) = before }
-        func see(_ source: ChatScan.Source, _ chats: SeenChat...) async { readings[source] = .chats(chats); await scan.step(); now += 10 }
+        /// With the second look that a finished chat waits for.
+        func see(_ source: ChatScan.Source, _ chats: SeenChat...) async {
+            await look(source, chats)
+            if chats.contains(where: { $0.state == .ended(.finished) }) { await look(source, chats) }
+        }
+        func look(_ source: ChatScan.Source, _ chats: [SeenChat]) async { readings[source] = .chats(chats); await scan.step(); now += 5 }
     }
 
     @MainActor @Test func allSwitchesAreOffAtFirst() async {
@@ -392,6 +445,26 @@ extension SharedAgentTests {
         await scene.see(.claudeCode, chat("旅行计划", .ended(.cancelled), key: "1", app: .terminal))
         #expect(scene.told.last?.text.contains("被停止") == true)
         #expect(scene.told.allSatisfy { $0.text.utf16.count <= AgentAlert.longest })
+    }
+
+    @MainActor @Test func aChatThatGoesOnByItselfHasNotFinished() async {
+        let scene = Scene(), running = chat("Rome", .running), over = chat("Rome", .ended(.finished))
+        defer { scene.end() }
+        // A message that waited in line, or a job in the background, starts it again.
+        for state in [running, over, running, running, over, running] { await scene.look(.orca, [state].map { var chat = $0; chat.app = .orca; return chat }) }
+        #expect(scene.told.isEmpty)
+        var last = over
+        last.app = .orca
+        await scene.look(.orca, [last])
+        #expect(scene.told.isEmpty)
+        await scene.look(.orca, [last])
+        #expect(scene.told.count == 1)
+        await scene.look(.orca, [last])
+        #expect(scene.told.count == 1)
+        // A question or a failure doesn't wait.
+        await scene.look(.claudeWindow, [running])
+        await scene.look(.claudeWindow, [chat("Rome", .ended(.failed))])
+        #expect(scene.told.count == 2)
     }
 
     @MainActor @Test func asksOnScreenAndRoutesLaterAlertsToThePhone() async {

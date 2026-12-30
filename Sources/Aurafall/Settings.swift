@@ -25,7 +25,9 @@ enum SpeedTier: String, CaseIterable, Identifiable {
 extension UserDefaults {
     /// Everything the app remembers. Each test run has its own: those running at the same time would change each other's.
     static let app = Bundle.main.bundleIdentifier != nil ? standard
-        : UserDefaults(suiteName: NSTemporaryDirectory() + "aurafall-\(UUID())")!   // process numbers come round again, and with them the settings of an old run
+        : UserDefaults(suiteName: (onGitHub ? "" : NSTemporaryDirectory()) + "aurafall-\(UUID())")!   // process numbers come round again, and with them the settings of an old run
+    /// On GitHub's Macs a store in the temporary folder stops taking new values after about four minutes. One with a plain name doesn't, but leaves a file in Preferences.
+    private static let onGitHub = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] != nil
 }
 
 @MainActor
@@ -43,7 +45,6 @@ final class AppSettings: ObservableObject {
     @AppStorage("customInstructions", store: .app) var customInstructions = ""
     @AppStorage("confirmSeconds", store: .app) var confirmSeconds: Double = 10
     static let confirmRange = 2.0...15
-    @AppStorage("confirmsAway", store: .app) var confirmsAway = true           // on a phone or with nobody at the Mac, a countdown waits for a yes instead
     @AppStorage("replyBackground", store: .app) var replyBackgroundHex = ""      // empty = glass
     @AppStorage("replyText", store: .app) var replyTextHex = ""                  // empty = primary
     @AppStorage("voiceAutoSend", store: .app) var voiceAutoSend = true
@@ -59,7 +60,18 @@ final class AppSettings: ObservableObject {
     @AppStorage("speechSpeed", store: .app) var speechSpeed = 1.0                 // see `Tempo`
     @AppStorage("phoneLink", store: .app) var phoneLink = false                   // lets paired phones control this Mac
     @AppStorage("directLink", store: .app) var directLink = false                 // phones reach this Mac without Tailscale
+    @AppStorage("speaksMandarin", store: .app) private var speaksMandarin = false
+    /// What the user has said, or else whether this Mac is to understand Mandarin. Then some of the sentences to read aloud are in Mandarin.
+    var readsMandarin: Bool { get { UserDefaults.app.object(forKey: "speaksMandarin") == nil ? understandChinese : speaksMandarin } set { speaksMandarin = newValue } }
+    @AppStorage("readSentences", store: .app) private var readSentencesList = ""
+    /// Those that were read aloud lately, so that the next round has others.
+    var readSentences: [String] { get { readSentencesList.split(separator: "\n").map(String.init) } set { readSentencesList = newValue.joined(separator: "\n") } }
     @AppStorage("understandChinese", store: .app) var understandChinese = false   // speech from phones set to Chinese
+    @AppStorage("usageAlerts", store: .app) var usageAlerts = false               // tell when a used-up plan starts afresh, see `UsageAlerts`
+    @AppStorage("interfaceLanguage", store: .app) var interfaceLanguage = ""     // empty = the one of this Mac, see `Interface`
+    @AppStorage("quietHours", store: .app) var quietHours = false                 // no sound by itself between these two, in minutes since midnight
+    @AppStorage("quietFrom", store: .app) var quietFrom = 23 * 60
+    @AppStorage("quietTo", store: .app) var quietTo = 9 * 60
     @AppStorage("watchChats", store: .app) var watchChats = false                 // tell when any AI chat on this Mac has finished, see `ChatScan`
     @AppStorage("watchedChatApps", store: .app) private var watchedChatAppsRaw = ""
     var watchedChatApps: Set<ChatApp> {

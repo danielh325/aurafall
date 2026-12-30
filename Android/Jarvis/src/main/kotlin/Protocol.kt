@@ -4,7 +4,21 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** Something Aurafall won't do without a yes. */
-data class Confirm(val id: String, val what: String)
+data class Confirm(val id: String, val what: String, /** It goes ahead by itself after these, unless the user says no. Null if it waits for a yes. */ val secondsLeft: Int? = null)
+
+/** The hours in which nothing makes a sound by itself, and answers are quiet, in minutes since midnight. From 23:00 to 9:00 goes over midnight; the same twice is never. */
+data class Quiet(val from: Int, val to: Int) {
+    fun contains(minute: Int) = if (from <= to) minute in from until to else minute >= from || minute < to
+    /** By the phone's own clock, so it is quiet too when it can't reach the Mac. */
+    val isNow get() = java.time.LocalTime.now().let { contains(it.hour * 60 + it.minute) }
+
+    companion object {
+        fun of(from: Int, to: Int) = if (from in 0 until 1440 && to in 0 until 1440) Quiet(from, to) else null
+    }
+}
+
+/** Said while the reply is still to come, such as "Just one moment." It is no answer. */
+data class Aside(val id: String, val text: String, val speech: String?, val lang: Lang)
 
 data class AgentAlert(val id: String, val text: String, val lang: Lang)
 
@@ -26,6 +40,11 @@ data class MacState(
     val agentAlertsReady: Boolean = false,
     /** When the Mac last heard what this phone had sent, so that it goes on listening instead. */
     val macListens: Long? = null,
+    val aside: Aside? = null,
+    /** Null if the user wants no quiet hours, or the Mac doesn't know them. */
+    val quiet: Quiet? = null,
+    /** What it says comes from a task scheduled earlier, and nobody has just asked for it. */
+    val isUnasked: Boolean = false,
 ) {
     val isWorking get() = phase in setOf("thinking", "acting", "asking", "confirming", "paused")
     /** The Mac has gone on listening itself. The first state after connecting says nothing about that: it may be from an hour ago. */
@@ -45,7 +64,7 @@ data class MacState(
                 reply = text("reply"),
                 question = text("question"),
                 confirm = optJSONObject("confirm")?.let { c ->
-                    c.text("id")?.takeIf(ID::matches)?.let { Confirm(it, c.text("what") ?: if (lang.isChinese) "继续" else "Continue") }
+                    c.text("id")?.takeIf(ID::matches)?.let { Confirm(it, c.text("what") ?: if (lang.isChinese) "继续" else "Continue", c.optInt("secondsLeft", -1).takeIf { left -> left >= 0 }) }
                 },
                 speech = text("speech")?.takeIf(ID::matches),
                 lang = lang,
@@ -61,6 +80,12 @@ data class MacState(
                     }
                 }.orEmpty(),
                 agentAlertsReady = optBoolean("agentAlertsReady"),
+                aside = optJSONObject("aside")?.let { a ->
+                    val id = a.text("id")?.takeIf(ID::matches) ?: return@let null
+                    Aside(id, a.text("text") ?: return@let null, a.text("speech")?.takeIf(ID::matches), Lang.of(a.text("lang")))
+                },
+                isUnasked = optBoolean("unasked"),
+                quiet = optJSONObject("quiet")?.let { Quiet.of(it.optInt("from", -1), it.optInt("to", -1)) },
                 macListens = optLong("macListens").takeIf { it > 0 },
             )
         }
@@ -68,7 +93,40 @@ data class MacState(
 }
 
 /** The Mac's answer to a request: `accepted`, `stopped`, `nothing` or `notYou`, `bye`, and `mac` if the Mac heard it too and was quicker. */
-data class Answer(val status: String, val heard: String?)
+data class Answer(val status: String, val heard: String?, /** For the diary: how much it sounded like the user. */ val detail: String = "") {
+    companion object {
+        fun parse(json: JSONObject) = Answer(json.getString("status"), json.text("heard"), listOfNotNull(
+            json.text("like")?.let { "voice $it %, needs ${json.optInt("needed")} %" },
+            if (json.optBoolean("other")) "more like another saved voice" else null,
+            if (json.optBoolean("leftOut")) "part left out as another voice" else null).joinToString(", "))
+    }
+}
+
+/** What the Mac knows about the user's voice. */
+data class VoiceState(/** It was recorded at the Mac, which comes first. */ val isReady: Boolean, /** The Mac goes by voices at all. */ val isUsed: Boolean, val mandarin: Boolean, val isKnown: Boolean) {
+    companion object { fun parse(json: JSONObject) = VoiceState(json.getString("status") == "ready", json.optBoolean("isUsed"), json.optBoolean("mandarin"), json.optBoolean("isKnown")) }
+}
+
+/** The sentences to read; those from [lessons] on are to try it out. */
+data class VoiceLessons(val id: String, val sentences: List<String>, val lessons: Int) {
+    companion object {
+        fun parse(json: JSONObject): VoiceLessons? = if (json.getString("status") != "ready") null else json.getJSONArray("sentences").let { all ->
+            VoiceLessons(json.getString("id"), List(all.length()) { all.getJSONObject(it).getString("text") }, json.getInt("lessons"))
+        }
+    }
+}
+
+/** What came of one sentence. [why] if it has to be read again: `quiet` or `words`. In the test: whether the voice was recognized, [now] and [before] this training. */
+data class ReadAloud(val why: String?, val now: Boolean, val before: Boolean) {
+    companion object { fun parse(json: JSONObject) = ReadAloud(if (json.getString("status") == "ok") null else json.text("why") ?: "quiet", json.optBoolean("now"), json.optBoolean("before")) }
+}
+
+/** Whether it has learned the voice; else which sentences to read [again]. [isDifferent]: it may be somebody else. */
+data class VoiceLearned(val again: List<Int>, val isDifferent: Boolean) {
+    companion object {
+        fun parse(json: JSONObject) = VoiceLearned(json.optJSONArray("which")?.let { which -> List(which.length(), which::getInt) }.orEmpty(), json.getString("status") == "different")
+    }
+}
 
 fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).trim().ifEmpty { null }
 

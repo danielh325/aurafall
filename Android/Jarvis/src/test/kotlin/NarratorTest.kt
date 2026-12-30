@@ -115,4 +115,29 @@ class NarratorTest {
         val narrator = narrator().apply { sent() }
         assertEquals(Line("Claude isn't signed in."), narrator.next(MacState(6, "error", label = "Claude isn't signed in.")))
     }
+
+    @Test fun `a countdown is silent and buzzes once`() {
+        val narrator = narrator().apply { sent() }
+        fun counting(seq: Long, left: Int?) = MacState(seq, "confirming", heard = "tell Sam", confirm = Confirm("c1", "Send it", left))
+        assertNull(narrator.next(counting(6, 10)))
+        assertTrue(narrator.beginsCountdown(counting(6, 10)))
+        assertNull(narrator.next(counting(7, 9)))
+        assertFalse(narrator.beginsCountdown(counting(7, 9)))
+        assertTrue(narrator.waiting)
+        assertFalse(narrator.beginsCountdown(MacState(8, "confirming", confirm = Confirm("c2", "Buy it"))))
+        assertEquals(Line("Buy it? Say yes or no."), narrator.next(MacState(8, "confirming", heard = "tell Sam", confirm = Confirm("c2", "Buy it"))))
+    }
+
+    @Test fun `what is said meanwhile isn't the reply`() {
+        val narrator = narrator().apply { sent() }
+        val aside = Aside("a1", "Just one moment.", "s1", Lang.EN)
+        val working = MacState(6, "thinking", heard = "make a haiku", aside = aside)
+        assertNull(narrator.next(working))
+        assertEquals(Line("Just one moment.", "s1"), narrator.meanwhile(working))
+        assertNull(narrator.meanwhile(working.copy(seq = 7)))   // once
+        assertTrue(narrator.waiting)
+        assertEquals(Line("Here it is.", "s2"), narrator.next(MacState(8, "idle", heard = "make a haiku", reply = "Here it is.", speech = "s2")))
+        assertFalse(narrator.waiting)
+        assertNull(narrator.meanwhile(MacState(9, "thinking", aside = aside.copy(id = "a2"))))   // nobody is waiting here
+    }
 }

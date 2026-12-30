@@ -282,6 +282,7 @@ final class OwnWords {
         let isFirst = !isCut
         async let all = isFirst ? try await hear(said) : nil
         let own = await pick(from: said)
+        VoiceCheck.phone?.leftOut = isCut
         if isCut || own.shares.count > 1, !own.shares.isEmpty { return (try await own.words(by: hear), own.who) }
         return (isFirst ? try await all : try await hear(said), own.who)
     }

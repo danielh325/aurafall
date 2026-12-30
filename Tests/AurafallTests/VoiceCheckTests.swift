@@ -124,10 +124,10 @@ extension SharedAgentTests {
         for who in [VoiceCheck.Verdict.someoneElse, .someoneElse, .unsure, .someoneElse] { check.turnedAway(who) }   // others can talk as much as they like
         #expect(session.reply == answer)
         check.turnedAway(.unsure)
-        #expect(session.reply == answer && session.notice != nil)
-        for _ in 0..<2 {   // it may have been the owner, who tries again
+        #expect(session.reply == answer && session.notice == VoiceCheck.unsure)
+        for _ in 0..<2 {   // it may have been the owner, who tries again: a hint, but never a reply, which would be read out
             check.turnedAway(.unsure)
-            #expect(session.reply == VoiceCheck.unsure + "\n\n" + answer)
+            #expect(session.reply == answer && session.notice == VoiceCheck.stillUnsure)
         }
     }
 
@@ -403,6 +403,8 @@ extension SharedAgentTests {
 
         // The bar is there without listening. "Bye Jarvis" puts it away all the same, but not on a locked Mac or when a stranger says it.
         for (speaker, isLocked, stays) in [(owner, true, true), (others[0], false, true), (owner, false, false)] {
+            voice.stop()   // or a late look at the owner's goodbye would close it in the next one's turn
+            voice.waitForName()
             (session.phase, session.isOpen) = (.idle, true)
             _ = try await say([("Bye Jarvis", silence: 1.2)], by: speaker, isLocked: isLocked)
             #expect(await AppControl.waitUntil(stays ? 0 : 5) { session.isOpen == stays && !session.micOn }, "\(speaker), locked: \(isLocked)")

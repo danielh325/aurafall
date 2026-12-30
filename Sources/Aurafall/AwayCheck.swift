@@ -102,33 +102,33 @@ final class AwayCheck: ObservableObject {
     }
 
     static func report(_ f: Findings) -> [Line] {
-        func seconds(_ t: TimeInterval) -> String { t < 10 ? String(format: "%.1f seconds", t) : "\(Int(t.rounded())) seconds" }
+        func seconds(_ t: TimeInterval) -> String { t < 10 ? tr("\(String(format: "%.1f", t)) seconds") : tr("\(String(Int(t.rounded()))) seconds") }
         guard f.closedFor >= shortest else {
-            return [Line(good: false, text: "The lid was only closed for \(seconds(f.closedFor)). Try again and leave it closed for 30.")] + [lock(f, seconds)]
+            return [Line(good: false, text: tr("The lid was only closed for \(seconds(f.closedFor)). Try again and leave it closed for 30."))] + [lock(f, seconds)]
         }
         let awake = f.slept < 1
-            ? Line(good: true, text: "Your Mac stayed awake for all \(seconds(f.closedFor)) with the lid closed.")
-            : Line(good: false, text: "Your Mac slept for \(seconds(f.slept)) of the \(seconds(f.closedFor)), so \(AppName.current) couldn't work then.")
-        guard let during = f.during else { return [awake, Line(good: false, text: "It ended too soon to see whether screenshots work."), lock(f, seconds)] }
+            ? Line(good: true, text: tr("Your Mac stayed awake for all \(seconds(f.closedFor)) with the lid closed."))
+            : Line(good: false, text: tr("Your Mac slept for \(seconds(f.slept)) of the \(seconds(f.closedFor)), so \(AppName.current) couldn't work then."))
+        guard let during = f.during else { return [awake, Line(good: false, text: tr("It ended too soon to see whether screenshots work.")), lock(f, seconds)] }
         let screen = switch during.screen {
-        case .builtIn: Line(good: true, text: "The built-in screen stayed available.")
-        case .standIn: Line(good: true, text: "The built-in screen went away, and a stand-in screen took its place.")
-        case .none: Line(good: false, text: "There was no screen with the lid closed, so \(AppName.current) can't click or see anything then.")
+        case .builtIn: Line(good: true, text: tr("The built-in screen stayed available."))
+        case .standIn: Line(good: true, text: tr("The built-in screen went away, and a stand-in screen took its place."))
+        case .none: Line(good: false, text: tr("There was no screen with the lid closed, so \(AppName.current) can't click or see anything then."))
         }
         let seen = during.look.isBlank
-            ? Line(good: false, text: "Screenshots came out empty, so \(AppName.current) can't see your apps with the lid closed.")
-            : Line(good: true, text: "Screenshots worked" + (f.before.map { $0.size == during.look.size } ?? true ? "." : ", in a different size than with the lid open."))
+            ? Line(good: false, text: tr("Screenshots came out empty, so \(AppName.current) can't see your apps with the lid closed."))
+            : Line(good: true, text: f.before.map { $0.size == during.look.size } ?? true ? tr("Screenshots worked.") : tr("Screenshots worked, in a different size than with the lid open."))
         return [awake, screen, seen, lock(f, seconds)]
     }
 
     private static func lock(_ f: Findings, _ seconds: (TimeInterval) -> String) -> Line {
-        guard let after = f.lockedAfter else { return Line(good: false, text: "Your Mac didn't lock. Don't keep it running with the lid closed.") }
+        guard let after = f.lockedAfter else { return Line(good: false, text: tr("Your Mac didn't lock. Don't keep it running with the lid closed.")) }
         let why = switch f.ending {
-        case .opened: "you opened the lid"
-        case .turnedOff, nil: "the test ended"
-        case let ending?: "it noticed that \(ending.text)"
+        case .opened: tr("you opened the lid")
+        case .turnedOff, nil: tr("the test ended")
+        case let ending?: tr("it noticed that \(Interface.text(ending.text))")
         }
-        return Line(good: after < 5, text: "Your Mac was locked \(seconds(after)) after \(why).")
+        return Line(good: after < 5, text: tr("Your Mac was locked \(seconds(after)) after \(why)."))
     }
 
     // MARK: The real Mac

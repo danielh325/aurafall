@@ -70,7 +70,7 @@ final class OverlayController {
             w.backgroundColor = .clear
             w.hasShadow = false
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            w.contentView = NSHostingView(rootView: OverlayView(screenRect: place.whole).environmentObject(Session.shared).environmentObject(AppSettings.shared))
+            w.contentView = NSHostingView(rootView: OverlayView(screenRect: place.whole).environmentObject(Session.shared).environmentObject(AppSettings.shared).inOwnLanguage())
             w.setFrame(screen.frame, display: false)
             return w
         }

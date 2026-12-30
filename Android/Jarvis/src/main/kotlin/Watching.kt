@@ -176,30 +176,38 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showsControls || !hasPicture) RoundGlass(glass, 48, R.drawable.ic_back, stringResource(R.string.back), onBack)
             }
-            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                 // A question that waits for a yes is always there, whatever is hidden.
                 ui.state?.confirm?.let { Question(glass, it, ui.state.lang, phone) }
-                if (showsControls || ui.isListening) Controls(glass, ui, phone, onTalk)
+                if (showsControls || ui.isListening) Controls(glass, ui, phone, onTalk, Modifier.align(Alignment.End))
             }
         }
     }
 }
 
+/** Small and in the corner, as what the Mac shows in the middle matters more. */
 @Composable
-private fun Controls(glass: Glass, ui: Ui, phone: Phone, onTalk: () -> Unit) {
+private fun Controls(glass: Glass, ui: Ui, phone: Phone, onTalk: () -> Unit, modifier: Modifier) = Row(modifier.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     val spoken by phone.language.collectAsState()
+    val isAuto by phone.isLanguageAuto.collectAsState()
     val texts = LocalResources.current
-    Text(ui.notice ?: ui.status { texts.getString(it, BuildConfig.NAME) }, Modifier.widthIn(max = 420.dp).padding(horizontal = 16.dp).glass(glass, RoundedCornerShape(18.dp)).padding(14.dp, 7.dp),
-        color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        val choose = stringResource(R.string.language) + ": " + stringResource(spoken.title)
-        val isAuto by phone.isLanguageAuto.collectAsState()
-        if (isAuto) Box(Modifier.size(52.dp)) else Box(Modifier.size(52.dp).glass(glass, CircleShape).clickable(role = Role.Button) { phone.speak(spoken.next) }.semantics { contentDescription = choose }, Alignment.Center) {
-            Text(spoken.short, Modifier.clearAndSetSemantics {}, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = MaterialTheme.typography.titleMedium)
-        }
-        TalkButton(ui, phone, 76, onTalk, face = Modifier.glass(glass, CircleShape, color = if (ui.glows) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Gray))
-        Box(Modifier.size(52.dp)) { if (ui.canStop) RoundGlass(glass, 52, R.drawable.ic_stop, stringResource(R.string.stop_everything), phone::stop) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(ui.notice) {   // read by then
+        notice = ui.notice
+        delay(NOTICE_MS)
+        notice = null
     }
+    // While it works the text would cover what it does, and the button shows that already.
+    val text = notice ?: if (!ui.isConnected || ui.isRetrying) ui.status { texts.getString(it, BuildConfig.NAME) } else ""
+    if (text.isNotEmpty()) Text(text, Modifier.weight(1f, fill = false).widthIn(max = 300.dp).glass(glass, RoundedCornerShape(16.dp)).padding(12.dp, 6.dp),
+        color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+    if (!isAuto) {
+        val choose = stringResource(R.string.language) + ": " + stringResource(spoken.title)
+        Box(Modifier.padding(start = 8.dp).size(40.dp).glass(glass, CircleShape).clickable(role = Role.Button) { phone.speak(spoken.next) }.semantics { contentDescription = choose }, Alignment.Center) {
+            Text(spoken.short, Modifier.clearAndSetSemantics {}, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+    TalkButton(ui, phone, 40, onTalk, face = Modifier.glass(glass, CircleShape, color = if (ui.glows || ui.tapStops) MaterialTheme.colorScheme.primary else Color.Gray))
 }
 
 /** What waits for a yes. Its buttons are solid, as they have to be read on anything. */
@@ -208,6 +216,7 @@ private fun Question(glass: Glass, confirm: Confirm, lang: Lang, phone: Phone) =
     Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = 16.dp).glass(glass, RoundedCornerShape(28.dp), tint = 0.55f).padding(20.dp), Arrangement.spacedBy(16.dp),
 ) {
     Text(Narrator.question(confirm, lang), Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    confirm.secondsLeft?.let { Text(stringResource(R.string.goes_ahead, it), color = Color.White, style = MaterialTheme.typography.bodyLarge) }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button({ phone.decide(confirm, false) }, Modifier.weight(1f).heightIn(min = 54.dp), colors = ButtonDefaults.buttonColors(Color(0xFFF3E7E1), Color(0xFF241A16))) { Text(stringResource(R.string.no), style = MaterialTheme.typography.titleMedium) }
         Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 54.dp), enabled = isSeen(confirm)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }
@@ -290,3 +299,4 @@ private fun KeepPrivate(isOver: Boolean) {
 }
 
 private const val UNTOUCHED_MS = 600_000L
+private const val NOTICE_MS = 7_000L

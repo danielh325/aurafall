@@ -27,8 +27,8 @@ final class Agent {
     always in the pixel space of the latest screenshot.
 
     How to work:
-    - Act immediately. The user's message usually comes with a screenshot of the screen as they asked; use it \
-    and don't call screenshot first unless it is missing. Take the fewest actions needed. \
+    - Act immediately. The user's message usually comes with a screenshot \
+    or structured text and controls. Use those directly. Ask for a screenshot only when you need visual information or coordinates. Take the fewest actions needed. \
     Action tools return a fresh screenshot and the front window's elements; use those instead of calling screenshot or ui_tree again.
     - Requests are often dictated: expect filler words, misheard names and half sentences. Take the most likely meaning from \
     the screen, the open windows and the last request, and act on it; ask only if a wrong guess would do harm. \
@@ -52,7 +52,8 @@ final class Agent {
     Escape interrupts it, /clear starts afresh. Its permission questions are the user's to answer: press return only if they said yes
       Slack: cmd+k, type_text the channel or person, press_keys return, type_text the message; then confirm_action with the step press_keys return
       write something: open_app, press_keys cmd+n, type_text with ALL the text including line breaks
-      fill a form: click the first field, ONE type_text with a tab between all the entries, lists and dates too, then click the checkboxes
+      fill fields in any app: use ui_set_value for named editable fields, batching the steps. On websites use browser_fill with supplied controls, \
+    or end navigation with browser_form to get them. When unavailable click the first field, ONE type_text with a tab between all the entries, lists and dates too, then click the checkboxes
       gather facts: browser_navigate, browser_read, browser_navigate, browser_read (look:false; the text comes back)
       go on with what a step brings up, without looking, when the user names it or you know its words: click Export, press_when_shown "PDF", press_when_shown "Save"
       go through pages, however long each takes: click Next, press_when_shown "Next", press_when_shown "Next", press_when_shown "Finish"
@@ -90,7 +91,8 @@ final class Agent {
     Say it is done only if the latest result shows it; if something is still wrong, fix it or say so.
     - When they ask where something is, how to do something here, what something on the screen is or what is wrong, show them: \
     annotate it with done true, so your answer sits right next to it. Don't click it for them. Several places at once: one annotate \
-    for each in a do_steps with look false, and the short version as say.
+    for each in a do_steps with look false, and the short version as say. "What went wrong?" or "why did it fail?" is such a question too: \
+    annotate the line with the error, with its cause and the fix as the text, instead of only saying it.
     - If the user tells you not to respond, or that they are talking to someone else, your whole reply must be … and nothing else: it is neither shown nor read aloud. \
     Do the same for what they then say to others, until they ask you for something again.
     - If you need information only the user has (e.g. what an email should say), call ask_user.
@@ -152,11 +154,55 @@ final class Agent {
         Self.record("User: \(text)")
     }
 
+    private var browserForm: (Browser, BrowserForm)?
+
+    func inspectForm() throws -> ToolResult {
+        browserForm = nil
+        guard turnActive, let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+              let result = browserContext(request, front: front, inspect: true) else {
+            throw ToolError.failed("No single editable form available. Use ui_tree or a screenshot and ordinary controls.")
+        }
+        return result
+    }
+
+    private func browserContext(_ text: String, front: String?, inspect: Bool = false) -> ToolResult? {
+        guard Self.sharesScreen, Tools.standIn == nil, !TaskScheduler.shared.isActing,
+              !ComputerControl.shared.humanIsActive, let front, let browser = Browser(rawValue: front) else { return nil }
+        if !inspect, TaskContext.readsPage(text),
+           let page = try? BrowserControl.run(BrowserScript.readPage(browser), browser: browser),
+           let result = TaskContext.page(page) { return result }
+        guard inspect || BrowserForm.requested(text),
+              let raw = try? BrowserControl.run(BrowserScript.runJS(browser, BrowserForm.capture(text, openTab: !inspect)), browser: browser),
+              let form = try? JSONDecoder().decode(BrowserForm.self, from: Data(raw.utf8)) else { return nil }
+        browserForm = (browser, form)
+        return form.context
+    }
+
+    func fillForm(_ args: [String: Any]) async throws -> ToolResult {
+        guard let (browser, form) = browserForm, !TaskScheduler.shared.isActing,
+              NSWorkspace.shared.frontmostApplication?.bundleIdentifier == browser.rawValue,
+              let values = args["values"] as? [String] else {
+            throw ToolError.failed("No matching foreground form. Look again and use the usual controls.")
+        }
+        browserForm = nil
+        let script = try form.apply(values, save: args["save"] as? Bool == true)
+        let result = try BrowserControl.run(BrowserScript.runJS(browser, script), browser: browser)
+        switch result {
+        case "filled": return try await Tools.actionResult("Verified the fields.", verified: true)
+        case "pressed": return try await Tools.actionResult("Verified the fields and pressed Save draft.", verified: true)
+        default: throw ToolError.failed("Could not verify the form. Inspect the page for partial changes before continuing with ordinary controls.")
+        }
+    }
+
+    /// For tests: what goes along with a request.
+    var onNote: ((String?) -> Void)?
+
     private func deliver(_ text: String, _ note: String?, _ length: ReplyLength.Choice?) {
+        onNote?(note)
         dropCheck()
         turnStart = Date()
         requestFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        (request, callsInTurn, routine, given, isFinished, wasConfirmed) = (text, 0, nil, nil, false, false)
+        (request, callsInTurn, hasActed, routine, given, isFinished, wasConfirmed) = (text, 0, false, nil, nil, false, false)
         Tools.lastTyped?.isLeft = true   // from now on it only counts if its window is in front
         // Mid-turn, a new capture could remap the coordinates Claude is already using, so only look when idle.
         let look = !turnActive
@@ -171,14 +217,18 @@ final class Agent {
         let own = Self.openings(in: text, isSeen: early != nil), first = own + opened.filter { !own.contains($0) }, before = glance
         glance = nil
         let inChinese = early == nil ? PhoneLink.shared.language.noteForClaude : nil   // a head start is always from the Mac's microphone
-        let screenTask: Task<ToolResult?, Never>? = !look ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen() } : Task {
+        browserForm = nil
+        let context = look && early == nil && first.isEmpty ? browserContext(text, front: requestFront) : nil
+        if context != nil, let before { Task { _ = await before.value; Tools.lastImageHash = nil } }   // Claude never saw it, so the next look can't be "unchanged"
+        let screenTask: Task<ToolResult?, Never>? = !look || context != nil ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen(text) } : Task {
             // Better a picture of the app Aurafall is opening than of the one being left, if it's there soon.
             if await before?.value != nil { Tools.lastImageHash = nil }
             await AppControl.waitUntil(Self.openingWait) { self.opening?.isOver != false }
-            return await Self.currentScreen()
+            return await Self.currentScreen(text)
         }
         Task {
-            let screen = await screenTask?.value
+            let captured = await screenTask?.value
+            let screen = context ?? captured
             guard let target, id == turn else {   // stopped while capturing, so Claude never sees this image
                 Tools.lastImageHash = nil
                 return
@@ -238,6 +288,8 @@ final class Agent {
     /// Things Claude may do during that check without it meaning that something went wrong.
     private static let checks: Set<String> = ["remember", "screenshot", "wait", "ui_tree", "browser_read", "browser_tabs", "list_windows"]
     private var request = "", callsInTurn = 0
+    /// Claude has begun to do something for the current request, and not only looked.
+    private(set) var hasActed = false
     private var routine: Routine?
     private var requestFront: String?
 
@@ -567,11 +619,11 @@ final class Agent {
 
     static var sharesScreen = true   // tests turn this off
     /// What the user is looking at as they ask; sending it along saves Claude a round trip to look.
-    private static func currentScreen() async -> ToolResult? {
+    private static func currentScreen(_ request: String = "") async -> ToolResult? {
         guard sharesScreen else { return nil }
         if Tools.standIn != nil { return try? await Tools.screenshotResult("Current screen.") }
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
-        do { return try await Tools.screenshotResult("Current screen, frontmost app: \(front). \(AppControl.describe(AppControl.allWindows()))", skipIfUnchanged: true) } catch {
+        do { return try await Tools.screenshotResult("Current screen, frontmost app: \(front). \(AppControl.describe(AppControl.allWindows()))", skipIfUnchanged: true, request: request) } catch {
             NSLog("Aurafall: sending the request without a screenshot: \(error)")
             return nil
         }
@@ -680,6 +732,7 @@ final class Agent {
 
     /// A fresh Claude has no turn under way and has seen no screenshots.
     private func forgetTurn() {
+        browserForm = nil
         early?.calls.forEach { $0.go.resume(returning: false) }
         early = nil
         (told, given, isFinished) = (nil, nil, false)
@@ -704,7 +757,7 @@ final class Agent {
 
     private var launchedConfig = ""
     private var currentConfig: String {
-        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.providerRaw, AppSettings.shared.serviceAddress, AppSettings.shared.serviceModel, AppSettings.shared.openRouterModel, AppSettings.shared.customInstructions, AppSettings.shared.memory, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
+        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.providerRaw, AppSettings.shared.serviceAddress, AppSettings.shared.serviceModel, AppSettings.shared.openRouterModel, AppSettings.shared.customInstructions, AppSettings.shared.memory, AppSettings.shared.ownLanguage.rawValue, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
     }
 
     /// For what Claude writes down itself: it knows that already, so it needn't start again because of it.
@@ -731,6 +784,7 @@ final class Agent {
         do_steps returns a new frame. Batch only predictable steps. When they finish the task, give your short reply as say.
         Retain needed values across views. Ask before unsafe actions.
         """ : AppName.put(in: Self.systemPrompt)
+        if !guest { prompt += "\n\nReply in the language of the user's latest request. If that isn't clear, such as for a name or a number alone, use \(settings.ownLanguage.isChinese ? "standard Mandarin in Simplified Chinese" : "English")." }
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
         }
@@ -902,11 +956,14 @@ final class Agent {
                     session.log("→ \(short)")
                     if short != "remember", short != ReactionLog.toolName { callsInTurn += 1 }
                     let steps = ((block["input"] as? [String: Any])?["steps"] as? [[String: Any]] ?? []).map(Tools.step)
-                    if told != nil, !Self.checks.isSuperset(of: short == "do_steps" ? steps.map { $0["tool"] as? String ?? "" } : [short]) { told = nil; session.phase = .thinking }   // Claude is putting something right
+                    let isOnlyLook = Self.checks.isSuperset(of: short == "do_steps" ? steps.map { $0["tool"] as? String ?? "" } : [short])
+                    if !isOnlyLook, short != ReactionLog.toolName { hasActed = true }
+                    if told != nil, !isOnlyLook { told = nil; session.phase = .thinking }   // Claude is putting something right
                     if session.phase == .thinking { session.phase = .acting(Self.label(for: short)) }
                 }
             }
         case "result":
+            browserForm = nil
             if joinedTurn { session.phoneWorkMayGoOn = Date() + Self.nextTurnWait }
             (turnActive, joinedTurn, isReplying) = (false, false, false)
             headStart = nil
@@ -937,6 +994,8 @@ final class Agent {
                 Speaker.shared.say(session.reply)
             }
             recycleIfLarge()
+        case "rate_limit_event" where AppSettings.shared.provider == .claude:
+            UsageAlerts.readings(e, at: Date()).forEach(UsageAlerts.shared.saw)
         case "system" where e["subtype"] as? String == "api_retry":
             if told == nil, turnActive { session.phase = Self.reconnecting }
         default:

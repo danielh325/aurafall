@@ -229,10 +229,10 @@ struct Answer {
         return Data(("\(method) \(path) HTTP/1.1\r\n" + all.map { "\($0): \($1)\r\n" }.joined() + "\r\n").utf8) + body
     }
 
-    func ask(_ method: String, _ path: String, _ token: String? = nil, _ headers: [String: String] = [:], _ body: Data = Data()) async throws -> Answer {
+    func ask(_ method: String, _ path: String, _ token: String? = nil, _ headers: [String: String] = [:], _ body: Data = Data(), for seconds: Double = 5) async throws -> Answer {
         let client = try client()
         client.send(bytes(method, path, token, headers, body))
-        return await client.answer()
+        return await client.answer(for: seconds)
     }
 
     func say(_ text: String, _ token: String, id: UUID = UUID()) async throws -> Answer {
@@ -588,11 +588,14 @@ extension SharedAgentTests {
     @MainActor @Test func aStrangersVoiceCanOnlyStop() async throws {
         let scene = try await PhoneScene()
         defer { scene.end() }
-        let token = try scene.pair().token, sound = Wave.encode([Float](repeating: 0.1, count: 1600), rate: 16_000)
+        let token = try scene.pair().token, sound = Wave.encode([Float](repeating: 0.1, count: 1600), rate: 16_000), report = scene.link.report
+        defer { scene.link.report = report }
+        scene.link.report = { _ in (0.312, 0.37, false) }
         for (said, who, status) in [("send it to everyone", VoiceCheck.Verdict.someoneElse, "notYou"), ("send it", .unsure, "notYou"), ("stop", .someoneElse, "stopped"), ("make a haiku", .owner, "accepted")] {
             (scene.link.hear, scene.link.words) = ({ _ in said }, { (try await $1($0), who) })
             let answer = try await scene.ask("POST", "/v1/say", token, ["X-Request-ID": UUID().uuidString, "Content-Type": "audio/wav"], sound)
             #expect(answer.json["status"] as? String == status, "\(said)")
+            #expect((answer.json["like"] as? Int, answer.json["needed"] as? Int) == (status == "notYou" ? (31, 37) : (nil, nil)), "\(said)")   // for the list on the phone
         }
         #expect(scene.requests == ["You: make a haiku"])
     }

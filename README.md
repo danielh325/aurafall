@@ -10,7 +10,7 @@
 <a href="docs/guide.md#safety-and-privacy"><img alt="Guide: Safety and privacy" src="https://img.shields.io/badge/Guide-Safety%20and%20privacy-555555?style=flat-square"></a>
 <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-6A1B9A?style=flat-square"></a>
 
-<img src="Assets/design.svg" alt="The Aurafall bar when ready, working, and checking with you" width="100%">
+<img src="Assets/design.svg" alt="The Aurafall bar when ready, listening, working, and opened while it listens" width="100%">
 
 <sub>Illustration of the interface</sub>
 

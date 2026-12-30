@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import Aurafall
@@ -245,6 +246,40 @@ extension SharedAgentTests {
     @MainActor @Test(.enabled(if: !ChineseVoice.voices().isEmpty)) func theMacsChineseVoiceSpeaks() async throws {
         let read = try #require(ChineseVoice.reader()), samples = try await read("已经在 Safari 里打开了。要我告诉小王吗？")
         #expect(samples.count > ChineseVoice.rate && samples.contains { abs($0) > 0.1 })
+    }
+
+    @MainActor @Test(.enabled(if: !ChineseVoice.voices().isEmpty)) func aNewMandarinVoiceIsUsedWithoutARestart() {
+        let settings = AppSettings.shared, before = settings.mandarinVoiceID
+        defer { settings.mandarinVoiceID = before; ChineseVoice.known = nil }
+        settings.mandarinVoiceID = ""
+        _ = ChineseVoice.macVoice
+        ChineseVoice.known = []   // as if there was none when it first looked
+        #expect(ChineseVoice.macVoice == nil)
+        NotificationCenter.default.post(name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
+        #expect(ChineseVoice.macVoice == ChineseVoice.voices()[0])
+    }
+
+    /// They share one speech engine, so a line must not cut off, or end up in, another.
+    @MainActor @Test(.enabled(if: !ChineseVoice.voices().isEmpty)) func mandarinLinesDontMixUp() async throws {
+        let read = try #require(ChineseVoice.reader()), short = "好的。", long = "我给小王回了消息，把会议改到了三点半，还订了一张去上海的火车票。"
+        let one = Task { try await read(long) }
+        #expect(await AppControl.waitUntil(5) { ChineseVoice.line != nil })
+        let second = try await read(short), first = try await one.value   // the second while the engine is busy
+        #expect(first.count > second.count * 2, "\(first.count) and \(second.count)")
+
+        let givenUp = Task { try await read(long) }
+        try await Task.sleep(for: .milliseconds(5))
+        givenUp.cancel()
+        let after = try await read(short)
+        #expect(abs(after.count - second.count) < ChineseVoice.rate / 2, "\(after.count) and \(second.count)")
+
+        let deadline = ContinuousClock.now + .seconds(20)
+        while ChineseVoice.line != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(ChineseVoice.line == nil)   // free again, also after a line nobody waited for
+        for _ in 1...2 {
+            let again = try await read(long)
+            #expect(abs(again.count - first.count) < ChineseVoice.rate / 2, "\(again.count) and \(first.count)")
+        }
     }
 }
 

@@ -336,7 +336,7 @@ final class AwayCovers {
         w.isOpaque = false   // needed for the cover above to let anything through; on its own it doesn't
         w.hasShadow = false
         w.ignoresMouseEvents = cover == .black   // Aurafall goes on clicking underneath
-        w.contentView = cover == .help ? NSHostingView(rootView: AwayStuckView()) : NSView()
+        w.contentView = cover == .help ? NSHostingView(rootView: AwayStuckView().inOwnLanguage()) : NSView()
         w.setFrame(screen.frame, display: true)
         return w
     }

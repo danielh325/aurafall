@@ -5,13 +5,14 @@ import SwiftUI
 enum TextBox {
     private static let shape = 6.0   // about as many times wider than tall
 
-    static func width(for text: String, size: CGFloat, weight: NSFont.Weight = .regular, in range: ClosedRange<CGFloat>) -> CGFloat {
+    /// Up to `line` it stays on one line, and never gets narrower than that again.
+    static func width(for text: String, size: CGFloat, weight: NSFont.Weight = .regular, in range: ClosedRange<CGFloat>, oneLineUpTo line: CGFloat = 0) -> CGFloat {
         let font = NSFont.systemFont(ofSize: size, weight: weight)
         // More than this fills the widest box anyway.
         let lines = text.prefix(4000).split(separator: "\n", omittingEmptySubsequences: false).map { (String($0) as NSString).size(withAttributes: [.font: font]).width }
         let longest = lines.max() ?? 0, all = lines.reduce(0, +)
         let even = (all * size * 1.25 * shape).squareRoot()
-        let wanted = lines.count > 1 ? max(even, longest) : min(even, longest)
+        let wanted = lines.count > 1 ? max(even, longest) : min(max(even, line), longest)
         // In steps, so that it doesn't twitch with every letter. A little more than measured, or the last word would wrap.
         return min(max(((wanted + 4) / 10).rounded(.up) * 10, range.lowerBound), range.upperBound)
     }
@@ -64,8 +65,9 @@ final class BarRest: ObservableObject {
 
     /// There is something in it to read, hear or answer.
     var isNeeded = false { didSet { update() } }
-    var hasKeyboard = false { didSet { update() } }
-    var isPointerNear = false { didSet { update() } }
+    // Published, as the bar also folds and opens with them while it works.
+    @Published var hasKeyboard = false { didSet { update() } }
+    @Published var isPointerNear = false { didSet { update() } }
     private let patience: Duration
     private var falling: Task<Void, Never>?
 

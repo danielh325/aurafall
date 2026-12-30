@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 import ScreenCaptureKit
 import SwiftUI
@@ -86,6 +87,40 @@ extension SharedAgentTests {
         #expect(session.hasSomethingToShow)
         session.reply = nil
         #expect(!session.hasSomethingToShow)
+    }
+
+    /// Something short stays on one line, and one more word doesn't make the box narrower again.
+    @Test func shortTextStaysOnOneLine() {
+        func width(_ text: String, line: CGFloat) -> CGFloat { TextBox.width(for: text, size: 12, in: 20...298, oneLineUpTo: line) }
+        let short = "Review before I continue", long = String(repeating: "word ", count: 12)
+        #expect(width(short, line: 200) > width(short, line: 0))
+        #expect(width(long, line: 200) >= 200 && width(long, line: 0) < 200)
+    }
+
+    /// Listening or working it is only the logo and what it does, but never while somebody types or has the mouse on it.
+    @MainActor @Test func theBarFoldsWhileItWorksAndNobodyIsAtIt() {
+        let session = Session.shared, rest = BarRest(), before = (session.input, session.phase, session.micOn)
+        defer { (session.input, session.phase, session.micOn) = before }
+        (session.input, session.phase, session.micOn) = ("", .idle, false)
+        #expect(!BarView.isCompact(session, rest))
+        session.micOn = true
+        #expect(BarView.isCompact(session, rest))
+        (session.micOn, session.phase) = (false, .acting("Clicking"))
+        #expect(BarView.isCompact(session, rest))
+        var told = 0   // or the bar on the screen wouldn't follow
+        let listener = rest.objectWillChange.sink { told += 1 }
+        defer { listener.cancel() }
+        for need in [\BarRest.hasKeyboard, \.isPointerNear] {
+            told = 0
+            rest[keyPath: need] = true
+            #expect(!BarView.isCompact(session, rest) && told > 0)
+            rest[keyPath: need] = false
+        }
+        session.input = "Wait"
+        #expect(!BarView.isCompact(session, rest))
+        // A question can be answered by typing.
+        (session.input, session.phase) = ("", .asking("Which one?"))
+        #expect(!BarView.isCompact(session, rest))
     }
 
     /// Settings are changed by name after one yes, whose question is made by the app and not by Claude.
@@ -204,7 +239,7 @@ extension SharedAgentTests {
     func picturesOfTheBar() async throws {
         _ = NSApplication.shared
         let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AURAFALL_BAR_PICTURES"]!), session = Session.shared, bar = BarController.shared, height = NSScreen.screens[0].frame.height
-        defer { (session.input, session.phase, session.reply) = ("", .idle, nil); bar.hide(); Agent.shared.interrupt() }
+        defer { (session.input, session.phase, session.reply, session.micOn) = ("", .idle, nil, false); bar.hide(); Agent.shared.interrupt() }
         /// How many points, in steps of 4, the bar catches clicks on, and where.
         func caught() -> (points: Int, area: CGRect) {
             let window = NSApp.windows.first { $0 is KeyablePanel && $0.isVisible }!
@@ -217,7 +252,12 @@ extension SharedAgentTests {
             }
             return (points * 16, area)
         }
-        func picture(_ name: String) async throws {
+        /// As people see it, from 0 to 1 (WCAG's relative luminance).
+        func brightness(_ color: NSColor) -> Double {
+            func linear(_ part: CGFloat) -> Double { part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
+        }
+        @discardableResult func picture(_ name: String) async throws -> NSBitmapImageRep {
             try await Task.sleep(for: .milliseconds(1000))
             let (points, area) = caught()
             let margin = name.contains("rest") ? BarView.pillMargin : BarView.margin
@@ -229,7 +269,9 @@ extension SharedAgentTests {
             config.sourceRect = bar.frame.insetBy(dx: -40, dy: -20).intersection(CGRect(origin: .zero, size: NSScreen.screens[0].frame.size))
             (config.width, config.height) = (Int(config.sourceRect.width * 2), Int(config.sourceRect.height * 2))
             let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: content.displays[0], including: me + backdrop, exceptingWindows: []), configuration: config)
-            try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("\(name).png"))
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("\(name).png"))
+            return bitmap
         }
         for anchor in (ProcessInfo.processInfo.environment["AURAFALL_BAR_ANCHORS"] ?? "left center right").split(separator: " ").map(String.init) {
             AppSettings.shared.barAnchor = anchor
@@ -237,6 +279,16 @@ extension SharedAgentTests {
             bar.show(focus: false)
             BarRest.shared.isPointerNear = true
             try await picture("\(anchor)-1-empty")
+            // The glass takes on what is behind it, so its words have to be readable over a dark window too.
+            let dark = NSWindow(contentRect: try #require(NSApp.windows.first { $0 is KeyablePanel && $0.isVisible }).frame.insetBy(dx: -60, dy: -40), styleMask: .borderless, backing: .buffered, defer: false)
+            (dark.backgroundColor, dark.level, dark.isReleasedWhenClosed) = (NSColor(white: 0.15, alpha: 1), .floating, false)
+            dark.orderFrontRegardless()
+            let overDark = try await picture("\(anchor)-1-empty-dark")
+            dark.close()
+            let words = (overDark.pixelsWide / 4..<overDark.pixelsWide / 2).flatMap { x in (overDark.pixelsHigh * 2 / 5..<overDark.pixelsHigh * 3 / 5).compactMap { overDark.colorAt(x: x, y: $0).map(brightness) } }
+            let contrast = (try #require(words.max()) + 0.05) / (try #require(words.min()) + 0.05)
+            print("BAR words over a dark window: contrast \(contrast)")
+            #expect(contrast >= 4.5, "the words can't be read over a dark window")
             BarRest.shared.isPointerNear = false
             #expect(await AppControl.waitUntil(4) { BarRest.shared.isResting })
             try await picture("\(anchor)-2-rest")
@@ -244,6 +296,15 @@ extension SharedAgentTests {
             bar.pointerArrived()
             #expect(!BarRest.shared.isResting)
             #expect(await AppControl.waitUntil(6) { BarRest.shared.isResting })
+            session.micOn = true
+            try await picture("\(anchor)-2-listening")
+            BarRest.shared.isPointerNear = true
+            let opened = try await picture("\(anchor)-2-listening-open")
+            let color = try #require(opened.colorAt(x: opened.pixelsWide * 3 / 5, y: opened.pixelsHigh / 2))   // between the text and the microphone
+            #expect(color.redComponent > color.blueComponent + 0.3, "it isn't orange: \(color)")
+            #expect(bar.frame.width > BarController.widths.lowerBound, "it didn't open")
+            BarRest.shared.isPointerNear = false
+            session.micOn = false
             session.input = "Open Notes and write down"
             try await picture("\(anchor)-3-some")
             session.input = ""
