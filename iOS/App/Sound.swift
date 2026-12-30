@@ -17,7 +17,9 @@ final class Sound {
     /// Ends the recording, also if the microphone isn't on yet.
     var isFinished = false { didSet { if isFinished { microphone?.stop() } } }
     /// Something else took over the sound, or the headphones are gone.
-    var onLoss: () -> Void = {}
+    var onLoss: (_ toOther: Bool) -> Void = { _ in }
+    /// Somebody has begun to say something and may go on.
+    private(set) var isMidSentence = false
     /// The person talked through headphones or in the car, so the phone doesn't read the reply out to everyone if these are gone by then.
     var isPrivate = false
 
@@ -40,14 +42,14 @@ final class Sound {
             let hasBegun = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if hasBegun { self.onLoss() } else if !self.isInUse { self.rest() }
+                if hasBegun { self.onLoss(true) } else if !self.isInUse { self.rest() }
             }
         }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             let isUnplugged = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
             MainActor.assumeIsolated {   // not out loud for everyone; it can still be read in the app
                 guard let self, isUnplugged, self.isInUse, self.microphone == nil else { return }
-                if Self.isOutLoud { self.onLoss() }
+                if Self.isOutLoud { self.onLoss(false) }
             }
         }
     }
@@ -58,6 +60,7 @@ final class Sound {
 
     /// Records until the person stops talking or `isFinished`. Nil if there was nothing to hear. The notes are for people who don't look at the phone.
     func record(withNotes: Bool, live: LiveAudio?, wake: WakePhrase? = nil, onLevel: (Double) -> Void) async throws -> [Int16]? {
+        isMidSentence = false
         let isQuiet = isQuiet
         if withNotes && isQuiet {   // before the microphone is on, because iOS doesn't vibrate while it is
             AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
@@ -93,6 +96,7 @@ final class Sound {
                 onLevel(level)
                 end.patience = patience(live, wake)
                 let verdict = end.hear(level)
+                isMidSentence = end.heardSpeech
                 wake?.append(all[heard - frame ..< heard])
                 // Withhold short greetings and goodbyes until the local recognizer has classified them.
                 if let wake, !canUpload, !wake.words.isEmpty, Greeting(wake.words) == .other {

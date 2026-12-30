@@ -22,10 +22,11 @@ struct HelpScreen: View {
                 Section("If It Can’t Find Your Mac") {
                     Text("Keep your Mac awake with Aurafall open. If you paired through Tailscale, turn it on on both devices.")
                 }
-                if phone.tally.seconds > 0 {
-                    Section("How It Has Worked") {
+                Section("How It Has Worked") {
+                    if phone.tally.seconds > 0 {
                         Text("Listened for \(Duration.seconds(phone.tally.seconds).formatted(.units(allowed: [.hours, .minutes], width: .wide))). “Hi Jarvis” heard: \(phone.tally.greetings). Not answered by your Mac: \(phone.tally.unanswered).")
                     }
+                    NavigationLink("What Happened Lately") { DiaryList() }
                 }
                 Section("Keep It Running") {
                     Text("If you swipe Jarvis away in the app switcher, hands-free ends and no alerts arrive until you open it again. To get alerts while it’s closed, allow notifications and Background App Refresh in Settings. iOS decides when Jarvis may look for them, and Low Power Mode pauses that.")
@@ -47,4 +48,37 @@ struct HelpScreen: View {
     }
 
     private var license: String { Bundle.main.url(forResource: "LICENSE", withExtension: nil).flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "" }
+}
+
+private struct DiaryList: View {
+    @Environment(Phone.self) private var phone
+
+    var body: some View {
+        let entries = phone.diary.entries
+        List {
+            Section {
+                Text("If “Hi Jarvis” or “Bye Jarvis” doesn’t work, look here right after. This list has no sound and no words, and it stays on this iPhone unless you share it.")
+                if !entries.isEmpty {
+                    ShareLink("Share the List", item: phone.diary.text(about: about))
+                    Button("Clear", role: .destructive) { phone.diary.clear() }
+                }
+            }
+            Section {
+                if entries.isEmpty { Text("Nothing yet.").foregroundStyle(.secondary) }
+                ForEach(Array(entries.prefix(40).enumerated()), id: \.offset) { _, entry in
+                    VStack(alignment: .leading) {
+                        Text(entry.text).foregroundStyle(entry.kind.isTrouble ? Color.red : .primary)
+                        Text(entry.at.formatted(date: .abbreviated, time: .standard)).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .navigationTitle("What Happened Lately")
+    }
+
+    private var about: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        return "\(UIDevice.current.model), iOS \(UIDevice.current.systemVersion), Jarvis \(version)"
+    }
 }

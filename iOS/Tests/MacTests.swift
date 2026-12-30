@@ -126,6 +126,14 @@ struct MacTests {
 }
 
 extension MacTests {
+    /// Or the Mac would say something too.
+    @Test func tellsTheMacThatTheIPhoneAnswers() async throws {
+        let server = try await Server { _, _ in .reply(200, #"{"status":"yes"}"#) }
+        #expect(try await !Mac(server.address).called())
+        #expect(server.requests.map(\.path) == ["/v1/called"])
+        #expect(server.requests.first?.headers["x-answers"] == "1")
+    }
+
     @Test func streamedAudioFallsBackWithoutChangingIdentityOrApprovalContext() async throws {
         let server = try await Server { request, number in
             if request.path == "/v1/audio" { return .reply(200) }

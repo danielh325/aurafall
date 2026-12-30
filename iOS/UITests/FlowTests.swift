@@ -134,11 +134,24 @@ final class FlowTests: XCTestCase {
 
     @MainActor func testHelpAndRemoving() async throws {
         let app = try await open()
+        app.buttons["Type"].tap()
+        type("Open Chrome", app)
+        Self.send(app).tap()
+        XCTAssert(app.staticTexts["Chrome is open."].waitForExistence(timeout: 20))
         app.buttons["More"].tap()
         shoot("menu")
         app.buttons["Help"].tap()
         XCTAssert(app.staticTexts["Talking"].waitForExistence(timeout: 10))
         shoot("help")
+        let lately = app.buttons["What Happened Lately"]
+        for _ in 0 ..< 6 where !(lately.exists && lately.isHittable) { app.swipeUp(velocity: .slow) }
+        lately.tap()
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Request to your Mac'")).firstMatch.waitForExistence(timeout: 5))
+        shoot("help-lately")
+        app.buttons["Clear"].tap()
+        XCTAssert(app.staticTexts["Nothing yet."].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(app.buttons["Close"].waitForExistence(timeout: 5))
         app.buttons["Close"].tap()
         app.buttons["More"].tap()
         app.buttons["Remove This Mac…"].tap()

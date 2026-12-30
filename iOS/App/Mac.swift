@@ -155,8 +155,9 @@ final class Mac {
         }
     }
 
+    /// Tells the Mac that this iPhone has heard its name and answers, so that the Mac doesn't. An older one may answer itself, and then this is true.
     func called() async throws -> Bool {
-        try JSONDecoder().decode(Answer.self, from: await post("called", within: 1.6)).status == "mac"
+        try JSONDecoder().decode(Answer.self, from: await post("called", headers: ["X-Answers": "1"], within: 1.6)).status == "mac"
     }
 
     func acknowledge(_ id: UUID) async throws { _ = try await post("agent-alert/ack", json(["id": id.uuidString])) }
