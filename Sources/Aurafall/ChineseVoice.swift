@@ -48,7 +48,17 @@ enum ChineseVoice {
         let id = AppSettings.shared.mandarinVoiceID
         return (id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id)) ?? standard
     }
-    private static let standard = voices().first
+    @MainActor private static var standard: AVSpeechSynthesisVoice? {
+        _ = watch
+        let voices = known ?? voices()
+        known = voices
+        return voices.first
+    }
+    /// Listing them takes a tenth of a second, so that is only done again once the Mac's voices change.
+    @MainActor static var known: [AVSpeechSynthesisVoice]?
+    @MainActor private static let watch = NotificationCenter.default.addObserver(forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil, queue: .main) { _ in
+        MainActor.assumeIsolated { known = nil }
+    }
 
     /// Mandarin voices apps may use, the standard one first. Those from Taiwan only if they don't just repeat one from the mainland.
     static func voices() -> [AVSpeechSynthesisVoice] {
@@ -72,19 +82,35 @@ enum ChineseVoice {
 
     private static let patience: Duration = .seconds(6), lastPartsTake: Duration = .milliseconds(200)
 
+    /// One for every line, and never let go: macOS can lock up taking one apart, and a new one is slow to make its first sound.
+    @MainActor private static let synthesizer = AVSpeechSynthesizer(), end = SpeechEnd()
+    /// What it is reading, even after `render` gave up on that. It can't be stopped, and would mix up two lines.
+    @MainActor private(set) static var line: AVSpeechUtterance?
+
     @MainActor static func render(_ text: String, _ voice: AVSpeechSynthesisVoice) async throws -> [Float] {
-        let synthesizer = AVSpeechSynthesizer(), utterance = AVSpeechUtterance(string: text), (parts, part) = AsyncStream.makeStream(of: AVAudioPCMBuffer?.self)
+        guard line == nil else { return try await systemReader(text, voice.name) }
+        nonisolated(unsafe) let utterance = AVSpeechUtterance(string: text)   // other threads only compare it
+        let (parts, part) = AsyncStream.makeStream(of: AVAudioPCMBuffer?.self)
         utterance.voice = voice
+        line = utterance
+        let isOver: @Sendable (Duration) -> Void = { wait in
+            Task { @MainActor in
+                try? await Task.sleep(for: wait)
+                if line === utterance { line = nil }
+                part.yield(nil)
+                part.finish()
+            }
+        }
         // Some versions of macOS (27.3) never send the empty buffer, and only tell the delegate.
-        let end = SpeechEnd { Task { try? await Task.sleep(for: lastPartsTake); part.yield(nil); part.finish() } }
+        end.tell = { if $0 === utterance { isOver(lastPartsTake) } }
         synthesizer.delegate = end
         synthesizer.write(utterance) { buffer in
-            guard let buffer = buffer as? AVAudioPCMBuffer, buffer.frameLength > 0 else { part.yield(nil); return part.finish() }   // an empty one is the last
+            guard let buffer = buffer as? AVAudioPCMBuffer, buffer.frameLength > 0 else { return isOver(.zero) }   // an empty one is the last
             part.yield(buffer)
         }
         let firstBuffer = Task { try await Task.sleep(for: .milliseconds(500)); part.finish() }
         let limit = Task { try await Task.sleep(for: patience); part.finish() }
-        defer { firstBuffer.cancel(); limit.cancel(); synthesizer.stopSpeaking(at: .immediate); withExtendedLifetime(end) {} }   // the synthesizer doesn't keep its delegate
+        defer { firstBuffer.cancel(); limit.cancel() }
         var samples: [Float] = [], voiceRate = 0.0, isWhole = false
         await withTaskCancellationHandler {
             for await buffer in parts {
@@ -99,10 +125,7 @@ enum ChineseVoice {
             part.finish()
         }
         try Task.checkCancellation()
-        if !isWhole || samples.isEmpty {
-            synthesizer.stopSpeaking(at: .immediate)
-            return try await systemReader(text, voice.name)
-        }
+        if !isWhole || samples.isEmpty { return try await systemReader(text, voice.name) }
         // All at once: changing the rate piece by piece would click at every seam.
         guard isWhole, let all = ChineseSpeech.buffer(samples, rate: voiceRate), let out = Dictation.convert(all, to: AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1)!),
               let channel = out.floatChannelData else { throw ToolError.failed("the Mac's Chinese voice said nothing") }
@@ -142,7 +165,6 @@ enum ChineseVoice {
 }
 
 private final class SpeechEnd: NSObject, AVSpeechSynthesizerDelegate {
-    private let tell: () -> Void
-    init(_ tell: @escaping () -> Void) { self.tell = tell }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { tell() }
+    var tell: (AVSpeechUtterance) -> Void = { _ in }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { DispatchQueue.main.async { self.tell(utterance) } }   // `tell` changes there
 }
