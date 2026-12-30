@@ -120,7 +120,7 @@ final class ChatScan {
     }
 
     /// The phone if the user has left the Mac. If nobody has touched it for a while they may only be reading, so then only a phone in use counts.
-    private func listener() -> UUID? {
+    func listener() -> UUID? {
         guard let phone = hands.phone() else { return nil }
         return !hands.isAtMac() || phone.isListening && hands.lastTouch() > Self.untouched ? phone.id : nil
     }

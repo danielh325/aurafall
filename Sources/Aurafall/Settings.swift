@@ -66,6 +66,7 @@ final class AppSettings: ObservableObject {
     /// Those that were read aloud lately, so that the next round has others.
     var readSentences: [String] { get { readSentencesList.split(separator: "\n").map(String.init) } set { readSentencesList = newValue.joined(separator: "\n") } }
     @AppStorage("understandChinese", store: .app) var understandChinese = false   // speech from phones set to Chinese
+    @AppStorage("usageAlerts", store: .app) var usageAlerts = false               // tell when a used-up plan starts afresh, see `UsageAlerts`
     @AppStorage("watchChats", store: .app) var watchChats = false                 // tell when any AI chat on this Mac has finished, see `ChatScan`
     @AppStorage("watchedChatApps", store: .app) private var watchedChatAppsRaw = ""
     var watchedChatApps: Set<ChatApp> {

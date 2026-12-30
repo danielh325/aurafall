@@ -8,7 +8,7 @@ enum SettingsFile {
     private static let textLimit = 10_000
 
     /// What has to be told about a new value. The settings pages do this only while they are open.
-    enum Effect: Hashable { case shortcut, voice, chinese, bar, claude, wake, alerts, reactions, frames }
+    enum Effect: Hashable { case shortcut, voice, chinese, bar, claude, wake, alerts, usage, reactions, frames }
 
     /// What the user can choose to put in a file.
     enum Part: String, CaseIterable, Identifiable {
@@ -130,6 +130,7 @@ enum SettingsFile {
         item("awakeBattery", "Stay awake stops, on battery, at", \.awayBattery, show: { "\($0)%" }) { whole($0).flatMap { StayAwakeSettings.batteries.contains($0) ? $0 : nil } },
     ]) + items(.alerts, isByName: false, [
         flag("chatAlerts", "Tell me when any AI chat finishes", \.watchChats, .alerts),
+        flag("usageAlerts", "Tell me when my ChatGPT or Claude usage has reset", \.usageAlerts, .usage),
         item("chatAlertApps", "Apps it watches", \.watchedChatApps, .alerts, show: names, write: { apps in ChatApp.allCases.filter(apps.contains).map(\.rawValue) }) { raw in
             guard let given = raw as? [String] else { return nil }
             let apps = given.compactMap(ChatApp.init(rawValue:))
@@ -411,6 +412,7 @@ final class SettingsImport: ObservableObject {
         if effects.contains(.bar) { BarController.shared.moveToAnchor() }
         if effects.contains(.wake) { Voice.shared.updateStandby() }
         if effects.contains(.alerts) { ChatScan.shared.applySetting() }
+        if effects.contains(.usage) { UsageAlerts.shared.applySetting() }
         if effects.contains(.reactions) { ReactionLog.shared.applySetting() }
         if effects.contains(.frames), !settings.liveFrames { ScreenCapture.shared.stopStream() }
         if effects.contains(.claude) { Agent.shared.restartWhenIdle() }

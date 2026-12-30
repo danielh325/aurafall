@@ -207,6 +207,8 @@ struct ChatScanSettings: View {
                     })
                 }
             }
+            Toggle("Tell me when my ChatGPT or Claude usage has reset", isOn: $settings.usageAlerts)
+                .onChange(of: settings.usageAlerts) { UsageAlerts.shared.applySetting() }
         } header: { Text("Chat alerts") } footer: {
             Hint("Also for chats you started yourself, not only those \(AppName.current) sent.",
                  more: "It checks supported apps without switching windows, with a five-second pause between scans. It can tell you when an agent asks a question or needs approval, including in the chat you have open. Completion alerts are quiet for the chat you are looking at. If you are away, your phone tells you.\n\nJarvis checks titles, status, and where available the end of a recent reply on this Mac. It sends only the short alert to your phone. In ChatGPT it can follow the open chat and longer work.")

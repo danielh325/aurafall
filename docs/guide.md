@@ -183,6 +183,8 @@ Aurafall follows jobs and messages it starts. **Settings › General › Chat al
 - Jarvis checks local titles, statuses, and available reply endings. It sends the short alert to your phone. Browser chat sites are outside the scanner's coverage.
 - **An update of one of these apps can break this,** because they have no official way to ask.
 
+**When your usage has reset:** switch on **Tell me when my ChatGPT or Claude usage has reset** in the same place. You hear it once for each five hours or week, if you had used at least half. ChatGPT and Codex write the time down on your Mac, and Claude sends it along with its answers, so nothing is opened for it.
+
 ## Safety and privacy
 
 - **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. Lock Screen shortcuts on iPhone and optional headset sessions on Android can let someone else issue commands while the phone is locked; choosing **Only me** in Settings › My voice keeps most people out.
