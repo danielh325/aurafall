@@ -28,7 +28,7 @@ import Testing
 
     private func until(_ isTrue: () -> Bool) async throws {
         for _ in 0 ..< 1_000 where !isTrue() { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(isTrue())
+        try #require(isTrue())
     }
 
     /// Follows the Mac while `body` runs.

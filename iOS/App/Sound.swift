@@ -122,13 +122,14 @@ final class Sound {
     // MARK: Playing
 
     /// Plays the Mac's recording, or says `text` with the phone's own voice for `lang`.
-    func say(_ text: String, _ recording: Data?, in lang: Lang, _ manner: Manner) async throws {
+    func say(_ text: String, _ recording: Data?, in lang: Lang, _ manner: Manner, begins: (String?) -> Void = { _ in }) async throws {
         try await take(.speaking(manner))
         defer { giveBack() }
         if isPrivate && Self.isOutLoud {
             try await Task.sleep(for: .milliseconds(400))   // headphones that are still there may take a moment
             if Self.isOutLoud { return }
         }
+        begins(nil)
         if let recording, await play(recording) { return }
         let playing = Playing(volume)
         await playing.say(text, in: lang)
@@ -311,7 +312,8 @@ private final class Playing: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesize
 
 extension Sound {
     /// Schedule each piece as soon as it arrives. A reconnect resumes at the first unscheduled byte.
-    func stream(_ id: String, from mac: Mac, lang: Lang, manner: Manner) async throws -> Bool {
+    /// `begins` gets nil once there is sound, and the words of each sentence when it can be heard.
+    func stream(_ id: String, from mac: Mac, lang: Lang, manner: Manner, begins: @escaping @MainActor (String?) -> Void = { _ in }) async throws -> Bool {
         try await take(.speaking(manner))
         defer { giveBack() }
         if isPrivate && Self.isOutLoud { return true }
@@ -326,7 +328,12 @@ extension Sound {
         let queued = Mutex(0)
         for attempt in 0..<2 {
             do {
-                rest = try await mac.speechParts(id, from: offset) { bytes in
+                rest = try await mac.speechParts(id, from: offset, says: { sentence in
+                    guard let mark = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1) else { return }   // one silent sample, which is over when the sentence begins
+                    mark.frameLength = 1
+                    mark.floatChannelData?[0][0] = 0
+                    player.scheduleBuffer(mark, completionCallbackType: .dataPlayedBack) { _ in Task { @MainActor in begins(sentence) } }
+                }) { bytes in
                     try Task.checkCancellation()
                     let count = AVAudioFrameCount(bytes.count / 2)
                     guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
@@ -339,7 +346,10 @@ extension Sound {
                     player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
                         queued.withLock { $0 -= 1 }
                     }
-                    if offset == 0 { player.play() }
+                    if offset == 0 {
+                        player.play()
+                        begins(nil)
+                    }
                     offset += bytes.count
                 }
                 break
@@ -352,6 +362,7 @@ extension Sound {
         let deadline = uptime() + Double(offset) / 48000 + 2
         while queued.withLock({ $0 > 0 }) && uptime() < deadline && engine.isRunning { try await Task.sleep(for: .milliseconds(25)) }
         if !rest.isEmpty {
+            begins(nil)
             let playing = Playing(volume)
             await playing.say(rest, in: lang)
             withExtendedLifetime(playing) {}

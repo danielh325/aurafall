@@ -93,7 +93,7 @@ private extension Label {
     func roomy() -> some View { labelStyle(.iconOnly).frame(minWidth: 22, minHeight: 22).contentShape(.rect.inset(by: -11)) }
 }
 
-private extension Button {
+extension Button {
     func round() -> some View {
         labelStyle(.iconOnly).font(.title3).buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.extraLarge)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityShowsLargeContentViewer()   // like the buttons in a toolbar

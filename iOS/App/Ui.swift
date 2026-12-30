@@ -27,6 +27,7 @@ nonisolated struct Ui: Equatable {
     var isMacReady = true
     var isWaiting = false
     var isSpeaking = false
+    var saying: Saying?
     var notice: Notice?
     var canRepeat = false
 

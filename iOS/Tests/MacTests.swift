@@ -161,11 +161,20 @@ extension MacTests {
     }
 
     @Test func playsSpeechPartsAndReturnsUnreadText() async throws {
-        let server = try await Server { _, _ in .reply(200, "\u{1}\0\0\0\u{2}ab\0\0\0\0\u{4}rest") }
-        var audio = Data()
-        let rest = try await Mac(server.address).speechParts("id", from: 2) { audio += $0 }
-        #expect(rest == "rest" && audio == Data("ab".utf8))
-        #expect(server.requests.first?.headers["x-from"] == "2")
+        let server = try await Server { _, _ in .reply(200, "\u{3}\0\0\0\u{3}Hi.\u{1}\0\0\0\u{2}ab\u{3}\0\0\0\u{4}Bye.\u{1}\0\0\0\u{2}cd\0\0\0\0\u{4}rest") }
+        var heard: [String] = []
+        let rest = try await Mac(server.address).speechParts("id", from: 2, says: { heard.append($0) }) { heard.append(String(decoding: $0, as: UTF8.self)) }
+        #expect(rest == "rest" && heard == ["Hi.", "ab", "Bye.", "cd"])
+        #expect(server.requests.first?.headers["x-from"] == "2" && server.requests.first?.headers["x-says"] == "1")
+    }
+
+    @Test func scrollsOnlyOnceEvenIfTheMacRefuses() async throws {
+        let server = try await Server { _, _ in .reply(409, #"{"error":"There is no window to scroll."}"#) }
+        let error = await #expect(throws: Refused.self) { try await Mac(server.address, token: "secret").scroll("view", by: -250) }
+        #expect(error?.status == 409 && error?.message == "There is no window to scroll.")
+        let request = try #require(server.requests.first), sent = try #require(JSONSerialization.jsonObject(with: Data(request.body)) as? [String: Int])
+        #expect(server.requests.count == 1 && request.path == "/v1/scroll" && request.headers["x-live"] == "view")
+        #expect(sent["by"] == -250 && (1 ... Int(UInt32.max)).contains(sent["id"] ?? 0))
     }
 
     @Test func coordinatesGreetingsAndAcknowledgesAlerts() async throws {

@@ -4,14 +4,6 @@ import Network
 import UserNotifications
 import UIKit
 
-/// What the view of the Mac's screen has to show.
-nonisolated enum Watched {
-    case picture(Data)
-    case video(UIImage)
-    case trouble(String)
-    case over(String)
-}
-
 /// The one conversation with the Mac, also while the app isn't open.
 @Observable final class Phone {
     static let shared = Phone()
@@ -65,7 +57,7 @@ nonisolated enum Watched {
     private let sound = Sound()
     private let island = Island()
     private var narrator = Narrator()
-    private var mac: Mac?
+    var mac: Mac?
     private var following: Task<Void, Never>?
     private var talking: Task<Void, Never>?
     private var talkingEnded: TimeInterval = 0
@@ -215,7 +207,7 @@ nonisolated enum Watched {
     }
 
     /// Waits before the next try, but not if anything has changed since the last one.
-    private func pauser() -> (TimeInterval) async -> Void {
+    func pauser() -> (TimeInterval) async -> Void {
         var seen = changes
         return { [self] time in
             if seen == changes {
@@ -264,7 +256,7 @@ nonisolated enum Watched {
         }
     }
 
-    private func forgetRemoved() { forget(String(localized: "This iPhone was removed on your Mac. Connect it again to use it.")) }
+    func forgetRemoved() { forget(String(localized: "This iPhone was removed on your Mac. Connect it again to use it.")) }
 
     private func show(_ new: MacState) {
         let isExpected = narrator.isWaiting
@@ -581,53 +573,26 @@ nonisolated enum Watched {
         if ui.handsFree { talking?.cancel() }
         lines += 1
         speaking = Task { [previous = speaking] in
-            defer { lines -= 1; lastInteraction = uptime(); deliverAlerts() }
+            defer { ui.saying = nil; lines -= 1; lastInteraction = uptime(); deliverAlerts() }
             await withTaskCancellationHandler { await previous?.value } onCancel: { previous?.cancel() }
             if Task.isCancelled { return }   // whoever cancelled it may be waiting for this to end
             await talking?.value
-            if let id = line.speech, let mac, (try? await sound.stream(id, from: mac, lang: line.lang, manner: manner)) == true { return }
+            if let id = line.speech, let mac, (try? await sound.stream(id, from: mac, lang: line.lang, manner: manner, begins: { self.begins(line, $0) })) == true { return }
             if Task.isCancelled { return }
             let recording = await recording(line.speech)
-            try? await sound.say(line.text, recording, in: line.lang, manner)   // if the sound belongs to a call, it can still be read
+            try? await sound.say(line.text, recording, in: line.lang, manner, begins: { self.begins(line, $0) })   // if the sound belongs to a call, it can still be read
         }
+    }
+
+    /// The line can be heard, or a sentence of it. Marks that never played are reported when the sound stops, so they must not count for the next line.
+    private func begins(_ line: Line, _ sentence: String?) {
+        if let sentence { if ui.saying?.speech == line.speech { ui.saying?.begin(sentence) } } else if ui.saying == nil { ui.saying = Saying(text: line.text, speech: line.speech) }
     }
 
     /// Nil if the phone has to say it itself.
     private func recording(_ id: String?) async -> Data? {
         guard let id, let mac else { return nil }
         return try? await untilAnswered(within: Self.speechLimit, pause: pauser()) { _ in try await mac.speech(id) }
-    }
-
-    // MARK: Watching
-
-    /// Shows the Mac's screen until it's cancelled or over.
-    func watch(_ show: @escaping (Watched) -> Void) async {
-        let view = UUID().uuidString, pause = pauser()
-        if let mac, mac.direct != nil {
-            let decoder = ScreenDecoder()
-            do {
-                let reason = try await mac.film(view) { show(.video(try decoder.decode($0))) }
-                if !Task.isCancelled { show(.over(reason)) }
-                return
-            } catch let no as Refused where no.status != 404 && no.status != 415 {
-                return no.status == 401 ? forgetRemoved() : show(.over(no.message))
-            } catch { /* Older Macs and unavailable decoders use individual pictures. */ }
-        }
-        var tag: String?
-        while let mac, !Task.isCancelled {
-            do {
-                guard let picture = try await mac.watch(view, after: tag) else { continue }
-                tag = picture.tag
-                show(.picture(picture.file))
-                if tag == nil { try await Task.sleep(for: .seconds(1)) }
-            } catch let no as Refused {
-                return no.status == 401 ? forgetRemoved() : show(.over(no.message))
-            } catch {
-                if Task.isCancelled { return }
-                show(.trouble((error as? NotReady).map { $0.why ?? String(localized: "Aurafall isn’t open on your Mac.") } ?? String(localized: "No connection. Trying again")))
-                await pause(2)
-            }
-        }
     }
 }
 

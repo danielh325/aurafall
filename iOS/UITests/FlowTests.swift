@@ -88,6 +88,31 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.buttons["Type"].waitForExistence(timeout: 10))
     }
 
+    @MainActor func testReadingAlongAndScrollingOnTheMacsScreen() async throws {
+        let app = try await open(), device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        app.buttons["See Your Mac’s Screen"].tap()
+        XCTAssert(app.images["The screen of Test Mac"].waitForExistence(timeout: 20))
+        let captions = app.buttons["Captions"]
+        if !captions.isSelected { captions.tap() }
+        XCTAssert(captions.isSelected)
+        let long = "The build is done. All of the tests pass, and nobody has to do anything else today. Tomorrow there is a new version to look at."
+        try await mock("later", long)
+        XCTAssert(app.buttons[long].waitForExistence(timeout: 10))
+        shoot("captions")
+        app.buttons[long].tap()
+        shoot("captions-whole")
+        device.orientation = .landscapeLeft
+        XCTAssert(app.buttons["Scroll down"].waitForExistence(timeout: 10))
+        shoot("captions-on-its-side")
+        try await mock("scroll", "There is no window to scroll.")
+        app.buttons["Scroll down"].tap()
+        XCTAssert(app.staticTexts["There is no window to scroll."].waitForExistence(timeout: 10))
+        try await mock("scroll", "")
+        captions.tap()
+        XCTAssert(app.buttons[long].waitForNonExistence(timeout: 10))
+    }
+
     @MainActor func testAlertsArriveWhileTheAppIsClosed() async throws {
         let app = try await open(["JARVIS_NEWS": "1"]), springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         app.buttons["More"].tap()

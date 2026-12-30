@@ -5,6 +5,11 @@ struct WatchScreen: View {
     @Environment(Phone.self) private var phone
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var height
+    @AppStorage("captions") private var showsCaptions = UIAccessibility.isClosedCaptioningEnabled
+    @AppStorage("scrollDistance") private var distance = LiveSize.medium
+    @State private var view = ""
+    @State private var hint: String?
     @State private var picture: UIImage?
     @State private var trouble: String?
     @State private var isOver = false
@@ -25,22 +30,43 @@ struct WatchScreen: View {
         }
         .safeAreaInset(edge: .top) {
             if showsControls || picture == nil {
-                Button("Close", systemImage: "xmark") { dismiss() }
-                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
+                HStack {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                    Spacer()
+                    Button("Captions", systemImage: showsCaptions ? "captions.bubble.fill" : "captions.bubble") { showsCaptions.toggle() }
+                        .accessibilityAddTraits(showsCaptions ? .isSelected : [])
+                }
+                .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
+                .padding(.horizontal)
             }
         }
         .safeAreaInset(edge: .bottom) {
-            let ui = phone.ui
+            let ui = phone.ui, asks = ui.state?.confirm != nil, isLow = height == .compact
+            // Beside each other on a phone that lies on its side. The same views, so that a finger on the button isn't lost by turning it.
+            let all = isLow ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 16)) : AnyLayout(VStackLayout(spacing: 20))
+            let buttons = isLow ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(ZStackLayout())
             GlassEffectContainer(spacing: 8) {
-                VStack(spacing: 20) {
-                    if showsControls || ui.state?.confirm != nil { Status() }   // a question that waits for a yes is always there
-                    if showsControls || ui.isListening { TalkButton(size: 72) }
+                all {
+                    VStack(spacing: 12) {
+                        if let hint { Text(hint).font(.callout).padding(.horizontal, 18).padding(.vertical, 12).glassEffect(in: .rect(cornerRadius: 24)) }
+                        if showsCaptions { Captions(ui: ui) }
+                        if showsControls || asks { Status() }   // a question that waits for a yes is always there
+                    }
+                    .frame(maxWidth: .infinity)
+                    buttons {
+                        if showsControls && picture != nil && !asks { arrows.frame(maxWidth: isLow ? nil : .infinity, alignment: .trailing) }
+                        if showsControls || ui.isListening { TalkButton(size: 72) }
+                    }
                 }
                 .padding(.horizontal)
             }
             .animation(.smooth, value: ui)
+        }
+        .task(id: hint) {
+            guard let hint else { return }
+            AccessibilityNotification.Announcement(hint).post()
+            do { try await Task.sleep(for: .seconds(7)) } catch { return }
+            self.hint = nil
         }
         .environment(\.colorScheme, .dark)
         .statusBarHidden(!showsControls)
@@ -54,6 +80,19 @@ struct WatchScreen: View {
             do { try await Task.sleep(for: Self.untouched) } catch { return }
             end(String(localized: "Paused, as nobody touched this for 10 minutes."))
         }
+    }
+
+    private var arrows: some View {
+        VStack(spacing: 12) {
+            Button("Scroll up", systemImage: "chevron.up") { scroll(-distance.pixels) }.round()
+            Button("Scroll down", systemImage: "chevron.down") { scroll(distance.pixels) }.round()
+        }
+        .opacity(phone.ui.isConnected && phone.ui.state?.isWorking != true ? 1 : 0.4)
+    }
+
+    private func scroll(_ pixels: Int) {
+        if phone.ui.state?.isWorking == true { return hint = String(localized: "You can scroll once your Mac is done.") }
+        Task { hint = await phone.scroll(view, by: pixels) }
     }
 
     @ViewBuilder private var message: some View {
@@ -78,7 +117,8 @@ struct WatchScreen: View {
 
     private func look() async {
         if isOver || scenePhase == .background { return picture = nil }
-        await phone.watch { seen in
+        view = UUID().uuidString
+        await phone.watch(view) { seen in
             switch seen {
             case .video(let frame):
                 picture = frame

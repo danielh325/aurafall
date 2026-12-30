@@ -227,6 +227,11 @@ final class Mac {
         }
     }
 
+    /// Scrolls the Mac's active window at once, down if positive. Asked only once, or a slow answer would make it scroll twice.
+    func scroll(_ view: String, by pixels: Int) async throws {
+        _ = try await post("scroll", json(["id": Int(UInt32.random(in: 1 ... .max)), "by": pixels]), headers: ["X-Live": view], within: 3)
+    }
+
     /// Follows the Mac's state, now and after every change, until the connection ends. `onSign` is called for every sign of life.
     func events(onSign: @escaping () -> Void, show: @escaping (MacState) -> Void) async throws {
         try await prepare()
@@ -416,10 +421,11 @@ extension Mac {
 
 extension Mac {
     /// Uncompressed 24 kHz mono chunks, followed by text for the phone to read if synthesis failed.
-    func speechParts(_ id: String, from offset: Int, play: @escaping (Data) throws -> Void) async throws -> String {
+    func speechParts(_ id: String, from offset: Int, says: @escaping (String) -> Void = { _ in }, play: @escaping (Data) throws -> Void) async throws -> String {
         try await prepare()
         var request = ask("speech/\(id)/parts", within: 15)
         request.setValue(String(offset), forHTTPHeaderField: "X-From")
+        request.setValue("1", forHTTPHeaderField: "X-Says")
         func read(_ take: (Int) async throws -> Data) async throws -> String {
             while true {
                 let header = try await take(5)
@@ -427,6 +433,10 @@ extension Mac {
                 guard size <= 1 << 20 else { throw URLError(.badServerResponse) }
                 let data = try await take(size)
                 if header[0] == 0 { return String(decoding: data, as: UTF8.self) }
+                if header[0] == 3 {   // the words of the sound that comes next
+                    says(String(decoding: data, as: UTF8.self))
+                    continue
+                }
                 guard header[0] == 1, size > 0, size.isMultiple(of: 2) else { throw URLError(.badServerResponse) }
                 try play(data)
             }

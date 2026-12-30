@@ -9,6 +9,8 @@ struct TalkScreen: View {
     @Environment(\.openURL) private var openURL
     @State private var showsControls = false
     @State private var asksToRemove = false
+    @AppStorage("scrollDistance") private var scrollDistance = LiveSize.medium
+    @AppStorage("captionSize") private var captionSize = LiveSize.medium
     @Namespace private var screen
 
     var body: some View {
@@ -42,6 +44,8 @@ struct TalkScreen: View {
         .onChange(of: ui.notice) { if let text = ui.notice?.text, !ui.isSpeaking { AccessibilityNotification.Announcement(text).post() } }
     }
 
+    private var sizes: some View { ForEach(LiveSize.allCases, id: \.self) { Text($0.name) } }
+
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         @Bindable var phone = phone
         if phone.requestLanguage != .auto && (phone.language == .zh || Locale.preferredLanguages.contains(where: { $0.hasPrefix("zh") })) {
@@ -72,6 +76,10 @@ struct TalkScreen: View {
                 Button("Teach Your Mac Your Voice", systemImage: "person.wave.2") { phone.train() }.disabled(!phone.canTrain)
                 Button("Settings of \(phone.ui.macName ?? "")", systemImage: "slider.horizontal.3") { showsControls = true }
                 Button("App Language", systemImage: "globe") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+                Menu("Live Screen", systemImage: "macbook") {
+                    Picker("Scroll Distance", selection: $scrollDistance) { sizes }.pickerStyle(.menu)
+                    Picker("Caption Size", selection: $captionSize) { sizes }.pickerStyle(.menu)
+                }
                 Button("Help", systemImage: "questionmark.circle") { showsHelp = true }
                 Divider()
                 Button("Remove This Mac…", systemImage: "trash", role: .destructive) { asksToRemove = true }

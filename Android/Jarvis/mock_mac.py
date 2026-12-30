@@ -26,7 +26,7 @@ In Chinese: 发, 马上, 问, 慢, 安静. It answers in the language of X-Langu
 "bye" and 拜拜 end a conversation. The last recording is kept in /tmp/jarvis-last-said.wav.
 Every request is printed as one line.
 """
-import io, json, math, queue, struct, threading, time, uuid, wave, zlib
+import io, json, math, queue, re, struct, threading, time, uuid, wave, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CODE, TOKEN = "Ab3dE6gH9k", "test-token"
@@ -164,7 +164,10 @@ class Mac(BaseHTTPRequestHandler):
         if self.path.startswith("/v1/speech/") and self.path.endswith("/parts"):
             pcm = speech()[44 + int(self.headers.get("X-From", 0)):]
             parts = [pcm[i:i+12000] for i in range(0, len(pcm), 12000)]
-            return self.answer(200, b"".join(struct.pack(">BI", 1, len(part)) + part for part in parts) + bytes(5), "application/octet-stream")
+            says = re.findall(r"[^.?!]+[.?!]*", state["reply"] or "") if self.headers.get("X-Says") else []
+            begins = {i * len(parts) // len(says): words.strip().encode() for i, words in enumerate(says)}   # each sentence just before its sound
+            kinds = [(kind, data) for i, part in enumerate(parts) for kind, data in ((3, begins.get(i)), (1, part)) if data]
+            return self.answer(200, b"".join(struct.pack(">BI", kind, len(data)) + data for kind, data in kinds) + bytes(5), "application/octet-stream")
         if self.path.startswith("/v1/speech/"): return self.answer(200, speech(), "audio/wav")
         if self.path == "/v1/voice" and mock["voice"] != "old":
             return self.answer(200, {"status": "ready" if mock["voice"] == "ready" else "macFirst", "isUsed": True, "mandarin": False, "isKnown": mock["voice"] == "ready" and len(read) > len(READ)})
@@ -272,6 +275,7 @@ class Mac(BaseHTTPRequestHandler):
             return self.answer(200, {"token": TOKEN, "mac": "Test Mac"})
         if not self.is_allowed(): return
         if self.path == "/v1/called": return self.answer(200, {"status": mock["wake"]})
+        if self.path == "/v1/scroll" and mock.get("scroll"): return self.answer(409, {"error": mock["scroll"]})
         if self.path == "/v1/audio":
             global recording_id
             with lock:
@@ -291,6 +295,7 @@ class Mac(BaseHTTPRequestHandler):
             return self.answer(200, {"status": mock["wake"]})
         if self.path.startswith("/v1/voice/"): return self.train(body) if mock["voice"] != "old" else self.answer(404, {"error": "Not found."})
         self.note(body.decode())
+        if self.path == "/v1/scroll": return self.answer(200, {"way": "tailscale"})
         if self.path == "/v1/settings/change": return self.change_setting(json.loads(body))
         if self.path == "/v1/confirm":
             asked = json.loads(body)

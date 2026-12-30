@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Live Screen": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "实时画面"}}}},
+    "Scroll Distance": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "滚动距离"}}}},
+    "Small": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "小"}}}},
+    "Medium": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "中"}}}},
+    "Large": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "大"}}}},
+    "Captions": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "字幕"}}}},
+    "Caption Size": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "字幕大小"}}}},
+    "Scroll up": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "向上滚动"}}}},
+    "Scroll down": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "向下滚动"}}}},
+    "You can scroll once your Mac is done.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Mac 处理完后才能滚动。"}}}},
     "App Language": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "应用语言"}}}},
     "Settings of %@": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 的设置"}}}},
     "Getting your Mac’s settings…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在获取 Mac 的设置…"}}}},
