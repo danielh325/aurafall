@@ -38,11 +38,18 @@ final class TaskShortcuts: ObservableObject {
 
     /// Saving is all it does: nothing starts. A number that is taken by another one is never written over.
     @discardableResult func save(_ shortcut: TaskShortcut) throws -> TaskShortcut {
-        let shortcut = shortcut.tidied
+        var shortcut = shortcut.tidied
+        if let old = all.first(where: { $0.id == shortcut.id }), old.message != shortcut.message { shortcut.page = nil }   // that was another chat
         if let problem = shortcut.problem(now: scheduler.hands.now()) { throw ToolError.failed(problem) }
         if let taken = taken(shortcut.number, by: shortcut.id) { throw ToolError.failed(taken) }
         all = (all.filter { $0.id != shortcut.id } + [shortcut]).sorted { $0.number < $1.number }
         return shortcut
+    }
+
+    /// The next time this shortcut can go straight to its chat.
+    func learn(_ page: String, for id: UUID) {
+        guard let i = all.firstIndex(where: { $0.id == id }), all[i].page != page else { return }
+        all[i].page = page
     }
 
     func remove(_ id: UUID) { all.removeAll { $0.id == id } }

@@ -33,6 +33,8 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
     var language = Language.en
     /// The shortcut it was started from, if any.
     var shortcut: UUID?
+    /// Where its message goes on a website, once that is known. See `DirectMessage`.
+    var page: String?
 
     var state = State.waiting
     var made = Date()

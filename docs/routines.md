@@ -8,6 +8,8 @@ What the AI did with one fixed list of steps is done again without it: at once, 
 4. **Done.** If a step fails, the AI is told what was done and goes on from there. After failing twice in a row, a routine is dropped and learned afresh.
 5. **Taught since.** A rule in **Settings › Teach** about the same thing that is newer than the routine goes first. Then the AI does it once more, the new way.
 
-**Never kept:** anything that waits for a yes, clicks without a name, "this" or "again", passwords and codes, and words such as delete, push or sudo.
+**Messages** are kept as well, if the user had said every word of them: "text {name} on Instagram {text}". They go out by the same way as ever: the step that sends waits inside `confirm_action`, which asks as chosen in **Settings › Confirmations**. Before it even asks, the app itself looks whether the name is the heading of the open chat (`RoutineCheck`). In the list at the side, in the search field or in a message it doesn't count. If it isn't there, nothing is asked or sent, and the AI goes on.
+
+**Never kept:** anything else that waits for a yes, such as paying or deleting, clicks without a name, "this" or "again", passwords and codes, and words such as delete, push or sudo.
 
 Up to 1000 are kept, encrypted. When there are more, the one used least and longest ago makes room, but never one the user has given a phrase.

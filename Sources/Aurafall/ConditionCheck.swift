@@ -187,12 +187,29 @@ struct ConditionCheck {
     }
     @MainActor private static func focusedField(of app: NSRunningApplication) -> AXUIElement? { AX.element(AX.app(app.processIdentifier, timeout: 0.3), kAXFocusedUIElementAttribute) }
 
+    /// True once the cursor is in a field for messages: the lowest large one on the page, if it isn't in one already. The search field above the chats is none.
+    @MainActor static func focusMessageField(of app: NSRunningApplication) -> Bool {
+        let areas: Set<String> = [kAXTextAreaRole, "AXTextArea"]
+        if let field = focusedField(of: app), areas.contains(AX.string(field, kAXRoleAttribute) ?? "") { return true }
+        let element = AX.app(app.processIdentifier, timeout: 0.3), end = ContinuousClock.now + .seconds(1)
+        guard let window = AX.element(element, kAXFocusedWindowAttribute) ?? AX.element(element, kAXMainWindowAttribute) else { return false }
+        var pending = [window], visits = 0, lowest: (field: AXUIElement, y: CGFloat)?
+        while let item = pending.popLast(), visits < 4000, ContinuousClock.now < end {
+            visits += 1
+            if areas.contains(AX.string(item, kAXRoleAttribute) ?? ""), let frame = AX.frame(item), frame.height > 0, frame.maxY > lowest?.y ?? 0 { lowest = (item, frame.maxY) }
+            pending += AX.children(item)
+        }
+        if let lowest { AXUIElementSetAttributeValue(lowest.field, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
+        return false   // the next look sees whether it worked
+    }
+
     /// The website the user is typing into, from the browser itself and not from the page's title, which can say anything.
-    @MainActor static func site(of app: NSRunningApplication) -> String? {
+    @MainActor static func site(of app: NSRunningApplication) -> String? { address(of: app)?.host() }
+    @MainActor static func address(of app: NSRunningApplication) -> URL? {
         guard let page = focusedField(of: app).flatMap(page) else { return nil }
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(page, "AXURL" as CFString, &value) == .success, let url = (value as? URL) ?? (value as? String).flatMap(URL.init), url.scheme == "https" else { return nil }
-        return url.host()
+        return url
     }
 
     /// What stands at the top, over the field that has the keyboard: the name of the open chat, but not the list of chats beside it.
