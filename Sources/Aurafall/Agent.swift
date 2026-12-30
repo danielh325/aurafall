@@ -747,7 +747,10 @@ final class Agent {
     private static var pastConversation: String? {
         history.isEmpty ? nil : "[Recent conversation, oldest first. It is context; follow-ups like \"do it again\" refer to it.\n\(history.map(named).joined(separator: "\n"))]"
     }
-    static func clearHistory() { UserDefaults.app.removeObject(forKey: historyKey) }
+    static func clearHistory() {
+        UserDefaults.app.removeObject(forKey: historyKey)
+        shared.notes = []
+    }
 
     func interrupt() {
         forgetTurn()
