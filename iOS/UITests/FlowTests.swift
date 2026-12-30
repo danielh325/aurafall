@@ -51,6 +51,8 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.staticTexts["Open the app to say yes."].waitForExistence(timeout: 10))
         XCTAssert(app.buttons["Yes"].exists)
         shoot("refused")
+        app.buttons["No"].tap()
+        XCTAssert(app.buttons["Yes"].waitForNonExistence(timeout: 10))   // or the next test finds the question still open
     }
 
     @MainActor func testStopping() async throws {
