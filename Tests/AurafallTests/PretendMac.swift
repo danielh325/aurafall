@@ -16,6 +16,8 @@ final class PretendMac {
     var file = "page.tsx", edits = "", chat: [String] = [], chatDraft = ""
     // Chrome
     var tabs = ["https://github.com/acme/shop"], tab = 0
+    var form: PretendWebForm?
+    private var openForm: PretendWebForm? { front == "Google Chrome" && focus != "address" && page == PretendWebForm.address ? form : nil }
     // Slack
     var channel = "general", draft = "", sent: [(channel: String, text: String)] = []
     // Notes
@@ -44,6 +46,11 @@ final class PretendMac {
         log.append(Action(name: name, detail: String(detail.prefix(60)), at: Date()))
         func s(_ key: String) -> String { a[key] as? String ?? "" }
         do {
+            if let done = try await openForm?.run(name, a) {
+                if Tools.batching { await pause(["ui_set_value", "type_text"].contains(name) ? 0 : Tools.batchSettle); return done }
+                await pause(0.2)
+                return ToolResult(text: done.text + "\n" + screen(), imageBase64: picture(), isDoubtful: done.isDoubtful)
+            }
             switch name {
             case "screenshot": break
             case "set_status", "quick": return ToolResult(text: "ok")
@@ -280,6 +287,7 @@ final class PretendMac {
     }
 
     private func screen() -> String {
+        if let openForm { return "Screen is 1024x665 px. Front app: \(front). Also open: \(running.subtracting([front]).sorted().joined(separator: ", ")).\n" + openForm.list() }
         let text = contents()
         (seen, PressWhenShown.last) = (things(), nil)
         return "Screen is 1024x665 px. Front app: \(front). Also open: \(running.subtracting([front]).sorted().joined(separator: ", ")).\n"
@@ -315,6 +323,10 @@ final class PretendMac {
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = context
         NSColor.white.setFill(); NSRect(origin: .zero, size: size).fill()
+        if let openForm {
+            openForm.draw()
+            return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7])?.base64EncodedString()
+        }
         let text = contents(), font = [NSAttributedString.Key.font: NSFont.systemFont(ofSize: 14)]
         (text[0] as NSString).draw(at: NSPoint(x: 20, y: 630), withAttributes: font)
         for (i, b) in buttons.enumerated() { ("[ \(b.label) ]" as NSString).draw(at: NSPoint(x: 20, y: 665 - 122 - CGFloat(i) * 26), withAttributes: font) }

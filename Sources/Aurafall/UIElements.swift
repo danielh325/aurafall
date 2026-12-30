@@ -48,7 +48,7 @@ enum UIElementRules {
         "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXMenuBarItem",
         "AXTextField", "AXTextArea", "AXSearchField", "AXSecureTextField", "AXComboBox", "AXSlider", "AXLink",
         "AXDisclosureTriangle", "AXIncrementor", "AXStepper", "AXColorWell", "AXTab", "AXSwitch", "AXRow", "AXCell",
-        "AXDockItem",
+        "AXDockItem", "AXDateField", "AXTimeField", "AXDateTimeArea",
     ]
     static let textRoles: Set<String> = ["AXStaticText", "AXImage", "AXHeading", "AXValueIndicator", "AXProgressIndicator"]
     /// Subtrees that are pure noise for the model.
@@ -157,6 +157,9 @@ struct ElementBook<E> {
         return start
     }
 
+    /// What was last noted of an element.
+    func last(where isIt: (E) -> Bool) -> UIElementInfo? { items.last { isIt($0.element) }?.info }
+
     subscript(number: Int) -> (info: UIElementInfo, element: E)? {
         items.indices.contains(number - first) ? items[number - first] : nil
     }
@@ -167,13 +170,16 @@ enum UIElementCheck {
     /// Frames may differ by this much (points) from rounding alone.
     static let tolerance: CGFloat = 1
 
-    static func changed(_ then: UIElementInfo, _ now: UIElementInfo?) -> String? {
+    /// `scrolled`: how far the page has moved since. What moved along with it is still the same.
+    static func changed(_ then: UIElementInfo, _ now: UIElementInfo?, scrolled: @autoclosure () -> CGVector = .zero) -> String? {
         guard let now else { return "element gone" }
         if now.role != then.role { return "role changed" }
         if now.name != then.name { return "label changed" }
         guard let a = then.frame, let b = now.frame else { return "frame unknown" }
-        let deltas = [a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height]
-        return deltas.contains { abs($0) > tolerance } ? "moved or resized" : nil
+        func isThere(_ by: CGVector) -> Bool {
+            [b.minX - a.minX - by.dx, b.minY - a.minY - by.dy, b.width - a.width, b.height - a.height].allSatisfy { abs($0) <= tolerance }
+        }
+        return isThere(.zero) || isThere(scrolled()) ? nil : "moved or resized"
     }
 }
 

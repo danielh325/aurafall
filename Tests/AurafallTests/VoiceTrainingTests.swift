@@ -78,11 +78,16 @@ extension SharedAgentTests {
             #expect(try await ask("/v1/voice/sentence", at, sound)["why"] as? String == "words")
             #expect(try await ask("/v1/voice/sentence", at, Wave.encode([Float](repeating: 0, count: 16_000), rate: 16_000))["why"] as? String == "quiet")
             for n in 0..<lessons { #expect(try await read(n, by: n == slip ? stranger : reader)["status"] as? String == "ok") }
-            var learned = try await ask("/v1/voice/learn", ["X-Training": id])
+            /// As a phone does it: this takes longer than it waits, so it hangs up and asks again.
+            func learn() async throws -> [String: Any] {
+                let early = try await scene.ask("POST", "/v1/voice/learn", phone.token, ["X-Training": id], for: 1).json
+                return early.isEmpty ? try await scene.ask("POST", "/v1/voice/learn", phone.token, ["X-Training": id], for: 120).json : early
+            }
+            var learned = try await learn()
             if let slip {   // only that one is read again
                 #expect(learned["status"] as? String == "again" && learned["which"] as? [Int] == [slip])
                 _ = try await read(slip, by: reader)
-                learned = try await ask("/v1/voice/learn", ["X-Training": id])
+                learned = try await learn()
             }
             guard learned["status"] as? String == "ok" else { return (learned["status"] as? String ?? "", 0) }
             var known = 0

@@ -202,6 +202,26 @@ private func fits(_ template: String, _ said: String) -> [Int: String]? { Blanks
 // MARK: All of it together
 
 extension SharedAgentTests {
+    /// Its number stays good when the page scrolls, and then something else is where it was.
+    @MainActor @Test func aRoutineNotesWhatWasPressedAlsoAfterScrolling() throws {
+        let before = AXTree.seen
+        defer { AXTree.seen = before; AXTree.forgetListing() }
+        func list(_ things: (name: String, y: CGFloat, id: pid_t)...) -> AXTree.Found {
+            let all = things.map { (info: UIElementInfo(role: "AXButton", name: $0.name, value: "", frame: CGRect(x: 0, y: $0.y, width: 100, height: 20), enabled: true), element: AXUIElementCreateApplication($0.id)) }
+            return AXTree.Found(app: "Example", title: "Panel", items: all, truncated: false, all: all)
+        }
+        let map = ScreenMapping(displayBounds: CGRect(x: 0, y: 0, width: 200, height: 100), imageSize: CGSize(width: 200, height: 100)), first = list(("Archive", 0, 1), ("Delete", 40, 2))
+        let line = try #require(AXTree.screenshotText(first, mapping: map, reuse: false, sameImage: false)?.split(separator: "\n").first { $0.contains("Archive") })
+        let number = try #require(Int(line.drop { !$0.isNumber }.prefix { $0.isNumber }))
+        func noted() -> String? { RoutineTrace.nameOf("ui_press", ["index": number]) }
+        AXTree.seen = first
+        #expect(noted() == "Archive")
+        AXTree.seen = list(("Archive", -40, 1), ("Delete", 0, 2))
+        #expect(noted() == "Archive")
+        AXTree.seen = list(("Delete", 0, 2))
+        #expect(noted() == nil)   // then nothing is learned, rather than something wrong
+    }
+
     /// The pretend Mac, and an AI whose steps the test gives.
     @MainActor private final class SearchScene {
         let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared, routines = SavedRoutines.shared
@@ -228,7 +248,7 @@ extension SharedAgentTests {
         func learn(_ words: String, _ request: String, again: Bool? = nil) async {
             (done, session.phase) = ([], .idle)
             session.submit(request)
-            #expect(await AppControl.waitUntil(5) { self.agent.isAtWork })
+            #expect(await AppControl.waitUntil(5) { self.agent.isAtWork && self.heard.contains(request) })   // `cat` writes it down a moment later
             for (id, steps) in [("a", [step("open_app", ["name": "Notes"])]), ("b", [step("press_when_shown", ["name": "Search"]), step("type_text", ["text": words])])] {
                 agent.handle(["type": "assistant", "message": ["content": [["type": "tool_use", "id": id, "name": "mcp__aurafall__do_steps"]]]])
                 _ = await Tools.call("do_steps", ["steps": steps, "say": id == "b" ? "Here." : ""].merging(id == "b" ? ["again": again ?? true] : [:]) { $1 })
@@ -250,7 +270,7 @@ extension SharedAgentTests {
         #expect(!scene.session.isInstant("search Notes for the garden plan") && scene.session.isInstant("scroll down"))   // more words may follow, so the usual pause counts
         let before = scene.heard
         await scene.ask("search Notes for the garden plan")
-        #expect(scene.done == ["open_app Notes", "press_when_shown Search", "type_text the garden plan"] && scene.session.reply == "Here." && scene.heard == before)   // no AI
+        #expect(scene.done == ["open_app Notes", "press_when_shown Search", "type_text the garden plan"] && scene.session.reply == "Here." && scene.heard == before && !scene.agent.isAtWork)   // no AI
         #expect(scene.session.preference == Session.savedRoutine && scene.routines.all.first?.uses == 1)
     }
 
@@ -330,7 +350,7 @@ extension SharedAgentTests {
         func learn(_ name: String, _ text: String, _ request: String, again: Bool? = nil) async {
             fresh()
             session.submit(request)
-            #expect(await AppControl.waitUntil(5) { self.agent.isAtWork })
+            #expect(await AppControl.waitUntil(5) { self.agent.isAtWork && self.heard.contains(request) })   // `cat` writes it down a moment later
             agent.handle(["type": "assistant", "message": ["content": [["type": "tool_use", "id": "a", "name": "mcp__aurafall__do_steps"]]]])
             _ = await Tools.call("do_steps", ["steps": Array(message(name, text).dropLast()), "say": ""])
             _ = await Tools.call("screenshot", [:])
@@ -354,12 +374,12 @@ extension SharedAgentTests {
         let before = scene.heard
         await scene.ask("text Mum on Instagram I'm on my way")
         #expect(scene.done == ["open_url https://www.instagram.com/direct/inbox/", "press_when_shown Search", "type_text Mum", "press_keys return", "type_text I'm on my way", "press_keys return"])
-        #expect(scene.asked == ["text Mum on Instagram I'm on my way"] && scene.session.reply == "Sent to Mum." && scene.heard == before)   // asked as ever, and no AI
+        #expect(scene.asked == ["text Mum on Instagram I'm on my way"] && scene.session.reply == "Sent to Mum." && scene.heard == before && !scene.agent.isAtWork)   // asked as ever, and no AI
         #expect(scene.session.preference == Session.savedRoutine && scene.routines.all.first?.uses == 1)
 
         scene.agrees = false
         await scene.ask("text Mum on Instagram see you")
-        #expect(scene.session.reply == "Okay, I didn't do it." && scene.done.count == 4 && scene.heard == before && scene.routines.all.count == 1)
+        #expect(scene.session.reply == "Okay, I didn't do it." && scene.done.count == 4 && scene.heard == before && !scene.agent.isAtWork && scene.routines.all.count == 1)
     }
 
     @MainActor @Test func theWrongChatGoesToTheAIAndNothingIsSent() async throws {

@@ -302,7 +302,7 @@ extension PressWhenShown.Window {
             var point = thing.info.frame?.center
             if let element = thing.element {
                 guard AX.visibleFrame(element, in: AX.surroundings(of: element)) != nil else { throw ToolError.failed("It is there but out of view. Scroll to it first.") }
-                point = try AXTree.press(thing.info, element)
+                point = try await AXTree.press(thing.info, element)
             }
             guard let point else { return }   // pressed without the mouse
             guard let app, AppControl.owner(at: point) == app.processIdentifier else { throw ToolError.failed("Another window is in front of it. Take a look.") }

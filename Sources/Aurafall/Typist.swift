@@ -151,7 +151,7 @@ struct Typist {
         return isSameNumber(entry, value, in: box) || TypedText.state(of: entry, before: "", after: value) == .arrived
     }
     /// Chrome tells what is in a field for numbers only as a number, so 12.5 for "12.50".
-    private static func isSameNumber(_ entry: String, _ value: String, in box: TypingBox) -> Bool {
+    static func isSameNumber(_ entry: String, _ value: String, in box: TypingBox) -> Bool {
         guard box.role == "AXIncrementor", let value = Double(value) else { return false }
         return [".", ""].contains { comma in
             Double(entry.trimmingCharacters(in: .whitespacesAndNewlines).replacing(",", with: comma)).map { abs($0 - value) <= abs(value) * 1e-6 } == true
@@ -553,13 +553,54 @@ enum TypedText {
         let want = core(typed), hasLetters = typed.contains { $0.isLetter || $0.isNumber }
         func flat(_ text: String) -> String { hasLetters ? text.filter { $0.isLetter || $0.isNumber }.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil) : text.filter { !$0.isWhitespace } }
         let old = flat(before), new = flat(after)
-        if count(of: want, in: new) > count(of: want, in: old) { return .arrived }
+        if count(of: want, in: new) > count(of: want, in: old), !isOtherNumber(typed, after) { return .arrived }
         if before == after { return new.contains(want) ? .other : .nothing }   // typed over the very same text, perhaps
         guard let added = added(from: old, to: new), !added.isEmpty else { return .other }
         // As it stands there, so no space or comma is typed twice.
         if let raw = Self.added(from: before, to: after).map(plain), !raw.isEmpty, plain(typed).hasPrefix(raw), raw.count < typed.count { return .missing(String(typed.dropFirst(raw.count))) }
         if want.hasPrefix(added) { return rest(of: typed, after: added.count, hasLetters: hasLetters).map(State.missing) ?? .other }
         return isPart(added, of: want) ? .gaps : .other
+    }
+
+    /// Whether a page has only written it its own way, such as "(555) 123-4567". A sign that is lost or somewhere else can make it something else.
+    static func isSame(_ typed: String, _ shown: String) -> Bool {
+        let want = core(typed), have = core(shown)
+        if isLong(typed), isLong(shown), have.hasSuffix(want) {   // perhaps with a country code in front
+            let extra = have.count - want.count, isAbroad = shown.contains("+")
+            return typed.contains("+") ? isAbroad && extra == 0 : extra == 0 || isAbroad && extra <= 3
+        }
+        let fits = have == want || have == want + "00" && number(shown)?.cents == 0   // ".00" may be added to a price
+        return fits && !isOtherNumber(typed, shown) && breaks(typed).isSubset(of: breaks(shown)) && isPart(signs(typed), of: signs(shown))
+    }
+
+    /// Some pages make 1250 of "12.50", 12.00 of "1200", 50 of "-50", or 11/22/026 of "1/12/2026". All the digits are there, but it is another number.
+    private static func isOtherNumber(_ typed: String, _ shown: String) -> Bool {
+        let isAll = core(typed) == core(shown)   // nothing else is there
+        if let one = number(typed), let other = number(shown) { return one.cents != other.cents || isAll && one.whole != other.whole || hasMinus(typed) && !hasMinus(shown) }
+        guard !typed.contains(where: \.isLetter), isAll, !(isLong(typed) && isLong(shown)) else { return false }
+        let there = breaks(shown)
+        return there.count > 1 && !breaks(typed).isSubset(of: there)
+    }
+    private static func hasMinus(_ text: String) -> Bool { text.range(of: #"^\D*[-−–—]\D*\d"#, options: .regularExpression) != nil }
+    /// Phone and card numbers, of which only the digits count. They are longer than any date.
+    private static func isLong(_ text: String) -> Bool {
+        text.range(of: #"^\s*\+?[\d(][\d\s()-]*$"#, options: .regularExpression) != nil && text.count(where: \.isNumber) > 8
+    }
+    /// After how many letters and digits something else comes.
+    private static func breaks(_ text: String) -> Set<Int> {
+        var count = 0
+        return Set(text.split { !$0.isLetter && !$0.isNumber }.map { count += core(String($0)).count; return count })
+    }
+    /// Quotes and dashes may have got the app's own look.
+    private static func signs(_ text: String) -> String {
+        let plain: [Character: Character] = ["‘": "'", "’": "'", "“": "\"", "”": "\"", "„": "\"", "−": "-", "–": "-", "—": "-"]
+        return String(text.filter { !$0.isLetter && !$0.isNumber && !$0.isWhitespace }.map { plain[$0] ?? $0 })
+    }
+    /// What comes before and after the point, if the text has one number and no more.
+    private static func number(_ text: String) -> (whole: String, cents: Double)? {
+        guard text.range(of: #"^\D*\d{1,3}([.,'’\s]?\d{3})*([.,]\d{1,2})?\D*$"#, options: .regularExpression) != nil else { return nil }
+        let part = text.range(of: #"[.,]\d{1,2}(?=\D*$)"#, options: .regularExpression)
+        return (text[..<(part?.lowerBound ?? text.endIndex)].filter(\.isNumber), part.flatMap { Double("0\(text[$0].replacing(",", with: "."))") } ?? 0)
     }
 
     /// Whether the box seems to have made something of its own from it: names that became bubbles at the comma, so that only the last one is still text, or ":tada:" that became a picture.
