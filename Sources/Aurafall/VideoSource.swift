@@ -16,17 +16,22 @@ struct VideoPicture: @unchecked Sendable {
     let pixels: CVPixelBuffer
     let changed: Double   // how much of it, from 0 to 1
     let taken: ContinuousClock.Instant
+    /// When much of the screen last changed, in this picture or in one before it that nobody got.
+    let moved: ContinuousClock.Instant?
     var size: (width: Int, height: Int) { (CVPixelBufferGetWidth(pixels), CVPixelBufferGetHeight(pixels)) }
 }
 
 final class NewestPicture: @unchecked Sendable {
     private let lock = NSLock()
-    private var picture: VideoPicture?, count = 0
+    private var picture: VideoPicture?, count = 0, moved: ContinuousClock.Instant?
+    private static let much = 0.02
     var value: VideoPicture? { lock.withLock { picture } }
     func put(_ pixels: CVPixelBuffer, changed: Double) {
         lock.withLock {
+            let now = ContinuousClock.now
             count += 1
-            picture = VideoPicture(number: count, pixels: pixels, changed: changed, taken: .now)
+            if changed >= Self.much { moved = now }
+            picture = VideoPicture(number: count, pixels: pixels, changed: changed, taken: now, moved: moved)
         }
     }
     func forget() { lock.withLock { picture = nil } }

@@ -207,7 +207,7 @@ final class PhoneLink: ObservableObject {
     /// What can be asked for, and how large its body may be.
     private static let routes: [String: (method: String, limit: Int)] = [
         "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/wake": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
-        "/v1/audio": ("POST", 300_000), "/v1/overheard": ("POST", 300_000), "/v1/audio/whole": ("POST", 0), "/v1/called": ("POST", 0),
+        "/v1/audio": ("POST", 300_000), "/v1/overheard": ("POST", 300_000), "/v1/audio/whole": ("POST", 0), "/v1/called": ("POST", 0), "/v1/scroll": ("POST", 512),
         "/v1/agent-alert/ack": ("POST", 512),
         "/v1/voice": ("GET", 0), "/v1/voice/begin": ("POST", 512), "/v1/voice/sentence": ("POST", Wave.maxBytes), "/v1/voice/learn": ("POST", 0),
         "/v1/settings": ("GET", 0), "/v1/settings/change": ("POST", 64_000),
@@ -320,14 +320,15 @@ final class PhoneLink: ObservableObject {
             return .done
         case "/v1/stop": Session.shared.submit("stop", from: phone.id); return .done
         case "/v1/screen": return if let view = r.headers["x-live"] { await watch(view, r, on: connection, phone) } else { await screen(for: phone.id) }
-        case "/v1/screen/video": return await film(r.headers["x-live"] ?? "", on: connection, phone)
+        case "/v1/screen/video": return await film(r.headers["x-live"] ?? "", on: connection, phone, showsScrolls: r.headers["x-scrolls"] == "1")
+        case "/v1/scroll": return await scroll(r, phone)
         case "/v1/unpair":
             connection.phone = nil   // so that this answer still gets through
             remove(phone.id)
             return .done
         default:
             let id = String(r.path.dropFirst(Self.speechPath.count))
-            return if id.hasSuffix(Self.partsPath) { await pour(String(id.dropLast(Self.partsPath.count)), after: r.headers["x-from"], packed: r.headers["x-sound"] == "adpcm", for: phone.id, on: connection) } else { await speech(id, for: phone.id) }
+            return if id.hasSuffix(Self.partsPath) { await pour(String(id.dropLast(Self.partsPath.count)), after: r.headers["x-from"], packed: r.headers["x-sound"] == "adpcm", telling: r.headers["x-says"] == "1", for: phone.id, on: connection) } else { await speech(id, for: phone.id) }
         }
     }
 
@@ -679,7 +680,7 @@ final class PhoneLink: ObservableObject {
             let outcome = try await ScreenWatch.shared.next(after: r.headers["if-none-match"], view: view, phone: phone.id, name: phone.name) { isGone }
             guard phones.contains(phone.id) else { return .error(401, "This phone isn't paired with this Mac any more.") }
             return switch outcome {
-            case .picture(let new): PhoneAnswer(type: "image/jpeg", body: new.jpeg, headers: ["ETag": new.tag])
+            case .picture(let new): PhoneAnswer(type: "image/jpeg", body: new.jpeg, headers: ["ETag": new.tag].merging(ScreenWatch.shared.marks(of: view).shown(by: new.taken).map { ["X-Scroll": "\($0)"] } ?? [:]) { $1 })
             case .unchanged: .done
             case .ended: .error(409, "Somebody at your Mac ended this.")
             }
@@ -687,13 +688,13 @@ final class PhoneLink: ObservableObject {
     }
 
     /// The screen as video, see `ScreenVideo`. The phone answers while it goes on, which only works over `DirectLink`.
-    private func film(_ view: String, on connection: PhoneConnection, _ phone: PairedPhone) async -> PhoneAnswer? {
+    private func film(_ view: String, on connection: PhoneConnection, _ phone: PairedPhone, showsScrolls: Bool) async -> PhoneAnswer? {
         guard UUID(uuidString: view) != nil else { return .error(400, "The request has no number.") }
         guard !Voice.isScreenLocked() else { return .error(503, "Your Mac is locked") }
         guard ScreenWatch.shared.mayStay(view, phone.id, phone.name) else { return .error(409, "Somebody at your Mac ended this.") }
         let source = ScreenWatch.shared.source(), own = phones.language(of: phone.id)
         do { try await source.check() } catch { return Self.noPicture(error) }
-        let video = ScreenVideo(source, noPicture: own.own("Your Mac couldn't take a picture of its screen. It may be locked or asleep."), send: { await connection.send($0, isAnswer: true) }, receive: { await connection.receive() })
+        let video = ScreenVideo(source, noPicture: own.own("Your Mac couldn't take a picture of its screen. It may be locked or asleep."), marks: showsScrolls ? ScreenWatch.shared.marks(of: view) : nil, send: { await connection.send($0, isAnswer: true) }, receive: { await connection.receive() })
         await connection.converse("application/octet-stream", linger: server.deadlines.linger) {
             await video.run { @MainActor [phones] in
                 if Voice.isScreenLocked() { return own.own("Your Mac is locked") }
@@ -704,6 +705,25 @@ final class PhoneLink: ObservableObject {
         ScreenWatch.shared.left(view)
         return nil
     }
+
+    /// Scrolls the active window for somebody who watches it: at once, without the AI. Never while a request is worked on, as what it is about to click would move away.
+    private func scroll(_ r: HTTPRequest, _ phone: PairedPhone) async -> PhoneAnswer {
+        guard let view = r.headers["x-live"], UUID(uuidString: view) != nil, let json = Self.object(r.body), let id = (json["id"] as? Int).flatMap(UInt32.init(exactly:)),
+              let pixels = json["by"] as? Int, (-Self.furthestScroll...Self.furthestScroll).contains(pixels), pixels != 0 else { return .error(400, "That request isn't complete.") }
+        guard !Voice.isScreenLocked() else { return .error(503, "Your Mac is locked") }
+        guard !ScreenWatch.shared.hasEnded(view) else { return .error(409, "Somebody at your Mac ended this.") }
+        guard Session.shared.isFree else { return .error(409, "Your Mac is busy with a request. You can scroll once it's done.") }
+        guard !ComputerControl.shared.humanIsActive else { return .error(409, "Somebody is using your Mac right now.") }
+        do { try await scrollScreen(pixels) } catch ToolError.permission { return .error(503, "Aurafall isn't allowed to scroll yet. On your Mac, turn on Accessibility for it in System Settings.") } catch {
+            return .error(409, "There is no window to scroll on your Mac.")
+        }
+        ScreenWatch.shared.scrolled(id, in: view)
+        let way = phone.device.flatMap(direct.way(of:))
+        return .json(["way": way == .direct ? "direct" : way == .relay ? "relay" : "tailscale"])
+    }
+    private static let furthestScroll = 2_000
+    /// Tests replace it.
+    var scrollScreen: (Int) async throws -> Void = { try await ComputerControl.shared.scrollWatched($0) }
 
     private static func noPicture(_ error: Error) -> PhoneAnswer {
         if case ToolError.permission = error { return .error(503, "Aurafall isn't allowed to see the screen yet. On your Mac, turn on Screen Recording for it in System Settings.") }
@@ -862,10 +882,10 @@ final class PhoneLink: ObservableObject {
 
     private static let partsPath = "/parts"
     /// The reply while it is still being turned into sound, so that the phone can begin with the first sentence. See `PhoneSpeech.pieces`.
-    private func pour(_ id: String, after sent: String?, packed: Bool, for phone: UUID, on connection: PhoneConnection) async -> PhoneAnswer? {
+    private func pour(_ id: String, after sent: String?, packed: Bool, telling: Bool, for phone: UUID, on connection: PhoneConnection) async -> PhoneAnswer? {
         guard let start = Int(sent ?? "0"), start >= 0, start % 2 == 0 else { return .error(400, "That request isn't complete.") }
         guard let speech = speeches.first(where: { $0.id == id && $0.phone == phone }) ?? alertSpeech(id, for: phone) else { return .error(404, "That reply is gone.") }
-        await connection.pour("application/octet-stream", linger: server.deadlines.linger, speech.pieces(from: start, packed: packed))
+        await connection.pour("application/octet-stream", linger: server.deadlines.linger, speech.pieces(from: start, packed: packed, telling: telling))
         return nil
     }
 

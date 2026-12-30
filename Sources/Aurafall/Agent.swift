@@ -100,7 +100,7 @@ final class Agent {
     purchase or payment, or permanently deleting files/data, and say which kind it is. The app knows what the user wants to be asked about. Give it the steps that do it: they run the moment it is approved, and never otherwise. If it returns cancelled, don't do it.
     - If an action reports the user is using the mouse/keyboard, stop and let them drive; they come first.
     - If the user asks to change reply colors, call set_reply_style; for bigger text pass size to show_text.
-    - When the user states a lasting preference, or you learn a project's folder, dev command or deploy page, save it with remember \
+    - When the user wants something said or done differently from now on, call save_rule. When they tell you a lasting fact about themselves, or you learn a project's folder, dev command or deploy page, save it with remember \
     (inside do_steps) and use it next time instead of looking around.
     - Never enter passwords or bypass security prompts; ask the user to do it.
 
@@ -194,6 +194,9 @@ final class Agent {
         }
     }
 
+    /// What the user has taught that went along with the latest request.
+    private(set) var supplied: TeachRules.Guidance?
+
     /// For tests: what goes along with a request.
     var onNote: ((String?) -> Void)?
 
@@ -212,6 +215,8 @@ final class Agent {
             warming = false
             if hasBegun { stopReply() }   // cancelled before that, Claude would forget the conversation so far too
         }
+        let taught = TeachRules.shared.guidance(for: text, front: NSWorkspace.shared.frontmostApplication?.localizedName ?? "")
+        supplied = taught
         let past = historyOwed ? Self.pastConversation : nil
         let id = turn, target = stdin
         let own = Self.openings(in: text, isSeen: early != nil), first = own + opened.filter { !own.contains($0) }, before = glance
@@ -235,7 +240,7 @@ final class Agent {
             }
             let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
             let begun = first.isEmpty ? nil : "[\(AppName.current) itself is opening \(first.compactMap(\.place).joined(separator: " and ")) and bringing it to the front, so go on from there and don't open it again.\(early != nil ? " The picture may be from just before that." : "")]"
-            let full = [past, cutOff, takeNotes(), text, note, inChinese, begun, ReplyLength.note(length), AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
+            let full = [past, cutOff, takeNotes(), text, note, inChinese, begun, ReplyLength.note(length), taught.note, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
                 let message = try Self.userMessage(full, screen: screen)
                 Performance.trace.emitEvent("ModelWrite")
@@ -784,7 +789,7 @@ final class Agent {
         do_steps returns a new frame. Batch only predictable steps. When they finish the task, give your short reply as say.
         Retain needed values across views. Ask before unsafe actions.
         """ : AppName.put(in: Self.systemPrompt)
-        if !guest { prompt += "\n\nReply in the language of the user's latest request. If that isn't clear, such as for a name or a number alone, use \(settings.ownLanguage.isChinese ? "standard Mandarin in Simplified Chinese" : "English")." }
+        if !guest { prompt += "\n\nReply in the language of the user's latest request. If that isn't clear, such as for a name or a number alone, use \(settings.ownLanguage.isChinese ? "standard Mandarin in Simplified Chinese" : "English").\n\n" + TeachRules.explanation }
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
         }
@@ -954,10 +959,10 @@ final class Agent {
                     if let id = block["id"] as? String, id == headStart?.id { headStart?.isComplete = true }
                     let short = name.replacingOccurrences(of: "mcp__aurafall__", with: "")
                     session.log("→ \(short)")
-                    if short != "remember", short != ReactionLog.toolName { callsInTurn += 1 }
+                    if short != "remember", short != ReactionLog.toolName, short != TeachByVoice.toolName { callsInTurn += 1 }
                     let steps = ((block["input"] as? [String: Any])?["steps"] as? [[String: Any]] ?? []).map(Tools.step)
                     let isOnlyLook = Self.checks.isSuperset(of: short == "do_steps" ? steps.map { $0["tool"] as? String ?? "" } : [short])
-                    if !isOnlyLook, short != ReactionLog.toolName { hasActed = true }
+                    if !isOnlyLook, short != ReactionLog.toolName, short != TeachByVoice.toolName { hasActed = true }
                     if told != nil, !isOnlyLook { told = nil; session.phase = .thinking }   // Claude is putting something right
                     if session.phase == .thinking { session.phase = .acting(Self.label(for: short)) }
                 }

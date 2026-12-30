@@ -46,6 +46,8 @@ data class MacState(
     /** What it says comes from a task scheduled earlier, and nobody has just asked for it. */
     val isUnasked: Boolean = false,
 ) {
+    /** What the conversation shows as the Mac's words. */
+    val shown get() = question ?: reply
     val isWorking get() = phase in setOf("thinking", "acting", "asking", "confirming", "paused")
     /** The Mac has gone on listening itself. The first state after connecting says nothing about that: it may be from an hour ago. */
     fun hasMovedSince(before: MacState?) = before != null && macListens != null && macListens != before.macListens

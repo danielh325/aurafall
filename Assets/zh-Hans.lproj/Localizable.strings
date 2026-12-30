@@ -835,3 +835,12 @@
 "That you stopped it." = "你停止了它。";
 "%@ remembers what follows from it, and what it learned goes to Claude with your requests. It never changes what %@ asks you first. Feedback is encrypted and stays on this Mac for %lld days, what was learned until you undo it. Requests without feedback are only counted." = "%@ 会记住从中得出的结论，学到的内容会随你的请求发送给 Claude。它绝不会改变 %@ 需要先问你的事情。反馈经过加密，在这台 Mac 上保留 %lld 天；学到的内容会保留到你撤销为止。没有反馈的请求只计数。";
 " passes them on to the maker of the model and" = "转发给模型的开发者，并";
+"From your custom instructions" = "来自你的自定义说明";
+"Make it a rule: %@" = "设为规则：%@";
+"For example: when a task fails, say why in one sentence." = "例如：任务失败时，用一句话说明原因。";
+"What you say in a request always comes before a rule, and a rule for something specific before a general one. Rules go to your AI along with the requests they may matter for. They never change what %@ asks you first." = "你在请求中说的话总是优先于规则，针对具体事情的规则优先于一般规则。规则会随可能相关的请求发送给你的 AI。它们绝不会改变 %@ 需要先问你的事情。";
+"Your rules and answers, what it learned from them, and learning from reactions" = "你的规则和回答、从中学到的内容，以及从反应中学习";
+"From Settings › Teach" = "来自“设置 › 教学”";
+"“When I ask about invoices, look in Numbers first.”" = "“我问发票时，先看 Numbers。”";
+"Find the invoice from May" = "找五月的发票";
+"Only a preview. Nothing is carried out." = "仅供预览，不会执行任何操作。";

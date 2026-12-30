@@ -5,11 +5,13 @@ import Foundation
 /// To the phone, each time one byte that says what follows:
 /// - 1, a picture: size (4 bytes), number (4), width (2), height (2), the last measured delay in ms (2), 1 if the screen has changed (1), then HEVC with start codes.
 /// - 2, nothing new for a while.
+/// - 3, only to a phone that asks for it: the number of a scroll (4) and of the picture (4) that is the first to show it, and comes next.
 /// - 0, the end: size (4), then why, as text.
 /// From the phone: 1 and the number (4) when a picture has arrived, 2 and the number when it can be seen there.
 actor ScreenVideo {
     private let source: any VideoSource
     private let noPicture: String   // in the phone's language
+    private let marks: ScrollMarks?
     private let send: @Sendable (Data) async -> Void, receive: @Sendable () async -> Data?
     private var encoder: ScreenEncoder?, size = (width: 0, height: 0)
     private var pace = VideoPace()
@@ -26,8 +28,8 @@ actor ScreenVideo {
     private static let push = 6, patience = 0.04
     private static let signOfLife = 10.0
 
-    init(_ source: any VideoSource, noPicture: String, send: @escaping @Sendable (Data) async -> Void, receive: @escaping @Sendable () async -> Data?) {
-        (self.source, self.noPicture, self.send, self.receive) = (source, noPicture, send, receive)
+    init(_ source: any VideoSource, noPicture: String, marks: ScrollMarks? = nil, send: @escaping @Sendable (Data) async -> Void, receive: @escaping @Sendable () async -> Data?) {
+        (self.source, self.noPicture, self.marks, self.send, self.receive) = (source, noPicture, marks, send, receive)
     }
 
     /// Until the phone hangs up or `mayGoOn`, asked every second, gives a reason to end.
@@ -87,6 +89,7 @@ actor ScreenVideo {
             for value in [size.width, size.height, min(delay, 65_535)] { head += Self.bytes(UInt16(value)) }
             head.append(isNew ? 1 : 0)
             pace.sent(number, bytes: frame.data.count, at: now)
+            if isNew, let scroll = marks?.shown(by: picture.moved) { head = Data([3]) + Self.bytes(scroll) + Self.bytes(number) + head }
             await send(head + frame.data)
             if look == .sharp, frame.data.count < 400 { again = Self.polish }   // nothing was missing any more
             lastSent = now

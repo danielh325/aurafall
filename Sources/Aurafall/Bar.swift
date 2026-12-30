@@ -370,12 +370,19 @@ struct BarView: View {
         .onHover { isInside in
             session.isPointerOnBar = isInside
             if isInside, !isCompact { BarController.shared.pointerArrived() }
+            if let preference = session.preference {
+                Text(preference).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
+                    .padding(.horizontal, 8).padding(.vertical, 3).glassEffect(.regular, in: .rect(cornerRadius: 9))
+                    .frame(maxWidth: BarController.widths.upperBound).help("From Settings › Teach")
+                    .transition(.opacity)
+            }
         }
         .padding(.vertical, 14).padding(.horizontal, Self.margin)
         .onDisappear { hovering = false }
         .animation(.spring(duration: 0.35), value: session.phase)
         .animation(.spring(duration: 0.35), value: agents.jobs)
         .animation(.spring(duration: 0.35), value: session.visibleReply)
+        .animation(.spring(duration: 0.35), value: session.preference)
         .animation(.spring(duration: 0.25), value: barWidth)
         .animation(.spring(duration: 0.3), value: isCompact)
     }
