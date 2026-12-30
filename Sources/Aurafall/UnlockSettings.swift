@@ -27,13 +27,13 @@ struct UnlockSettings: View {
                 }
                 .disabled(isBusy)
             } else { Text("Choose Only me and record your voice first.").foregroundStyle(.secondary) }
-            if let news { Text(news.text).font(.caption).foregroundStyle(news.isGood ? AnyShapeStyle(.green) : AnyShapeStyle(.red)) }
+            if let news { Text(Interface.text(news.text)).font(.caption).foregroundStyle(news.isGood ? AnyShapeStyle(.green) : AnyShapeStyle(.red)) }
         } header: { Text("Unlock with my voice") } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if unlock.isOn, voice.isOn, !unlock.knowsVoice { Hint("Your voice was recorded again, so type the password once more.", icon: "exclamationmark.circle") }
                 if unlock.isOn, !voice.isOn { Hint("Nothing unlocks this Mac until you choose Only me or People I add.", icon: "exclamationmark.circle") }
                 if unlock.isOn || voice.isOn {
-                    Hint("Say “Hey \(settings.wakeName), unlock my Mac” \(settings.wakeByName ? "here or " : "")into your paired phone.",
+                    Hint(settings.wakeByName ? "Say “Hey \(settings.wakeName), unlock my Mac” here or into your paired phone." : "Say “Hey \(settings.wakeName), unlock my Mac” into your paired phone.",
                          more: "Say it in one breath. At the Mac it also needs Listen for its name, in General. **Try it** locks the screen and unlocks it a few seconds later, so have your password at hand the first time. After a restart you have to sign in yourself once.")
                     Hint("A good recording or an AI copy of your voice can unlock it too.",
                          more: "The password stays in this Mac's Keychain, is only typed on the lock screen, and never goes to an AI.", icon: "exclamationmark.triangle")

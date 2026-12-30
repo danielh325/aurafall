@@ -1,7 +1,8 @@
 import Foundation
+import os
 
 /// "Okay, let me see." for requests that take long, so that whoever asked knows it is working. Nothing of this goes through Claude.
-/// Only at the Mac: a phone shows by itself that it is waiting, and takes anything it is told for the reply.
+/// Said where the request was, at the Mac or on the phone. A phone needs an app that can tell it from the reply, see `PhoneLink.fillIn`.
 @MainActor
 final class Meanwhile {
     static let shared = Meanwhile()
@@ -24,11 +25,19 @@ final class Meanwhile {
         return phrase
     }
 
+    /// How it is known that a request was meant for it. The microphone stays open until "bye", so what the user says to somebody else gets here as well.
+    enum Meant: String {
+        case typed = "it was typed", called = "its name or the button came just before", known = "the steps are known already"
+    }
+    /// Why anything was said, never what the request was.
+    static let log = Logger(subsystem: "local.jarvis.app", category: "meanwhile")
+
     private var watch: Task<Void, Never>?
     var say: (String, Language) -> Bool = { Speaker.shared.fillIn($0, in: $1) }   // tests listen in
 
     /// Starts the clock for a request that was just made. Whatever comes first, the reply or a newer request, ends it.
-    func begin(_ text: String, mayBeLong: Bool = true) {
+    /// Unless it is certain that somebody `meant` it, nothing is said before Claude has begun to do something: it may only have overheard them.
+    func begin(_ text: String, mayBeLong: Bool = true, meant: Meant? = .typed) {
         watch?.cancel()
         guard !Self.asksForSilence(text), !Voice.endsInGoodbye(text), !Agent.shared.isKeepingSilent else { return }
         let language = Language.of(text), asked = Session.shared.lastRequest, began = ContinuousClock.now
@@ -38,7 +47,10 @@ final class Meanwhile {
                 let words = next(of: phrases)
                 try? await Task.sleep(until: began + .seconds(seconds))
                 while !Task.isCancelled, isOpen(asked) {
-                    if isGoodMoment, say(words, language) { break }
+                    if isGoodMoment, let why = meant?.rawValue ?? (Agent.shared.hasActed ? "Claude has begun to do something" : nil), say(words, language) {
+                        Self.log.notice("said after \(Int(seconds)) s: \(why, privacy: .public)")
+                        break
+                    }
                     try? await Task.sleep(for: .seconds(Self.tick))
                 }
                 guard !Task.isCancelled, isOpen(asked) else { return }
@@ -50,7 +62,7 @@ final class Meanwhile {
     private func isOpen(_ asked: Date) -> Bool {
         let session = Session.shared
         switch session.phase { case .thinking, .acting: break; default: return false }
-        return session.lastRequest == asked && !Agent.shared.hasReplied && PhoneLink.shared.origin == nil
+        return session.lastRequest == asked && !Agent.shared.hasReplied && (PhoneLink.shared.origin == nil || PhoneLink.shared.mayFillIn)
             && AppSettings.shared.briefReplies != Teaching.Brief.silent.rawValue
     }
 

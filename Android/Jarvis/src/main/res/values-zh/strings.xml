@@ -40,6 +40,9 @@
     <string name="speak_chinese">改说普通话</string>
 
     <string name="language">你说的语言</string>
+    <string name="app_language">应用语言</string>
+    <string name="same_as_phone">与手机相同</string>
+    <string name="app_language_text">用于这个应用里显示的所有内容。你说的语言另外选择。</string>
     <string name="english">英文</string>
     <string name="chinese">普通话</string>
     <string name="stop_everything">全部停止</string>

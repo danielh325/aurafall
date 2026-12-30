@@ -30,6 +30,8 @@ HyperOS may warn about an app from outside its store, or refuse until its extra 
 
 ## Mandarin and English
 
+The texts of the app are in English or Chinese, like the phone or as chosen under **⋮ › App language**. What you speak is a separate choice.
+
 Just talk: the Mac works out the language (`X-Language: auto` in `/v1/say`). It detects Mandarin and English.
 An older Mac can't do that (its state has no `"auto": true`). Then choose 普 (Mandarin), or EN next to the big button before you talk; it also applies to the headset button. A request that is sent again keeps its language. The texts of the app follow the phone's language; sentences from the Mac appear as they come.
 The phone recognizes greetings locally. The Mac transcribes requests. The phone can read replies aloud when the Mac sends text alone.

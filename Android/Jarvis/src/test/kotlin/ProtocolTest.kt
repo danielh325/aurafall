@@ -110,4 +110,13 @@ class ProtocolTest {
         assertTrue(night.contains(1380) && night.contains(0) && night.contains(539) && !night.contains(540) && !night.contains(1379))
         assertTrue(Quiet(60, 120).contains(60) && !Quiet(60, 120).contains(120) && !Quiet(600, 600).contains(600))
     }
+
+    @Test fun `a countdown and what is said meanwhile`() {
+        val state = MacState.parse("""{"seq": 1, "phase": "confirming", "confirm": {"id": "c1", "what": "Send it", "secondsLeft": 7}, "aside": {"id": "a1", "text": "Just one moment.", "lang": "en", "speech": null}}""")
+        assertEquals(Confirm("c1", "Send it", 7), state.confirm)
+        assertEquals(Aside("a1", "Just one moment.", null, Lang.EN), state.aside)
+        val plain = MacState.parse("""{"seq": 1, "phase": "confirming", "confirm": {"id": "c1", "what": "Send it"}, "aside": {"text": "No number"}}""")
+        assertNull(plain.confirm?.secondsLeft)
+        assertNull(plain.aside)
+    }
 }

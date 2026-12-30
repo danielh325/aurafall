@@ -68,6 +68,7 @@ final class AppSettings: ObservableObject {
     var readSentences: [String] { get { readSentencesList.split(separator: "\n").map(String.init) } set { readSentencesList = newValue.joined(separator: "\n") } }
     @AppStorage("understandChinese", store: .app) var understandChinese = false   // speech from phones set to Chinese
     @AppStorage("usageAlerts", store: .app) var usageAlerts = false               // tell when a used-up plan starts afresh, see `UsageAlerts`
+    @AppStorage("interfaceLanguage", store: .app) var interfaceLanguage = ""     // empty = the one of this Mac, see `Interface`
     @AppStorage("quietHours", store: .app) var quietHours = false                 // no sound by itself between these two, in minutes since midnight
     @AppStorage("quietFrom", store: .app) var quietFrom = 23 * 60
     @AppStorage("quietTo", store: .app) var quietTo = 9 * 60

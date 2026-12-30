@@ -38,7 +38,7 @@ struct VoiceCheckSettings: View {
             if settings.onlyMyVoice, check.state == .ready {
                 Section {
                     if listening != nil { hearing } else { voices }
-                    if let result { Label(result.text, systemImage: result.icon).fixedSize(horizontal: false, vertical: true) }
+                    if let result { Label(Interface.text(result.text), systemImage: result.icon).fixedSize(horizontal: false, vertical: true) }
                 } header: { Text("Voices") } footer: {
                     if listening == nil {
                         Hint("Read 12 short and long sentences aloud, about 2 minutes. Then do the same in the phone app.",
@@ -90,7 +90,7 @@ struct VoiceCheckSettings: View {
     }
 
     private func row(for guest: String?) -> some View {
-        let known = check.profiles.filter { $0.guest == guest }, name = guest ?? "You", microphones = known.filter(\.isMicrophoneKnown).map(\.microphone)
+        let known = check.profiles.filter { $0.guest == guest }, name = guest ?? tr("You"), microphones = known.filter(\.isMicrophoneKnown).map(\.microphone)
         return LabeledContent {
             Button(known.isEmpty ? "Record" : "Train more", systemImage: "mic") { record(guest) }
             if !known.isEmpty {
@@ -100,7 +100,7 @@ struct VoiceCheckSettings: View {
         } label: {
             Text(name)
             if !known.isEmpty {
-                Text(microphones.isEmpty ? "Recorded" : microphones.joined(separator: ", "))
+                Text(microphones.isEmpty ? tr("Recorded") : microphones.joined(separator: ", "))
                 if known.allSatisfy({ $0.sample == nil }) { Text("Record again for noisy rooms.").foregroundStyle(Brand.ember) }
             }
         }
@@ -163,7 +163,8 @@ struct VoiceCheckSettings: View {
             var known = 0
             try await read(tests, of: training, .testing)
             for n in tests where training.test(n).now { known += 1 }
-            result = ("Done. \(AppName.current) now knows \(guest.map { "\($0)'s" } ?? "your") voice. It recognized \(known) of \(tests.count) new sentences.", known * 2 > tests.count ? "checkmark.circle" : "exclamationmark.triangle")
+            let score = tr("It recognized \(known) of \(tests.count) new sentences.")
+            result = ((guest.map { tr("Done. \(AppName.current) now knows \($0)'s voice.") } ?? tr("Done. \(AppName.current) now knows your voice.")) + " " + score, known * 2 > tests.count ? "checkmark.circle" : "exclamationmark.triangle")
         }
     }
 
@@ -183,11 +184,11 @@ struct VoiceCheckSettings: View {
     private func tryIt() async throws {
         step = .trying
         result = switch await OwnWords(check).listen(to: try await VoiceCheck.nextSentence(from: Voice.shared.tap)).who {
-        case .owner: ("That's you.", "checkmark.circle")
-        case .guest(let name): ("That's \(name).", "checkmark.circle")
-        case .several(let people): ("That's \(people.map { $0 ?? "you" }.formatted(.list(type: .and))).", "checkmark.circle")
-        case .unsure, .someoneElse: ("That didn't sound like \(settings.alsoGuests && !check.guests.isEmpty ? "anyone I know" : "you"). If it was, record again.", "person.fill.xmark")
-        case .off: ("Something went wrong. Please try again.", "exclamationmark.triangle")
+        case .owner: (tr("That's you."), "checkmark.circle")
+        case .guest(let name): (tr("That's \(name)."), "checkmark.circle")
+        case .several(let people): (tr("That's \(people.map { $0 ?? tr("you") }.formatted(.list(type: .and).locale(settings.ownLanguage.locale)))."), "checkmark.circle")
+        case .unsure, .someoneElse: (settings.alsoGuests && !check.guests.isEmpty ? tr("That didn't sound like anyone I know. If it was, record again.") : tr("That didn't sound like you. If it was, record again."), "person.fill.xmark")
+        case .off: (tr("Something went wrong. Please try again."), "exclamationmark.triangle")
         }
     }
 
@@ -198,7 +199,7 @@ struct VoiceCheckSettings: View {
         listening = Task {
             defer { listening = nil }
             guard await Voice.requestAuthorization() else {
-                result = ("\(AppName.current) needs Microphone access in System Settings › Privacy & Security.", "mic.slash")
+                result = (tr("\(AppName.current) needs Microphone access in System Settings › Privacy & Security."), "mic.slash")
                 return
             }
             Voice.shared.stop()
@@ -214,7 +215,7 @@ struct VoiceCheckSettings: View {
     }
 
     private func delete(_ guest: String?) {
-        do { try check.save(check.profiles.filter { $0.guest != guest }); result = nil } catch { result = ("Couldn't delete it: \(error.localizedDescription)", "exclamationmark.triangle") }
+        do { try check.save(check.profiles.filter { $0.guest != guest }); result = nil } catch { result = (tr("Couldn't delete it: \(error.localizedDescription)"), "exclamationmark.triangle") }
     }
 }
 

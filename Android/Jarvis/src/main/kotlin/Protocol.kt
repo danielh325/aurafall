@@ -17,6 +17,9 @@ data class Quiet(val from: Int, val to: Int) {
     }
 }
 
+/** Said while the reply is still to come, such as "Just one moment." It is no answer. */
+data class Aside(val id: String, val text: String, val speech: String?, val lang: Lang)
+
 data class AgentAlert(val id: String, val text: String, val lang: Lang)
 
 /** What the Mac is doing: the state in "Phone protocol, version 1" (docs/ecosystem.md). Always complete. */
@@ -37,6 +40,7 @@ data class MacState(
     val agentAlertsReady: Boolean = false,
     /** When the Mac last heard what this phone had sent, so that it goes on listening instead. */
     val macListens: Long? = null,
+    val aside: Aside? = null,
     /** Null if the user wants no quiet hours, or the Mac doesn't know them. */
     val quiet: Quiet? = null,
     /** What it says comes from a task scheduled earlier, and nobody has just asked for it. */
@@ -76,6 +80,10 @@ data class MacState(
                     }
                 }.orEmpty(),
                 agentAlertsReady = optBoolean("agentAlertsReady"),
+                aside = optJSONObject("aside")?.let { a ->
+                    val id = a.text("id")?.takeIf(ID::matches) ?: return@let null
+                    Aside(id, a.text("text") ?: return@let null, a.text("speech")?.takeIf(ID::matches), Lang.of(a.text("lang")))
+                },
                 isUnasked = optBoolean("unasked"),
                 quiet = optJSONObject("quiet")?.let { Quiet.of(it.optInt("from", -1), it.optInt("to", -1)) },
                 macListens = optLong("macListens").takeIf { it > 0 },

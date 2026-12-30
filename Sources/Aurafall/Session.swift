@@ -124,15 +124,15 @@ final class Session: ObservableObject {
     }
 
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
-    /// `note`: what Claude should know besides. `byOwner`: it was their voice for sure, which is what unlocking takes.
-    func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false, isSpokenHere: Bool = false) {
+    /// `isCalled`: said right after its name or the button, and not just overheard later in a conversation. `note`: what Claude should know besides. `byOwner`: it was their voice for sure, which is what unlocking takes.
+    func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false, isSpokenHere: Bool = false, isCalled: Bool = false) {
         LiveGuide.shared.cancel()
         if confirmID != nil, !Voice.isGoodbye(text) {   // also about what a phone asked for
             switch settles(text) {
             case true?: return
             case nil where isReadingAnswer: resolveConfirm(false)   // they went on talking, so it was more than an answer
             case nil:
-                Task { if await !settlesOnceUnderstood(text) { submit(text, from: phone, note: note, byOwner: byOwner, isSpokenHere: isSpokenHere) } }
+                Task { if await !settlesOnceUnderstood(text) { submit(text, from: phone, note: note, byOwner: byOwner, isSpokenHere: isSpokenHere, isCalled: isCalled) } }
                 return
             case false?: break
             }
@@ -177,12 +177,12 @@ final class Session: ObservableObject {
             ReactionLog.shared.chose("routine")
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
-            Meanwhile.shared.begin(text, mayBeLong: false)   // it has the steps already
+            Meanwhile.shared.begin(text, mayBeLong: false, meant: .known)   // it has the steps already
             return run(routine, text)
         }
         phase = .thinking
         Agent.shared.send(text, note: note)
-        Meanwhile.shared.begin(text)
+        Meanwhile.shared.begin(text, meant: isCalled ? .called : phone == nil && !isSpokenHere ? .typed : nil)
     }
 
     /// Something the user scheduled earlier. Nobody may be looking, so `TaskScheduler` makes everything risky wait for a yes.
@@ -287,6 +287,7 @@ final class Session: ObservableObject {
 
     /// Shows, speaks and remembers the outcome of something done without Claude.
     func finish(_ text: String, _ outcome: String, spoken: Bool = true) {
+        let outcome = Language.of(text).isChinese ? Language.zh.own(outcome) : outcome   // answered in the language it was asked in
         reply = outcome
         log("You: \(text)")
         Agent.record("User: \(text)")
@@ -336,8 +337,8 @@ final class Session: ObservableObject {
                     if case .openURL = step, step != steps.last { await AppControl.waitUntil(1.5) { Browser.isFront } }
                 }
                 let isSpoken = steps.contains(where: \.isSpoken), brief = Teaching.Brief(rawValue: AppSettings.shared.briefReplies) ?? .full
-                finish(text, done.joined(separator: " "), spoken: isSpoken && brief == .full)
-                if isSpoken, brief == .done, PhoneLink.shared.origin == nil { Speaker.shared.say("Done.") }
+                finish(text, done.map(Language.of(text).own).joined(separator: " "), spoken: isSpoken && brief == .full)
+                if isSpoken, brief == .done, PhoneLink.shared.origin == nil { Speaker.shared.say(Language.of(text).own("Done.")) }
             } catch is CancellationError {
                 if request == lastRequest, phase == .paused { phase = .idle }
                 return
@@ -346,7 +347,7 @@ final class Session: ObservableObject {
                 Agent.shared.note("tried shortcuts for the next request. Done: \(done.isEmpty ? "nothing" : done.joined(separator: " ")) Then: \(why)")
                 phase = .thinking
                 Agent.shared.send(text)
-                Meanwhile.shared.begin(text)
+                Meanwhile.shared.begin(text, meant: .known)
                 return
             } catch {
                 reply = (error as? ToolError)?.message ?? error.localizedDescription

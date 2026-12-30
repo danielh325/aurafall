@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Settings › Tasks: what is waiting for its time or its condition, and what came of the rest.
 struct TaskSettings: View {
+    @ObservedObject private var settings = AppSettings.shared
     @ObservedObject var scheduler = TaskScheduler.shared
     @ObservedObject var shortcuts = TaskShortcuts.shared
     @State private var draft: TaskDraft?
@@ -19,12 +20,12 @@ struct TaskSettings: View {
         Form {
             Section {
                 HStack {
-                    if let problem { Text(problem).font(.caption).foregroundStyle(.red) } else if waiting.isEmpty { Text("Nothing is waiting.").foregroundStyle(.secondary) } else { Text("\(waiting.count) waiting") }
+                    if let problem { Text(Interface.text(problem)).font(.caption).foregroundStyle(.red) } else if waiting.isEmpty { Text("Nothing is waiting.").foregroundStyle(.secondary) } else { Text("\(waiting.count) waiting") }
                     Spacer()
                     Button("New task") { draft = TaskDraft() }.buttonStyle(.glassProminent)
                 }
                 .controlSize(.large)
-                if let why = scheduler.letsSleep, waiting.contains(where: \.keepsAwake) { Hint("Your Mac may sleep now, because \(why).", icon: "exclamationmark.triangle") }
+                if let why = scheduler.letsSleep, waiting.contains(where: \.keepsAwake) { Hint("Your Mac may sleep now, because \(Interface.text(why)).", icon: "exclamationmark.triangle") }
             } footer: {
                 Hint("Done once, at a set time or when something happens. Or say it: “When my GPT usage has reset, send Continue in my ChatGPT chat.”",
                      more: "It works from your phone too. If something is missing, \(AppName.current) asks, and nothing starts before you have said yes to all of it. You can also ask “what are you waiting for?” or say “give it another hour”.\n\nYour Mac has to be unlocked and \(AppName.current) open. With the lid closed, turn on Stay awake too.")
@@ -62,7 +63,7 @@ struct TaskSettings: View {
                         HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(task.action).lineLimit(2)
-                                Text([task.state.label, task.ended?.formatted(date: .abbreviated, time: .shortened), task.result].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                                Text([Interface.text(task.state.label), task.ended?.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: settings.ownLanguage.locale)), task.result].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Button("Again…") { edit(task, asNew: true) }
@@ -70,7 +71,7 @@ struct TaskSettings: View {
                         }
                         .buttonStyle(.borderless)
                     }
-                    if over.count > Self.shown { Button(showsAll ? "Less" : "More (\(over.count - Self.shown))") { showsAll.toggle() }.buttonStyle(.borderless) }
+                    if over.count > Self.shown { Button(showsAll ? tr("Less") : tr("More (\(over.count - Self.shown))")) { showsAll.toggle() }.buttonStyle(.borderless) }
                 }
             }
         }
@@ -109,7 +110,7 @@ private struct TaskRow: View {
     let edit: () -> Void, run: () -> Void
 
     var body: some View {
-        LabeledContent("When") { Text(task.condition ?? task.at.map { ScheduledTask.clock($0) } ?? "Right away").multilineTextAlignment(.trailing) }
+        LabeledContent("When") { Text(task.condition ?? task.at.map(Interface.clock) ?? tr("Right away")).multilineTextAlignment(.trailing) }
         LabeledContent("Then") {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(task.action)
@@ -117,13 +118,13 @@ private struct TaskRow: View {
             }
             .multilineTextAlignment(.trailing)
         }
-        if let every = task.every { LabeledContent("Check") { Text("every \(every == 1 ? "minute" : StayAwakeRequest.spoken(every, inChinese: false))\(task.place.map { ", in \($0.name)" } ?? "")") } }
+        if let every = task.every { LabeledContent("Check") { Text(verbatim: (every == 1 ? tr("every minute") : tr("every \(Interface.time(every))")) + (task.place.map { tr(", in \($0.name)") } ?? "")) } }
         LabeledContent("Give up") { Text(ScheduledTask.clock(task.giveUp)) }
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(scheduler.looking == task.id ? "Checking…" : task.state.label).fontWeight(.semibold).foregroundStyle(task.state == .waiting ? AnyShapeStyle(.primary) : AnyShapeStyle(Brand.coral))
+                Text(Interface.text(scheduler.looking == task.id ? "Checking…" : task.state.label)).fontWeight(.semibold).foregroundStyle(task.state == .waiting ? AnyShapeStyle(.primary) : AnyShapeStyle(Brand.coral))
                 if task.state == .waiting, let last = task.lastLook {
-                    Text("Last check \(ScheduledTask.clock(last)): \(task.problem ?? task.seen ?? "not yet")\(task.nextLook.map { ". Next \(ScheduledTask.clock($0))" } ?? "")").font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: tr("Last check \(Interface.clock(last)): \(task.problem ?? task.seen ?? tr("not yet"))") + (task.nextLook.map { tr(". Next \(Interface.clock($0))") } ?? "")).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer()
@@ -335,7 +336,7 @@ struct TaskEditor: View {
                             if let giveUp = draft.giveUp { DatePicker("Give up", selection: Binding(get: { giveUp }, set: { draft.giveUp = $0 }), in: Date()...).labelsHidden() }
                             Menu(draft.giveUp == nil ? "Choose" : "After…") {
                                 ForEach(Self.spans, id: \.self) { span in
-                                    Button("\(StayAwakeRequest.spoken(span, inChinese: false))\(draft.kind == .time ? " later" : "")") { draft.giveUp = (draft.kind == .time ? draft.at : Date()) + Double(span) * 60 }
+                                    Button(draft.kind == .time ? tr("\(Interface.time(span)) later") : Interface.time(span)) { draft.giveUp = (draft.kind == .time ? draft.at : Date()) + Double(span) * 60 }
                                 }
                             }
                             .fixedSize()
@@ -348,7 +349,7 @@ struct TaskEditor: View {
             }
             .formStyle(.grouped).scrollContentBackground(.hidden)
             HStack {
-                Text(problem ?? draft.problem() ?? taken ?? "").font(.caption).foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                Text(Interface.text(problem ?? draft.problem() ?? taken ?? "")).font(.caption).foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                 Spacer()
                 if isStarting { ProgressView().controlSize(.small) }
                 Button("Cancel") { starting?.cancel(); onDone() }.buttonStyle(.glass).keyboardShortcut(.cancelAction)

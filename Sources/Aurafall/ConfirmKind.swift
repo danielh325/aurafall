@@ -98,14 +98,14 @@ struct ConfirmSettings: View {
             Section {
                 HStack(spacing: 8) {
                     Spacer()
-                    ForEach(["At my Mac", "Phone or away"], id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).frame(width: Self.width, alignment: .trailing) }
+                    ForEach(["At my Mac", "Phone or away"], id: \.self) { Text(Interface.text($0)).font(.caption).foregroundStyle(.secondary).frame(width: Self.width, alignment: .trailing) }
                 }
                 .accessibilityHidden(true)   // each choice says it itself
                 ForEach(ConfirmKind.allCases) { kind in
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(kind.title)
-                            Text(kind.detail).font(.subheadline).foregroundStyle(.secondary)
+                            Text(Interface.text(kind.title))
+                            Text(Interface.text(kind.detail)).font(.subheadline).foregroundStyle(.secondary)
                             if kind.isStrict, settings.confirmLevels[kind] == .never || settings.farConfirmLevels[kind] == .never { Text("Nobody can take this back.").font(.subheadline).foregroundStyle(Brand.ember) }
                         }
                         .fixedSize(horizontal: false, vertical: true)
@@ -130,8 +130,8 @@ struct ConfirmSettings: View {
 
     private static let width: CGFloat = 112
     private func picker(_ kind: ConfirmKind, _ place: String, _ levels: ReferenceWritableKeyPath<AppSettings, [ConfirmKind: ConfirmKind.Level]>) -> some View {
-        Picker("\(kind.title), \(place)", selection: Binding { settings[keyPath: levels][kind] ?? .ask } set: { settings[keyPath: levels][kind] = $0 }) {
-            ForEach(ConfirmKind.Level.allCases.reversed()) { Text($0.title).tag($0) }
+        Picker("\(Interface.text(kind.title)), \(Interface.text(place))", selection: Binding { settings[keyPath: levels][kind] ?? .ask } set: { settings[keyPath: levels][kind] = $0 }) {
+            ForEach(ConfirmKind.Level.allCases.reversed()) { Text(Interface.text($0.title)).tag($0) }
         }
         .labelsHidden()
         .frame(width: Self.width, alignment: .trailing)

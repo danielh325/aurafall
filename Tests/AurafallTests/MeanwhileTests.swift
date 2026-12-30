@@ -131,4 +131,34 @@ extension SharedAgentTests {
         try? await Task.sleep(for: .milliseconds(200))
         #expect(!speaker.isSpeaking)
     }
+
+    /// Whoever talked into a phone hears it there, apart from the reply. Not whoever typed, nor on an app that would take it for the reply.
+    @MainActor @Test func aPhoneHearsThatItIsAtIt() async throws {
+        let scene = try await PhoneScene(), link = scene.link, session = scene.session, old = (Meanwhile.soon, Meanwhile.later), quiet = QuietHours.isNow
+        (Meanwhile.soon, Meanwhile.later) = (0.2, 0.2)
+        defer { (Meanwhile.soon, Meanwhile.later) = old; QuietHours.isNow = quiet; scene.end() }
+        let phone = try scene.pair(), events = try scene.client(), wav = Wave.encode([0.1, 0.1], rate: 16_000)
+        events.send(scene.bytes("GET", "/v1/events", phone.token))
+        _ = await events.read(for: 2) { String(decoding: $0, as: UTF8.self).contains("\"phase\"") }
+        link.hear = { _ in "make a haiku" }
+        Agent.shared.handle(["type": "assistant", "message": ["content": [["type": "text", "text": "Hello."]]]])   // it isn't being silent
+        func aside() -> [String: Any]? { link.state(for: phone.id)["aside"] as? [String: Any] }
+        func ask(_ headers: [String: String], _ body: Data) async throws -> [String: Any]? {
+            session.stop()
+            #expect(try await scene.ask("POST", "/v1/say", phone.token, ["X-Request-ID": UUID().uuidString].merging(headers) { $1 }, body).json["status"] as? String == "accepted")
+            #expect(aside() == nil)   // not the one before
+            _ = await AppControl.waitUntil(0.8) { aside() != nil }
+            return aside()
+        }
+        let spoken = ["Content-Type": "audio/wav", "X-Knows": "aside, countdown", "X-Called": "1"], said = try await ask(spoken, wav), state = link.state(for: phone.id)
+        #expect(Meanwhile.first.contains(said?["text"] as? String ?? "") && said?["id"] is String && said?["lang"] as? String == "en")
+        #expect(state["reply"] is NSNull && state["phase"] as? String == "thinking")
+        scene.claudeReplies("Here it is.")
+        #expect(aside() == nil && link.state(for: phone.id)["reply"] as? String == "Here it is.")
+        #expect(try await ask(["Content-Type": "audio/wav"], wav) == nil)
+        #expect(try await ask(["Content-Type": "audio/wav", "X-Knows": "aside, countdown"], wav) == nil)   // later in a conversation, it may only have overheard that
+        #expect(try await ask(["X-Knows": "aside, countdown"], try JSONSerialization.data(withJSONObject: ["text": "make a haiku"])) == nil)
+        QuietHours.isNow = { true }
+        #expect(try await ask(spoken, wav) == nil)
+    }
 }
