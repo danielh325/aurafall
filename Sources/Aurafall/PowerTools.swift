@@ -59,6 +59,9 @@ enum PowerTools {
         tool("browser_forward", "Go forward in the active tab.", ["browser": browserArg]),
         tool("browser_reload", "Reload the active tab.", ["browser": browserArg]),
         tool("browser_read", "Read the active tab's title, URL and visible text (trimmed to ~8k chars).", ["browser": browserArg]),
+        tool("browser_fill", "Fill the current ordered controls once and verify. Only with a supplied browser form.", [
+            "values": ["type": "array", "items": ["type": "string"]], "save": prop("boolean", "press Save draft only if explicitly requested"),
+        ], required: ["values"]),
         tool("browser_run_js", "Run JavaScript in the active tab and return its result. Needs 'Allow JavaScript from Apple Events'; if off, fall back to keyboard/mouse.", [
             "script": prop("string", "JavaScript expression or statements; the last value is returned"), "browser": browserArg,
         ], required: ["script"]),
@@ -68,10 +71,11 @@ enum PowerTools {
     static let mutating: Set<String> = [
         "activate_app", "hide_app", "quit_app", "window_action", "click_dock_item", "show_desktop", "mission_control",
         "switch_space", "spotlight", "menu_select", "ui_press", PressWhenShown.toolName, "ui_set_value", "browser_navigate", "browser_switch_tab",
-        "browser_close_tab", "browser_back", "browser_forward", "browser_reload", "browser_run_js",
+        "browser_close_tab", "browser_back", "browser_forward", "browser_reload", "browser_fill", "browser_run_js",
     ]
 
     static func dispatch(_ name: String, _ a: [String: Any]) async throws -> ToolResult {
+        if name == "browser_fill" { return try await Agent.shared.fillForm(a) }
         if name.hasPrefix("browser_") { return try await browser(name, a) }
         let session = Session.shared
         switch name {
