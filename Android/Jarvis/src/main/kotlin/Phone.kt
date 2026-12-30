@@ -300,6 +300,7 @@ class Phone(private val context: Context) {
         outgoing?.cancel()
         voice.cancelChildren()
         narrator.giveUp()
+        underway = null
         sound.release()
         sound.close()
         mac?.let { scope.launch { it.rest() } }
@@ -749,11 +750,21 @@ class Phone(private val context: Context) {
         if (request.timeLeft() > 0) send(request) else update { copy(notice = context.words(R.string.too_long_ago), unsent = null) }
     }
 
-    private fun send(request: Request) = reach {
+    /** What is on its way and hasn't been answered. The next request takes its place, but it isn't forgotten. */
+    private var underway: Request? = null
+
+    private fun send(request: Request) {
+        val earlier = underway?.takeIf { it.id != request.id && it.isSpoken && it.confirm == null }
+        underway = request
+        deliver(request, earlier)
+    }
+
+    private fun deliver(request: Request, earlier: Request?) = reach {
         update { copy(isSending = true, notice = null, unsent = null) }
         if (request.confirm == null || !narrator.waiting) narrator.sent()
         // Whoever only spoke doesn't see that it is still trying, and a minute later it would come as a surprise.
-        val answer = answered(if (request.byItself == null) request.timeLeft() else request.timeLeft().coerceAtMost(BY_ITSELF_LIMIT_MS)) { left -> mac?.say(request, left) }
+        val answer = answered(if (request.byItself == null) request.timeLeft() else request.timeLeft().coerceAtMost(BY_ITSELF_LIMIT_MS + request.duration)) { left -> mac?.say(request, left) }
+        if (underway === request) underway = null
         if (request.byItself != null) Log.i(TAG, "Said in the conversation: ${answer?.status}, name in it: ${request.byItself.nameEnds != null}, locked: ${request.isLocked}")
         if (request.byItself != null) lastTalk = if (answer?.status in UNHEARD) lastTalk else SystemClock.elapsedRealtime()
         if (answer == null) {
@@ -764,6 +775,8 @@ class Phone(private val context: Context) {
             return@reach tell(macProblem ?: context.words(R.string.not_reached), aloud = request.isSpoken)
         }
         if (answer.status == "accepted" || answer.status == "stopped") sound.buzz()
+        // The one before never got an answer from the Mac. It may be done twice only if the user wants that.
+        if (earlier != null && earlier.timeLeft() > 0) update { copy(unsent = earlier, notice = context.words(R.string.earlier_unsent)) }
         val confirm = request.confirm
         val isBye = request.isSpoken && answer.status == "accepted" && isGoodbye(answer.heard)
         when (if (isBye) "bye" else if (request.byItself != null && answer.status in UNHEARD) "noise" else answer.status) {
@@ -796,6 +809,8 @@ class Phone(private val context: Context) {
             "noise" -> {
                 if (confirm == null) narrator.takeBack()?.let(::speak)
                 if (request.byItself?.nameEnds != null && answer.status == "nothing") scope.launch(voice) { greet() }
+                else if (answer.status == "nothing" && (request.byItself?.isCalled == true || request.duration >= LONG_MS))   // more than a noise, so nobody should wait for an answer that never comes
+                    tell(context.words(R.string.not_caught), aloud = request.byItself?.isCalled == true)
             }
             "nothing", "notYou" -> {
                 if (confirm == null) narrator.giveUp()
@@ -845,6 +860,7 @@ class Phone(private val context: Context) {
 
     fun stop() {
         beQuiet()
+        underway = null
         narrator.giveUp()
         reach { answered(STOP_LIMIT_MS) { left -> mac?.stop(left) } ?: tell(context.words(R.string.stop_not_reached)) }
     }
@@ -862,6 +878,7 @@ class Phone(private val context: Context) {
         outgoing?.cancel()
         outgoing = scope.launch {
             try { work() } catch (e: Refused) {
+                underway = null   // the Mac has said no, so it did get there
                 if (e.status == 401) return@launch forget(context.words(R.string.removed))
                 narrator.giveUp()
                 tell(e.message.orEmpty())
@@ -1038,6 +1055,7 @@ class Phone(private val context: Context) {
         const val QUIET_MS = 120_000L
         const val BUSY_MS = 3_000L
         const val BY_ITSELF_LIMIT_MS = 20_000L
+        const val LONG_MS = 3_000
         val WORKING = setOf("thinking", "acting")
         val UNHEARD = setOf("nothing", "notYou")
     }

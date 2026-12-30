@@ -34,6 +34,8 @@ class Request(val type: String, val body: ByteArray, val confirm: Confirm? = nul
               /** Also when the headphones' button was pressed, which belongs to whoever wears them. */
               val isPhoneLocked: Boolean = isLocked) {
     val isSpoken get() = type == WAV
+    /** How long somebody spoke, in ms. */
+    val duration get() = if (isSpoken) (body.size - 44).coerceAtLeast(0) / 32 else 0
     /** A recording in less space, made once however often it is tried. */
     val smaller: Pair<String, ByteArray>? by lazy { if (isSpoken) compress(body.copyOfRange(44, body.size))?.let { AAC to it } else null }
     private val born = System.currentTimeMillis()

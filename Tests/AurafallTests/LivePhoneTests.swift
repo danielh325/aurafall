@@ -81,6 +81,36 @@ extension SharedAgentTests {
         for text in ["Open Instagram and", "open Instagram, and then", "Go to the third post,", "Search for…", "I want you to", "打开浏览器然后", "帮我把"] { #expect(!Voice.soundsWhole(text), "\(text)") }
         for text in ["", "Stop.", "Open Instagram.", "Summarize the third post", "turn it on", "What is on my screen?", "打开浏览器", "yes"] { #expect(Voice.soundsWhole(text), "\(text)") }
     }
+
+    @MainActor @Test func theRestOfARequestBelongsToItsBeginning() async throws {
+        let scene = try await PhoneScene()
+        defer { scene.end() }
+        let phone = try scene.pair()
+        var words = "make a haiku", notes: [String?] = []
+        scene.link.hear = { _ in words }
+        scene.agent.onNote = { notes.append($0) }
+        defer { scene.agent.onNote = nil }
+        func say(ago: Int) async throws {
+            let headers = ["X-Request-ID": UUID().uuidString, "Content-Type": "audio/wav", "X-Spoken-Ago": "\(ago)", "X-By-Itself": "1"]
+            #expect(try await scene.ask("POST", "/v1/say", phone.token, headers, Wave.file(Self.sound(1), rate: 16_000)).json["status"] as? String == "accepted")
+        }
+        try await say(ago: 4_000)
+        words = "and send it to my notes"
+        try await say(ago: 500)
+        #expect(notes.count == 2 && notes[0] == nil && notes[1]?.contains("Said right after \"make a haiku\"") == true)
+        // Somebody else who goes on is asking for something of their own.
+        let usual = scene.link.words
+        scene.link.words = { (try await $1($0), .guest("Mia")) }
+        words = "and play some music"
+        try await say(ago: 100)
+        #expect(notes.count == 3 && notes[2]?.contains("Said right after") == false)
+        scene.link.words = usual
+        // Something said much later stands alone.
+        words = "what's the weather"
+        try await Task.sleep(for: .seconds(6.2))
+        try await say(ago: 0)
+        #expect(notes.count == 4 && notes[3] == nil)
+    }
 }
 
 /// What the real speech recognition writes for sentences that stop in the middle, and how long it takes. Opt-in: AURAFALL_E2E=1 swift test --filter e2eWholeSentences
