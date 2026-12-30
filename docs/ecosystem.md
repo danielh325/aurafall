@@ -53,6 +53,7 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 | `GET /v1/screen` | | the screen now, `image/jpeg`, password apps hidden |
 | `GET /v1/screen` with `X-Live: <uuid>` and `If-None-Match: <ETag>` | | for following the screen: the next picture that differs, with its `ETag`; 204 if nothing changes for 10 s, then ask again; 409 if somebody at the Mac ended it. The UUID stays the same until the phone closes the view |
 | `GET /v1/screen/video` with `X-Live: <uuid>` | then 5 bytes for each picture | the screen as video, HEVC, as described in `ScreenVideo.swift`. Only over a direct link, as the phone answers while it goes on; the same refusals as above |
+| `POST /v1/scroll` with `X-Live: <the view>` | `{"id": 7, "by": 250}`: the phone's own number for it, and pixels, down if positive, up to 2000 | `{"way"}`: `direct`, `relay` or `tailscale`. Scrolls the Mac's active window at once, without the AI. 409 while the Mac works on a request or waits for a yes, while somebody uses it, or once the view was ended there; 503 while it is locked. Never send it twice. 404 from an older Mac |
 | `POST /v1/unpair` | | 204, forgets this phone |
 
 `POST /v1/say` may also say which language the recording or text is in: `X-Language: zh` (Mandarin) or `en` (English). Older clients that send `yue` are treated as Mandarin. With `auto` the Mac works it out from what was said or typed. Without it, or with any other value, it is English. State has `"auto": true` if the Mac knows `auto`.

@@ -247,4 +247,8 @@
     <string name="diary_not_over">Heard something over the reply, but went on</string>
     <string name="diary_checked">Your Mac listened again</string>
     <string name="diary_trained">Voice training</string>
+    <string name="scroll_up">Scroll up</string>
+    <string name="scroll_down">Scroll down</string>
+    <string name="scroll_later">You can scroll once your Mac is done.</string>
+    <string name="scroll_old_mac">Scrolling needs the newest version on your Mac.</string>
 </resources>

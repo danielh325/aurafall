@@ -958,9 +958,29 @@ class Phone(private val context: Context) {
         speak(line)
     }
 
+    private var viewed: String? = null
+    private var scrolls = 0
+
+    /** One tap: the Mac's active window moves by [pixels], without a word or the AI. [onTrouble] hears why it doesn't. */
+    fun scroll(pixels: Int, onTrouble: (String) -> Unit) {
+        val id = ++scrolls
+        val target = mac ?: return
+        val view = viewed ?: return
+        scope.launch {
+            val why = try {
+                target.scroll(view, id, pixels)
+                return@launch
+            } catch (e: Refused) {
+                if (e.status == 401) return@launch forget(context.words(R.string.removed))
+                if (e.status == 404) context.words(R.string.scroll_old_mac) else e.message.orEmpty()
+            } catch (e: NotReady) { e.why ?: context.words(R.string.mac_not_open, BuildConfig.NAME) } catch (_: IOException) { context.words(R.string.status_no_connection) }
+            onTrouble(why)
+        }
+    }
+
     /** Pictures of the Mac's screen for as long as somebody collects them, and why there is none at the moment. */
     fun watch(): Flow<Watched> = flow {
-        val view = UUID.randomUUID().toString()
+        val view = UUID.randomUUID().toString().also { viewed = it }
         val pause = pauser()
         var tag: String? = null
         while (true) {
@@ -986,7 +1006,7 @@ class Phone(private val context: Context) {
 
     /** Shows the Mac's screen on [player] until it is over for good; [onChange] hears why there is nothing at the moment, null once there is. */
     suspend fun film(player: Player, onChange: (Watched?) -> Unit) {
-        val view = UUID.randomUUID().toString()
+        val view = UUID.randomUUID().toString().also { viewed = it }
         val pause = pauser()
         while (true) {
             val mac = mac ?: return

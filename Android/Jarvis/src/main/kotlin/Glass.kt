@@ -55,7 +55,7 @@ fun rememberGlass(): Glass {
 fun Modifier.glass(glass: Glass, shape: Shape, tint: Float = 0.45f, color: Color? = null): Modifier = composed {
     var at by remember { mutableStateOf(Offset.Zero) }
     val blurred = rememberGraphicsLayer()
-    val dark = if (glass.canBlur) tint else (tint + 0.2f).coerceAtMost(0.75f)
+    val dark = if (glass.canBlur) tint else (tint + 0.2f).coerceAtMost(maxOf(0.75f, tint))
     onGloballyPositioned { at = it.positionInRoot() }
         .clip(shape)
         .drawBehind {

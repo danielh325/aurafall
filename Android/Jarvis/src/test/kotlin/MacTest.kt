@@ -116,6 +116,13 @@ class MacTest {
         assertEquals(listOf("s1", "1", "0", "audio/x-jarvis-pcm", "3200"), listOf("X-Speech", "X-Sure", "X-Named", "Content-Type", "Content-Length").map { asked.requestHeaders.getFirst(it) })
     }
 
+    @Test fun `scrolls once, and says why not`() = runBlocking {
+        serve { if (requests.size == 1) it.answer(200, """{"way":"direct"}""") else it.answer(409, """{"error":"Somebody is using your Mac right now."}""") }
+        assertEquals("direct", mac.scroll("view", 7, -600))
+        assertEquals(409, assertThrows(Refused::class.java) { runBlocking { mac.scroll("view", 8, 600) } }.status)
+        assertEquals(listOf("/v1/scroll" to "view", "/v1/scroll" to "view"), requests.map { it.requestURI.path to it.requestHeaders.getFirst("X-Live") })
+    }
+
     /** Speaks, pauses and returns how long the pause may last once the Mac has had its say. */
     private suspend fun kotlinx.coroutines.CoroutineScope.patience(answer: (HttpExchange) -> Unit): Int {
         serve { if (it.requestURI.path == "/v1/audio") it.sendResponseHeaders(204, -1) else answer(it) }
