@@ -57,11 +57,11 @@ extension SharedAgentTests {
     @MainActor @Test func aPhoneAsksWhetherTheSentenceIsWhole() async throws {
         let scene = try await PhoneScene(), standIn = Tools.standIn
         var opened: [String] = []
-        // Nothing here may open a page in the browser of whoever runs this.
+        // It opens the page while they still talk, which mustn't be the one in the browser of whoever runs this.
         Tools.standIn = { tool, args in opened.append("\(tool) \(args["url"] ?? "")"); return ToolResult(text: "ok") }
         defer { Tools.standIn = standIn; scene.end() }
         let phone = try scene.pair(), other = try scene.pair("Other"), sound = Self.sound(0.5)
-        var words = "Open Instagram and then"
+        var words = "Open YouTube and then"
         scene.link.hear = { _ in words }
         var headers = ["X-Request-ID": UUID().uuidString, "X-Offset": "0", "X-Preview": "1", "Content-Type": "audio/x-jarvis-pcm"]
         func ask(_ offset: Int, _ token: String) async throws -> Answer { try await scene.ask("POST", "/v1/audio/whole", token, headers.merging(["X-Offset": "\(offset)", "Content-Type": "", "X-Preview": ""]) { $1 }) }
@@ -69,17 +69,52 @@ extension SharedAgentTests {
         #expect(try await ask(16_000, phone.token).json["whole"] as? Bool == false)
         #expect(try await ask(8_000, phone.token).status == 409)   // about another pause
         #expect(try await ask(16_000, other.token).status == 409)
-        words = "Open Instagram and then the third post."
+        words = "Open YouTube and then the third post."
         headers["X-Offset"] = "16000"
         #expect(try await scene.ask("POST", "/v1/audio", phone.token, headers, sound).status == 204)
         #expect(try await ask(32_000, phone.token).json["whole"] as? Bool == true)
-        try await scene.agent.finishOpening()
-        #expect(opened.isEmpty && scene.requests.isEmpty, "\(opened)")
+        #expect(await AppControl.waitUntil(2) { !opened.isEmpty })
+        try await scene.agent.finishOpening()   // none of it may still be under way without the stand-in
+        #expect(opened == ["open_url https://www.youtube.com"] && scene.requests.isEmpty, "\(opened)")
     }
 
     @MainActor @Test func unfinishedSentencesAreNoticed() {
         for text in ["Open Instagram and", "open Instagram, and then", "Go to the third post,", "Search for…", "I want you to", "打开浏览器然后", "帮我把"] { #expect(!Voice.soundsWhole(text), "\(text)") }
         for text in ["", "Stop.", "Open Instagram.", "Summarize the third post", "turn it on", "What is on my screen?", "打开浏览器", "yes"] { #expect(Voice.soundsWhole(text), "\(text)") }
+    }
+
+    @MainActor @Test func opensWhatAPhoneRequestStartsWithWhileItGoesOn() async throws {
+        let scene = try await PhoneScene()
+        var opened: [String] = []
+        let standIn = Tools.standIn
+        Tools.standIn = { tool, args in opened.append("\(tool) \(args["name"] ?? args["url"] ?? "")"); return ToolResult(text: "ok") }
+        defer { Tools.standIn = standIn; scene.end() }
+        let phone = try scene.pair()
+        let app = try #require(AppControl.installedName("Notes") ?? AppControl.installedName("Safari"))
+        scene.link.hear = { $0.count > 20_000 ? "Open \(app), then make a haiku about rain" : "Open \(app)" }
+        func send(_ headers: [String: String], _ seconds: Double) async throws { #expect(try await scene.ask("POST", "/v1/audio", phone.token, headers, Self.sound(seconds)).status == 204) }
+        var headers = ["X-Request-ID": UUID().uuidString, "X-Offset": "0", "X-Preview": "0", "Content-Type": "audio/x-jarvis-pcm"]
+        // The words so far may go on ("Notes from last week"), so it waits for more.
+        try await send(headers, 1.1)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(opened.isEmpty)
+        headers["X-Offset"] = "35200"
+        try await send(headers, 1.1)
+        for _ in 0..<40 where opened.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(opened == ["open_app \(app)"] && scene.requests.isEmpty && scene.agent.opened == [.openApp(app)])
+        // The request itself doesn't open it a second time as something new, and nothing is left for the next one.
+        headers["X-Offset"] = "70400"
+        #expect(try await scene.ask("POST", "/v1/say", phone.token, headers).json["status"] as? String == "accepted")
+        #expect(scene.requests == ["You: Open \(app), then make a haiku about rain"] && scene.agent.opened.isEmpty)
+        scene.claudeReplies("Done.")
+
+        // Somebody else's voice opens nothing.
+        opened = []
+        scene.link.words = { (try await $1($0), .someoneElse) }
+        headers = headers.merging(["X-Request-ID": UUID().uuidString, "X-Offset": "0", "X-Preview": "1"]) { $1 }
+        try await send(headers, 1.5)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(opened.isEmpty && scene.agent.opened.isEmpty)
     }
 
     @MainActor @Test func theRestOfARequestBelongsToItsBeginning() async throws {
@@ -117,7 +152,7 @@ extension SharedAgentTests {
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1")) func e2eWholeSentences() async throws {
     #expect(await Dictation.shared.load())
     let whole = ["Open Instagram", "Open Instagram and summarize the third post", "What's the weather tomorrow", "Stop", "Turn it on", "Send Sam a message that I'm late", "Scroll down a little", "Open Notes and write down that the meeting is on Friday"]
-    let cut = ["Open Instagram and then", "Go to YouTube and", "Send a message to", "Open Notes and write down that the", "I want you to go to my email and", "Search for flights from Boston to", "Open Chrome, then go to Instagram, and then"]
+    let cut = ["Open YouTube and then", "Go to YouTube and", "Send a message to", "Open Notes and write down that the", "I want you to go to my email and", "Search for flights from Boston to", "Open Chrome, then go to Instagram, and then"]
     var right = [0, 0], times: [Double] = []
     for (i, texts) in [whole, cut].enumerated() {
         for text in texts {

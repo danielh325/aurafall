@@ -13,26 +13,39 @@ final class PhoneAudio {
         let id: UUID
         var bytes = Data()
         var preview: Preview?
+        /// How much of it had come when its words were last looked at, although somebody was still talking.
+        var looked = 0
         var expiry: Task<Void, Never>?
     }
 
     private var recordings: [UUID: Recording] = [:]
     private static let limit = Wave.maxSeconds * 32_000
+    /// A request that opens something says so at the beginning, so that much is worth a look each second.
+    private static let lookEvery = 32_000, lookLimit = 10 * 32_000
+
+    /// The words of an unfinished recording, as they come. `atPause`: the last word is complete.
+    var onWords: (_ text: String, _ atPause: Bool, _ samples: [Float], _ phone: UUID, _ id: UUID) -> Void = { _, _, _, _, _ in }
+    /// The recording is over without a request.
+    var onDiscard: (_ phone: UUID, _ id: UUID) -> Void = { _, _ in }
+    private var look: Task<Void, Never>?
 
     func discard(_ phone: UUID) {
         let old = recordings.removeValue(forKey: phone)
         old?.expiry?.cancel()
         old?.preview?.text.cancel()
+        if let old { onDiscard(phone, old.id) }
     }
 
-    func close() {
-        for phone in Array(recordings.keys) { discard(phone) }
-    }
+    func isGoingOn(_ phone: UUID, _ id: UUID) -> Bool { recordings[phone]?.id == id }
 
     /// What was said up to a pause, if nothing has been said since.
     func preview(of phone: UUID, id: UUID, at offset: Int) -> Preview? {
         guard let one = recordings[phone], one.id == id, one.bytes.count == offset else { return nil }
         return one.preview
+    }
+
+    func close() {
+        for phone in Array(recordings.keys) { discard(phone) }
     }
 
     func append(_ request: HTTPRequest, from phone: UUID, language: Language?,
@@ -58,7 +71,20 @@ final class PhoneAudio {
         recording.bytes.append(request.body)
         if request.headers["x-preview"] == "1",
            let samples = Wave.decode(Wave.file(recording.bytes, rate: 16_000)) {
-            recording.preview = Preview(language: language, samples: samples, text: Task { try await transcribe(samples) })
+            let words = Task { try await transcribe(samples) }
+            recording.preview = Preview(language: language, samples: samples, text: words)
+            Task { [weak self] in
+                guard let text = try? await words.value, !words.isCancelled else { return }
+                self?.onWords(text, true, samples, phone, id)
+            }
+        } else if look == nil, language != .zh, recording.bytes.count - recording.looked >= Self.lookEvery, recording.bytes.count <= Self.lookLimit,
+                  let samples = Wave.decode(Wave.file(recording.bytes, rate: 16_000)) {
+            recording.looked = recording.bytes.count
+            look = Task { [weak self] in
+                let text = try? await transcribe(samples)
+                self?.look = nil
+                if let text, self?.isGoingOn(phone, id) == true { self?.onWords(text, false, samples, phone, id) }
+            }
         }
         recording.expiry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(10)) } catch { return }
