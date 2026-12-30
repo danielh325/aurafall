@@ -62,10 +62,11 @@ class FloatingBar(private val context: Context, private val phone: Phone) {
         addView(icon, LinearLayout.LayoutParams(dp(24), dp(24)))
         addView(text)
         isClickable = true
-        setOnClickListener { phone.toggle() }
+        setOnClickListener { phone.tap() }
         setOnTouchListener(Finger())
     }
     private var isShown = false
+    private var stops = false
 
     /** Null takes it away. */
     fun show(ui: Ui?) {
@@ -80,8 +81,9 @@ class FloatingBar(private val context: Context, private val phone: Phone) {
         // Glows while it listens, and more the louder somebody speaks.
         val glow = if (ui.isListening) 2 + (ui.level / 1_000).coerceIn(0.0, 3.0).toInt() else 2
         glass.setStroke(dp(if (isOn) glow else 1), if (isOn) CORAL else 0x55FFFFFF)
+        if (stops != ui.tapStops) { stops = ui.tapStops; icon.setImageResource(if (stops) R.drawable.ic_stop else R.drawable.ic_name) }
         icon.imageTintList = ColorStateList.valueOf(if (isOn) CORAL else Color.LTGRAY)
-        bar.contentDescription = "$status. " + context.words(if (ui.isActive) R.string.end_talk else R.string.begin_talk)
+        bar.contentDescription = "$status. " + context.words(if (ui.tapStops) R.string.stop_everything else if (ui.isActive) R.string.end_talk else R.string.begin_talk)
         if (!isShown) try {
             windows.addView(bar, place)
             isShown = true

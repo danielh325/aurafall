@@ -56,7 +56,7 @@
     <string name="remove">移除</string>
     <string name="cancel">取消</string>
     <string name="welcome">想让 Mac 做什么？</string>
-    <string name="welcome_text">按住这里说话，或者点一下再说。耳机上的按钮也可以。手机锁屏时也能用。</string>
+    <string name="welcome_text">按住这里说话，或者点一下再说。Mac 工作或说话时，点一下就停止。耳机上的按钮也可以。手机锁屏时也能用。</string>
     <string name="you_said">你说：%1$s</string>
     <string name="yes">是</string>
     <string name="no">不</string>
@@ -140,14 +140,14 @@
     <string name="name_title">“Hey Jarvis”唤醒</string>
     <string name="name_switch">听到“Hey Jarvis”就开始</string>
     <string name="name_off">停止聆听</string>
-    <string name="name_text">说“Hi Jarvis”或“Hey Jarvis”开始。任何人都可以唤醒手机。手机会发信号与 Mac 协调，由一台设备回应。继续说话时会跳过问候。说“Bye Jarvis”或轻点按钮结束。\n\n即使锁屏，手机也会在本地监听唤醒词。亮起时，手机会实时将语音请求发送到 Mac。声纹验证遵循 Mac 设置。请先解锁手机再确认操作。持续监听会更耗电。</string>
+    <string name="name_text">说“Hi Jarvis”或“Hey Jarvis”开始。任何人都可以唤醒手机。手机会发信号与 Mac 协调，由一台设备回应。继续说话时会跳过问候。说“Bye Jarvis”或轻点按钮结束。Mac 工作或说话时，轻点会停止它。\n\n即使锁屏，手机也会在本地监听唤醒词。亮起时，手机会实时将语音请求发送到 Mac。声纹验证遵循 Mac 设置。请先解锁手机再确认操作。持续监听会更耗电。</string>
     <string name="name_impossible">这部手机不能识别“Hey Jarvis”。</string>
     <string name="hint_name">说“Hey Jarvis”开始，说“Bye Jarvis”结束</string>
     <string name="begin_talk">开始对话</string>
     <string name="end_talk">结束对话</string>
     <string name="welcome_name">说“Hey Jarvis”，或者点这里的按钮。说完了就说“Bye Jarvis”，或者再点一下。</string>
     <string name="bar_title">悬浮条</string>
-    <string name="bar_on">它会显示在其他应用上面。点一下开始或结束，也可以拖到喜欢的位置。</string>
+    <string name="bar_on">它会显示在其他应用上面。点一下开始、停止或结束，也可以拖到喜欢的位置。</string>
     <string name="bar_off">想在其他应用上面看到一个小悬浮条，请允许本应用显示在其他应用上层。不开也能用“Hey Jarvis”。</string>
     <string name="bar_allow">允许悬浮条</string>
     <string name="name_background">让它一直运行</string>
@@ -156,7 +156,7 @@
     <string name="tally_text">已聆听 %1$d 小时 %2$d 分钟。检测到 %3$d 次唤醒，%4$d 次未收到 Mac 的回应。</string>
     <string name="news">结果和提醒</string>
     <string name="news_locked">有新消息。请解锁手机查看。</string>
-    <string name="help_name_hold">也可以按住按钮或悬浮条说话，松开就发送。</string>
+    <string name="help_name_hold">也可以按住按钮或悬浮条说话，松开就发送。Mac 忙的时候也可以。</string>
     <string name="help_name_credit">“Hey Jarvis”由 David Scripka 的 openWakeWord 识别。其模型采用 CC BY-NC-SA 4.0 许可证，仅限非商业用途。</string>
     <string name="owner_no_lock">请先为这部手机设置屏幕锁，否则无法确认是你本人。</string>
     <string name="owner_text">这会改变 Mac 的保护方式。</string>
