@@ -558,6 +558,7 @@ final class PhoneLink: ObservableObject {
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
         session.isPhoneLocked = r.headers["x-locked"] != nil || r.headers["x-phone-locked"] != nil
         spokenBy = r.headers["content-type"]?.hasPrefix("audio/") == true ? phone : nil
+        if spokenBy != nil { TimingLog.shared.spoke(until: during?.upperBound ?? ended ?? came) }
         session.submit(text, from: phone, note: note, byOwner: byOwner, isCalled: unnamed != nil || r.headers["x-called"] != nil)
         heard = text
         update()
@@ -737,6 +738,7 @@ final class PhoneLink: ObservableObject {
     func say(_ text: String?) {
         guard let phone = origin, let text = (text?.plainText).map(language.own), !text.isWordless else { return }
         let speech = read(text, to: phone)
+        speech?.script.onSound = TimingLog.shared.reading()
         speech?.script.end()
         isUnasked = TaskScheduler.shared.isUnasked
         reply = (text, speech?.id)
@@ -782,6 +784,7 @@ final class PhoneLink: ObservableObject {
     /// The first sentences of a reply that Claude is still writing. See `Speaker.begin`.
     func begin(_ text: String) -> Script? {
         guard let phone = origin, followers.contains(phone), !text.isEmpty, let speech = read(text, to: phone) else { return nil }
+        speech.script.onSound = TimingLog.shared.reading()
         isUnasked = TaskScheduler.shared.isUnasked
         reply = (text, speech.id)
         return speech.script

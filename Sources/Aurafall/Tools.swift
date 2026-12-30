@@ -140,10 +140,11 @@ enum Tools {
     static func call(_ name: String, _ args: [String: Any]) async -> ToolResult {
         if name == ReactionLog.toolName { return ReactionLog.shared.learn(args) }
         ReactionLog.shared.using(name, args)
-        let end = Performance.span("Tool")
+        let end = Performance.span("Tool"), timed = TimingLog.shared.move(name, args)
         defer { end() }
         let named = RoutineTrace.named(name, args)
         var result = await attempt(name, args)
+        timed(!result.isError)
         if name != Routine.confirming { RoutineTrace.did(name, named, isError: result.isError || result.isDoubtful) }
         if name == "confirm_action" {
             Agent.shared.wasConfirmed = true

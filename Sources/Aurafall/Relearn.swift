@@ -51,7 +51,7 @@ final class Relearn: ObservableObject {
         ReactionLog.shared.heard(request, from: phone)
         Speaker.shared.stop()
         Session.shared.isPhoneLocked = false
-        Session.shared.beginDirectly("Relearning", for: phone, request: request)
+        Session.shared.beginDirectly("Relearning", for: phone, request: request, by: "settings")
         Session.shared.phase = .thinking
         Agent.shared.send(request, note: Self.note) { [weak self] in self?.finish(saved, $0, id) }
         if Session.shared.preference == nil, let rule = Agent.shared.supplied?.about { Session.shared.showPreference(Session.sent(rule)) }

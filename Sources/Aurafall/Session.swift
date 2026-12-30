@@ -150,13 +150,14 @@ final class Session: ObservableObject {
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
     /// `isCalled`: said right after its name or the button, and not just overheard later in a conversation. `note`: what Claude should know besides. `byOwner`: it was their voice for sure, which is what unlocking takes.
     func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false, isSpokenHere: Bool = false, isCalled: Bool = false) {
+        let spoken = TimingLog.shared.takeSpoken()
         LiveGuide.shared.cancel()
         if confirmID != nil, !Voice.isGoodbye(text) {   // also about what a phone asked for
             switch settles(text) {
             case true?: return
             case nil where isReadingAnswer: resolveConfirm(false)   // they went on talking, so it was more than an answer
             case nil:
-                Task { if await !settlesOnceUnderstood(text) { submit(text, from: phone, note: note, byOwner: byOwner, isSpokenHere: isSpokenHere, isCalled: isCalled) } }
+                Task { if await !settlesOnceUnderstood(text) { TimingLog.shared.spoke(until: spoken); submit(text, from: phone, note: note, byOwner: byOwner, isSpokenHere: isSpokenHere, isCalled: isCalled) } }
                 return
             case false?: break
             }
@@ -174,13 +175,14 @@ final class Session: ObservableObject {
         (lastRequest, hasAskedMeanwhile) = (Date(), true)
         ComputerControl.shared.requestWasSent()
         if isOpen { BarController.shared.releaseFocus() }   // typed or spoken, what follows must reach the user's app
-        if let rest = Unlock.rest(of: text), unlocker.isLocked || isFree { return unlock(text, then: rest, from: phone, byOwner: byOwner) }
+        if let rest = Unlock.rest(of: text), unlocker.isLocked || isFree { return unlock(text, then: rest, from: phone, byOwner: byOwner, spoken: spoken) }
         if let c = askContinuation {
             askContinuation = nil
             phase = .thinking
             c.resume(returning: text)
             return
         }
+        TimingLog.shared.begin(text, from: phone, spokenUntil: spoken)
         dismiss { _ in true }
         reply = nil
         currentRequest = text
@@ -191,17 +193,20 @@ final class Session: ObservableObject {
         Performance.trace.emitEvent("Route")
         if isFree, let number = TaskShortcut.number(in: text) {   // a shortcut's number, said or typed alone
             ReactionLog.shared.chose("task shortcut")
+            TimingLog.shared.chose("task shortcut")
             Agent.shared.cancelEarly()
             return TaskShortcuts.shared.start(number, said: text, from: phone)
         }
         if let quick = quickRoutes(text) {
             ReactionLog.shared.chose("shortcut", apps: quick.compactMap { if case .openApp(let app) = $0 { app } else { nil } })
+            TimingLog.shared.chose("built-in command")
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
             return run(quick, text)
         }
         if let routine = Routine.replay(text), !ReactionLog.shared.knowsBetter(text), !isWorking, !(phoneAsked && routine.pressesReturn) {   // that may send something, so Claude has another look
             ReactionLog.shared.chose("routine")
+            TimingLog.shared.chose("saved routine")
             currentRequest = routine.source   // what the user taught goes by that, not by a phrase like "morning setup"
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
@@ -215,12 +220,14 @@ final class Session: ObservableObject {
     }
 
     /// The same for a step the app does by itself, without Claude.
-    func beginDirectly(_ label: String, for phone: UUID?, request: String = "") {
+    func beginDirectly(_ label: String, for phone: UUID?, request: String = "", by how: String = "scheduled") {
         LiveGuide.shared.cancel()
         (phoneAsked, headStartJoined) = (phone != nil, .distantPast)
         PhoneLink.shared.origin = phone
         (lastRequest, hasAskedMeanwhile) = (Date(), !request.isEmpty)
         ComputerControl.shared.requestWasSent()
+        TimingLog.shared.begin(request, from: phone, by: how)
+        if how == "scheduled" { TimingLog.shared.chose("scheduled") }
         dismiss { _ in true }
         (reply, lastRoutine, preference, currentRequest) = (nil, nil, nil, request)
         BarController.shared.reveal()
@@ -234,6 +241,7 @@ final class Session: ObservableObject {
         PhoneLink.shared.origin = phone
         (lastRequest, hasAskedMeanwhile) = (Date(), false)
         ComputerControl.shared.requestWasSent()
+        TimingLog.shared.begin(task, from: phone, by: "scheduled")
         dismiss { _ in true }
         (reply, lastRoutine, preference, currentRequest) = (nil, nil, nil, task)
         phase = .acting("Starting your task")
@@ -242,7 +250,7 @@ final class Session: ObservableObject {
 
     /// Unlocks the Mac, then does what else was asked for. Never through Claude, so nothing it reads can make it do that.
     /// Work under way goes on: it may be what the Mac has to be unlocked for.
-    private func unlock(_ text: String, then rest: String, from phone: UUID?, byOwner: Bool) {
+    private func unlock(_ text: String, then rest: String, from phone: UUID?, byOwner: Bool, spoken: Date?) {
         let asked = lastRequest, stopsBefore = stops, label = Phase.acting("Unlocking"), wasFree = isFree
         ReactionLog.shared.chose("shortcut")
         Agent.shared.cancelEarly()
@@ -253,7 +261,7 @@ final class Session: ObservableObject {
             let problem = byOwner ? await unlocker.unlock() : !unlocker.isLocked ? nil : unlocker.refusal
             guard lastRequest == asked, stops == stopsBefore, !wasFree || phase == label else { return }   // on to something else, or stopped
             if wasFree { phase = .idle }
-            if problem == nil, !rest.isEmpty { return submit(rest, from: phone) }
+            if problem == nil, !rest.isEmpty { TimingLog.shared.spoke(until: spoken); return submit(rest, from: phone) }
             finish(text, problem ?? Unlock.done)
         }
     }
@@ -380,7 +388,10 @@ final class Session: ObservableObject {
                     }
                     phase = .acting(step.label)
                     let control = ComputerControl.shared, generation = control.generation
-                    let result = try await ComputerControl.$expectedGeneration.withValue(generation) { try await step.run() }
+                    TimingLog.shared.place(step)
+                    let timed = TimingLog.shared.move(step.name), result: String
+                    do { result = try await ComputerControl.$expectedGeneration.withValue(generation) { try await step.run() } } catch { timed(false); throw error }
+                    timed(true)
                     try control.check(generation)
                     done.append(result)
                     if case .openURL = step, step != steps.last { await AppControl.waitUntil(1.5) { Browser.isFront } }

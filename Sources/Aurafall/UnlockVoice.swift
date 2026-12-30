@@ -48,9 +48,10 @@ extension Voice {
 
     /// All that a locked Mac does for a voice. `said` is the sound of `request`.
     func unlock(_ request: String, _ said: [Float]) async {
-        let session = Session.shared, stopsBefore = session.stops, isSure = await session.unlocker.mayUnlock(said)
+        let session = Session.shared, stopsBefore = session.stops, spoken = Date(), isSure = await session.unlocker.mayUnlock(said)
         guard !Task.isCancelled, session.stops == stopsBefore else { return }
         Self.unlockLog.notice("Sure it was the owner: \(isSure, privacy: .public)")
+        TimingLog.shared.spoke(until: spoken)
         session.submit(isSure ? request : "unlock my Mac", byOwner: isSure)   // from anyone else not even what else they want is done
     }
 

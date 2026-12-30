@@ -62,6 +62,7 @@ final class LiveGuide: ObservableObject {
                 if socket === task { session.reply = "Live view stopped. Check screen access, your API key and connectivity." }
             }
         }
+        TimingLog.shared.close()   // it asks another way, which isn't timed
         session.phase = .thinking
     }
 
