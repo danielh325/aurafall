@@ -389,6 +389,8 @@ extension SharedAgentTests {
 
         // The bar is there without listening. "Bye Jarvis" puts it away all the same, but not on a locked Mac or when a stranger says it.
         for (speaker, isLocked, stays) in [(owner, true, true), (others[0], false, true), (owner, false, false)] {
+            voice.stop()   // or a late look at the owner's goodbye would close it in the next one's turn
+            voice.waitForName()
             (session.phase, session.isOpen) = (.idle, true)
             _ = try await say([("Bye Jarvis", silence: 1.2)], by: speaker, isLocked: isLocked)
             #expect(await AppControl.waitUntil(stays ? 0 : 5) { session.isOpen == stays && !session.micOn }, "\(speaker), locked: \(isLocked)")
