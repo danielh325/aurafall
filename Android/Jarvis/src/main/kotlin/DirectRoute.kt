@@ -45,11 +45,13 @@ class DirectRoute(private val ticket: String, private val key: ByteArray) : Rout
     private val moves = MutableStateFlow(0)
     private var knownMoves = 0
 
-    private suspend fun connect(): Connection = turn.withLock {
+    override suspend fun isThere() = try { connect(); true } catch (_: NoWay) { false }
+
+    /** Waiting for somebody else's try counts as well. */
+    private suspend fun connect(end: Long = System.nanoTime() + CONNECT_MS * 1_000_000): Connection = turn.withLock {
         connection?.takeIf { it.closeReason() == null }?.let { return it }
         try {
             val mac = EndpointTicket.fromString(ticket).endpointAddr()
-            val end = System.nanoTime() + CONNECT_MS * 1_000_000
             while (true) {
                 val left = (end - System.nanoTime()) / 1_000_000
                 if (left <= 0) throw NoWay("The Mac didn't answer")

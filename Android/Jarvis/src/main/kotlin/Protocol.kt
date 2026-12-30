@@ -28,6 +28,8 @@ data class MacState(
     val macListens: Long? = null,
 ) {
     val isWorking get() = phase in setOf("thinking", "acting", "asking", "confirming", "paused")
+    /** The Mac has gone on listening itself. The first state after connecting says nothing about that: it may be from an hour ago. */
+    fun hasMovedSince(before: MacState?) = before != null && macListens != null && macListens != before.macListens
 
     companion object {
         /** Speech and confirmation ids become part of a request, so anything unexpected is dropped. */

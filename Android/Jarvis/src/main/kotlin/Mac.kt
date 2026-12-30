@@ -20,15 +20,17 @@ class NotReady(val why: String?) : IOException(why ?: "${BuildConfig.NAME} isn't
 /** The Mac's screen as an image file. Without a [tag] the Mac is an older one that doesn't wait for changes. */
 class Picture(val tag: String?, val file: ByteArray)
 
-/** The phone recorded this without a button: where the name ends in it, in ms, if it was said. Whoever talks to a locked phone may be anyone. */
-class ByItself(val nameEnds: Int?, val isLocked: Boolean)
+/** The phone recorded this without a button: where the name ends in it, in ms, if it was said. */
+class ByItself(val nameEnds: Int?)
 
 /** Which device answers a locally detected greeting. */
 enum class Call { PHONE, MAC }
 
 /** Something said to the Mac, perhaps in answer to [confirm]. Keeps its id for every try, so it never runs twice. */
 class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code, val byItself: ByItself? = null, private val saidAt: Long = System.currentTimeMillis(),
-              val id: String = UUID.randomUUID().toString(), val uploaded: Int = 0) {
+              val id: String = UUID.randomUUID().toString(), val uploaded: Int = 0,
+              /** Whoever talks to a locked phone, or presses something on it, may be anyone. */
+              val isLocked: Boolean = false) {
     val isSpoken get() = type == WAV
     /** A recording in less space, made once however often it is tried. */
     val smaller: Pair<String, ByteArray>? by lazy { if (isSpoken) compress(body.copyOfRange(44, body.size))?.let { AAC to it } else null }
@@ -202,11 +204,11 @@ class Mac(private val route: Route, private val token: String? = null) {
         val all = headers + listOfNotNull(
             token?.let { "Authorization" to "Bearer $it" }, type?.let { "Content-Type" to it },
             request?.let { "X-Request-ID" to it.id }, request?.let { "X-Language" to it.lang },
-            request?.byItself?.nameEnds?.let { "X-Name-Ends" to "$it" }, request?.byItself?.takeIf { it.isLocked }?.let { "X-Locked" to "1" },
+            request?.byItself?.nameEnds?.let { "X-Name-Ends" to "$it" }, if (request?.isLocked == true) "X-Locked" to "1" else null,
             request?.byItself?.let { "X-By-Itself" to "1" },
             request?.let { "X-Parts" to "1" },   // this app plays a reply as it is made
             if (method == "POST") "X-Aurafall" to "1" else null)
-        val late = { if (request?.isSpoken == true) mapOf("X-Spoken-Ago" to "${request.ago()}") else emptyMap() }
+        val late = { request?.let { mapOf("X-Spoken-Ago" to "${it.ago()}") } ?: emptyMap() }
         return route.send(Outgoing(method, path, all, body, left, isKept, smaller, late)) { reply ->
             if (reply.status in 200..299) return@send read(reply)
             val why = sentence(reply) ?: throw NotReady(null)   // only the Mac gives a reason; without one this is Tailscale's answer

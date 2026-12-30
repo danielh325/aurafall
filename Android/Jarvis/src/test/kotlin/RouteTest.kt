@@ -2,6 +2,7 @@ package local.aurafall.phone
 
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,37 +14,50 @@ import org.junit.Test
 class RouteTest {
     private class Pretend(override val isDirect: Boolean, var problem: IOException? = null) : Route {
         var sent = 0
+        var looks = 0
         override suspend fun <T> send(out: Outgoing, read: (Reply) -> T): T {
             sent++
             problem?.let { throw it }
             return read(Reply(200, "{}".byteInputStream(), { null }))
         }
+        override suspend fun isThere(): Boolean { looks++; return problem == null }
         override fun hangUp() { }
     }
     private val out = Outgoing("GET", "/v1/state", emptyMap(), ByteArray(0), 1_000)
 
-    @Test fun `takes Tailscale only while there is no direct way`() = runBlocking {
+    @Test fun `takes Tailscale while there is no direct way, and nobody waits to find out whether there is one again`() = runBlocking {
         var now = 0L
         val direct = Pretend(true)
         val tailscale = Pretend(false)
-        val either = EitherRoute(direct, tailscale) { now }
+        val either = EitherRoute(direct, tailscale, this) { now }
         suspend fun ask() = either.send(out) { it.status }
         ask()
         assertEquals(1 to 0, direct.sent to tailscale.sent)
         direct.problem = NoWay("no")
-        ask(); ask()   // it doesn't wait for the direct one every time
+        either.send(out) { assertFalse(either.isDirect) }   // known while the answer still comes, as the state goes on for hours
+        ask()
         assertEquals(2 to 2, direct.sent to tailscale.sent)
-        assertFalse(either.isDirect)
         now += 61_000
+        ask(); ask()
+        yield()
+        assertEquals(1, direct.looks)   // one look for both
+        assertFalse(either.isDirect)
         direct.problem = null
         ask()
+        yield()
+        assertEquals(1, direct.looks)   // the next one only after a while
+        now += 61_000
+        ask()
+        assertEquals(2 to 6, direct.sent to tailscale.sent)
+        yield()
         assertTrue(either.isDirect)
-        assertEquals(3 to 2, direct.sent to tailscale.sent)
+        ask()
+        assertEquals(3 to 6, direct.sent to tailscale.sent)
         // Broken off in the middle, the Mac may have got it. Whoever asked tries again, with the same number.
         direct.problem = IOException("broke off")
         assertThrows(IOException::class.java) { runBlocking { ask() } }
-        assertEquals(2, tailscale.sent)
-        // Without any network neither is to blame, and on a new one the direct way is tried again.
+        assertEquals(4 to 6, direct.sent to tailscale.sent)
+        // Without any network neither is to blame.
         direct.problem = NoWay("no")
         tailscale.problem = IOException("no network")
         assertThrows(IOException::class.java) { runBlocking { ask() } }
@@ -51,7 +65,12 @@ class RouteTest {
         tailscale.problem = null
         ask()
         assertFalse(either.isDirect)
+        // On a new one the direct way may work again: it looks at once.
+        direct.problem = null
         either.hangUp()
+        ask()
+        assertEquals(6 to 9, direct.sent to tailscale.sent)
+        yield()
         assertTrue(either.isDirect)
     }
 
