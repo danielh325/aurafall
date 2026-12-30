@@ -93,7 +93,14 @@ data class MacState(
 }
 
 /** The Mac's answer to a request: `accepted`, `stopped`, `nothing` or `notYou`, `bye`, and `mac` if the Mac heard it too and was quicker. */
-data class Answer(val status: String, val heard: String?)
+data class Answer(val status: String, val heard: String?, /** For the diary: how much it sounded like the user. */ val detail: String = "") {
+    companion object {
+        fun parse(json: JSONObject) = Answer(json.getString("status"), json.text("heard"), listOfNotNull(
+            json.text("like")?.let { "voice $it %, needs ${json.optInt("needed")} %" },
+            if (json.optBoolean("other")) "more like another saved voice" else null,
+            if (json.optBoolean("leftOut")) "part left out as another voice" else null).joinToString(", "))
+    }
+}
 
 /** What the Mac knows about the user's voice. */
 data class VoiceState(/** It was recorded at the Mac, which comes first. */ val isReady: Boolean, /** The Mac goes by voices at all. */ val isUsed: Boolean, val mandarin: Boolean, val isKnown: Boolean) {

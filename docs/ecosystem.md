@@ -110,6 +110,7 @@ Rules
 - Once the user has left the Mac (away mode, screen black), the Mac ignores voices and says nothing aloud, and nothing goes ahead without a yes. The phone used last is then told
   what comes of what was asked at the Mac, just as if it had asked itself.
 - If the Mac listens only to the owner or to people they added, a recording that isn't clearly from one of them gets `notYou`, unless it says "stop", or "no" to a waiting confirmation.
+  `like` and `needed` then say in percent how much it sounded like them and how much it has to, and `other` whether it was more like another saved voice. A phone never says that aloud. `leftOut` with an accepted request: part of the recording was taken for somebody else's words.
   With several of them in one recording, `heard` has a line for each turn: `Me: …` for the owner, `Sam: …` for others.
 - "Too long" and the like while a confirmation waits is kept for later and answers nothing: the Mac keeps waiting.
 - Only the phone that asked sees `heard`, `lang`, `reply`, `question`, `confirm` and `speech`; for other phones they are null, and `phase` says whether the Mac is busy.

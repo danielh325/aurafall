@@ -283,7 +283,7 @@ final class PhoneLink: ObservableObject {
         guard r.path.hasPrefix("/v1/") else { return PhoneApp.file(r.path) }
         guard let phone = phone(for: r) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed while its request was arriving
         // Everything that listens to this recording knows which phone it is from, as a voice sounds different through each.
-        return await VoiceCheck.$phone.withValue(phone.name) { await answer(r, from: phone, on: connection) }
+        return await VoiceCheck.$phone.withValue(PhoneEar(phone.name)) { await answer(r, from: phone, on: connection) }
     }
 
     private func answer(_ r: HTTPRequest, from phone: PairedPhone, on connection: PhoneConnection) async -> PhoneAnswer? {
@@ -389,6 +389,7 @@ final class PhoneLink: ObservableObject {
     var phoneAnswers: () -> Void = { Voice.shared.phoneAnswered() }   // tests replace it
     /// Phones only know one name, whatever the Mac's is.
     private static var names: [WakeName] { [WakeName(AppSettings.shared.wakeName), WakeName(WakeName.standard)] }
+    var report: ([Float]) async -> (like: Float, needed: Float, isOther: Bool)? = { await VoiceCheck.shared.report(on: $0) }   // tests replace it
     var isCalledToo: () async -> Bool = { await Voice.shared.isCalledToo() }
 
     /// For the reply that each phone is reading out: what was heard over it so far.
@@ -494,7 +495,11 @@ final class PhoneLink: ObservableObject {
             if named == nil { language = said.unicodeScalars.contains(where: \.properties.isIdeographic) ? .zh : .en }
             let session = Session.shared, isWaiting = session.confirmID != nil
             // A no is as harmless as a stop, so both count from anyone.
-            if !who.isObeyed, !session.asksToStop(said), !(isWaiting && ConfirmAnswer.quick(said) == .no) { return .json(["status": "notYou", "heard": ""]) }
+            if !who.isObeyed, !session.asksToStop(said), !(isWaiting && ConfirmAnswer.quick(said) == .no) {
+                var answer: [String: Any] = ["status": "notYou", "heard": ""]
+                if let why = await report(samples) { answer.merge(["like": Int((max(0, why.like) * 100).rounded()), "needed": Int((why.needed * 100).rounded()), "other": why.isOther]) { $1 } }
+                return .json(answer)
+            }
             if Unlock.asks(WakeName(AppSettings.shared.wakeName).rest(of: said) ?? said) {
                 byOwner = await mayUnlock(samples)
                 guard session.stops == stopsBefore else { return .json(["status": "stopped", "heard": ""]) }   // said while this was being looked at
@@ -549,7 +554,7 @@ final class PhoneLink: ObservableObject {
         session.submit(text, from: phone, note: note, byOwner: byOwner, isCalled: unnamed != nil || r.headers["x-called"] != nil)
         heard = text
         update()
-        return .json(["status": isStop ? "stopped" : Voice.isGoodbye(text) ? "bye" : "accepted", "heard": text])
+        return .json(["status": isStop ? "stopped" : Voice.isGoodbye(text) ? "bye" : "accepted", "heard": text, "leftOut": VoiceCheck.phone?.leftOut == true])
     }
 
     /// Phones in a conversation, which nobody is holding or touching.

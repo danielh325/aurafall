@@ -588,11 +588,14 @@ extension SharedAgentTests {
     @MainActor @Test func aStrangersVoiceCanOnlyStop() async throws {
         let scene = try await PhoneScene()
         defer { scene.end() }
-        let token = try scene.pair().token, sound = Wave.encode([Float](repeating: 0.1, count: 1600), rate: 16_000)
+        let token = try scene.pair().token, sound = Wave.encode([Float](repeating: 0.1, count: 1600), rate: 16_000), report = scene.link.report
+        defer { scene.link.report = report }
+        scene.link.report = { _ in (0.312, 0.37, false) }
         for (said, who, status) in [("send it to everyone", VoiceCheck.Verdict.someoneElse, "notYou"), ("send it", .unsure, "notYou"), ("stop", .someoneElse, "stopped"), ("make a haiku", .owner, "accepted")] {
             (scene.link.hear, scene.link.words) = ({ _ in said }, { (try await $1($0), who) })
             let answer = try await scene.ask("POST", "/v1/say", token, ["X-Request-ID": UUID().uuidString, "Content-Type": "audio/wav"], sound)
             #expect(answer.json["status"] as? String == status, "\(said)")
+            #expect((answer.json["like"] as? Int, answer.json["needed"] as? Int) == (status == "notYou" ? (31, 37) : (nil, nil)), "\(said)")   // for the list on the phone
         }
         #expect(scene.requests == ["You: make a haiku"])
     }

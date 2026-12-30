@@ -12,6 +12,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.media.MediaDataSource
@@ -97,6 +98,8 @@ class Sound(private val context: Context) {
     suspend fun claimHeadsetButton() { if (!audio.isMusicActive) play(Tone.SILENCE, inCall = false) }
 
     fun finishRecording() { isFinished = true }
+    /** Android gives the microphone to one app at a time. The others hear nothing, and aren't told unless they ask. */
+    var onSilenced: (Boolean) -> Unit = { }
     /** Somebody is saying something without the button right now. */
     @Volatile var isMidSentence = false; private set
 
@@ -577,6 +580,13 @@ class Sound(private val context: Context) {
         }
         try {
             headset?.let { h -> microphone.preferredDevice = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == h.type } }
+            var isSilenced = false
+            microphone.registerAudioRecordingCallback(context.mainExecutor, object : AudioManager.AudioRecordingCallback() {
+                override fun onRecordingConfigChanged(all: List<AudioRecordingConfiguration>) {
+                    val now = all.any { it.clientAudioSessionId == microphone.audioSessionId && it.isClientSilenced }
+                    if (now != isSilenced) { isSilenced = now; onSilenced(now) }
+                }
+            })
             microphone.startRecording()
             if (microphone.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw SoundBusy()
             this.microphone = if (microphone.routedDevice?.type.let { it == null || it == AudioDeviceInfo.TYPE_BUILTIN_MIC }) Microphone.PHONE else Microphone.HEADSET
