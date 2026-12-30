@@ -3,6 +3,7 @@ import XCTest
 /// Clicks through the app against the pretend Mac in Android/Jarvis/mock_mac.py, which has to be running. The test report keeps a picture of every screen.
 final class FlowTests: XCTestCase {
     private static let mac = "127.0.0.1:47616"
+    private static let microphone = FileManager.default.temporaryDirectory.appending(path: "voice.pcm")   // what the app hears instead
 
     override func setUp() { continueAfterFailure = false }
 
@@ -47,6 +48,32 @@ final class FlowTests: XCTestCase {
         app.buttons["Talk"].tap()
         XCUIDevice.shared.press(.home)
         try await Task.sleep(for: .seconds(6))   // until the Mac has heard it
+        expectNoYes(app)
+    }
+
+    /// Hands-free goes on listening there.
+    @MainActor func testSayingYesHandsFreeOutsideTheAppDoesNotCount() async throws {
+        let app = try await open(["JARVIS_WORDS": "hi jarvis yes"]), voice = try Data(contentsOf: Self.microphone)
+        try Data().write(to: Self.microphone)   // nobody talks yet
+        XCTAssert(app.buttons["Hands-Free"].waitForExistence(timeout: 10))
+        app.buttons["Hands-Free"].tap()   // not possible any more once a question waits
+        XCTAssert(app.alerts.buttons["Start Listening"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Start Listening"].tap()
+        allow("microphone")
+        allow("speech recognition")
+        XCTAssert(app.buttons["Turn Off Hands-Free"].waitForExistence(timeout: 5))
+        type("send Sam a message", app)
+        Self.send(app).tap()
+        XCTAssert(app.buttons["Yes"].waitForExistence(timeout: 10))
+        try await mock("hear", "yes")
+        XCUIDevice.shared.press(.home)
+        try voice.write(to: Self.microphone)
+        try await Task.sleep(for: .seconds(14))   // it may first wait out 7 seconds of silence
+        try Data().write(to: Self.microphone)   // in the open app it would count
+        expectNoYes(app)
+    }
+
+    @MainActor private func expectNoYes(_ app: XCUIApplication) {
         app.activate()
         XCTAssert(app.staticTexts["Open the app to say yes."].waitForExistence(timeout: 10))
         XCTAssert(app.buttons["Yes"].exists)
@@ -247,14 +274,13 @@ final class FlowTests: XCTestCase {
     /// Opens the app, connected to the pretend Mac. Instead of the microphone it hears somebody talk for a second and a half.
     @MainActor private func open(_ environment: [String: String] = [:]) async throws -> XCUIApplication {
         do { try await mock("hear", "open chrome") } catch { throw XCTSkip("Start the pretend Mac first: python3 Android/Jarvis/mock_mac.py") }
-        let file = FileManager.default.temporaryDirectory.appending(path: "voice.pcm")
         let voice = (0 ..< 24_000).map { i -> Int16 in
             let t = Double(i) / 16_000
             return Int16(sin(t * 1_382) * 5_000 * (0.6 + 0.4 * sin(t * 10)))
         }
-        try voice.withUnsafeBytes { try Data($0).write(to: file) }
+        try voice.withUnsafeBytes { try Data($0).write(to: Self.microphone) }
         let app = XCUIApplication()
-        app.launchEnvironment["JARVIS_HEARS"] = file.path
+        app.launchEnvironment["JARVIS_HEARS"] = Self.microphone.path
         app.launchEnvironment.merge(environment) { $1 }
         app.launch()
         app.terminate()
@@ -272,17 +298,22 @@ final class FlowTests: XCTestCase {
     @MainActor private func askForSomething(_ app: XCUIApplication) async throws {
         try await mock("hear", "send Sam a message")
         app.buttons["Talk"].tap()
-        // iOS can expose the same permission button as both parent and child.
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            .alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", "microphone"))
-            .buttons.matching(NSPredicate(format: "label == %@", "Allow")).firstMatch
-        if allow.waitForExistence(timeout: 5) {
-            shoot("microphone")
-            allow.tap()
-        }
+        allow("microphone")
         shoot("listening")
         XCTAssert(app.buttons["Yes"].waitForExistence(timeout: 30))   // it noticed by itself that nobody talks any more
         shoot("confirm")
+    }
+
+    /// iOS only asks the first time.
+    @MainActor private func allow(_ what: String) {
+        // iOS can expose the same permission button as both parent and child.
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            .alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", what))
+            .buttons.matching(NSPredicate(format: "label == %@", "Allow")).firstMatch
+        if allow.waitForExistence(timeout: 5) {
+            shoot(what)
+            allow.tap()
+        }
     }
 
     @MainActor private func type(_ words: String, _ app: XCUIApplication) {

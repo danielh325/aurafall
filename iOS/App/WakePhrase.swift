@@ -26,6 +26,13 @@ final class WakePhrase {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
               recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { throw NoRecognition() }
         self.recognizer = recognizer
+        #if DEBUG
+        // Simulators can't load the speech model, so a test says which words were heard.
+        if let words = ProcessInfo.processInfo.environment["JARVIS_WORDS"] {
+            self.words = words
+            return
+        }
+        #endif
         request.requiresOnDeviceRecognition = true
         request.contextualStrings = ["Hi Jarvis", "Hey Jarvis", "Bye Jarvis"]
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
