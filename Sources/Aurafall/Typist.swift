@@ -569,13 +569,15 @@ enum TypedText {
             let extra = have.count - want.count, isAbroad = shown.contains("+")
             return typed.contains("+") ? isAbroad && extra == 0 : extra == 0 || isAbroad && extra <= 3
         }
-        return have == want && !isOtherNumber(typed, shown) && breaks(typed).isSubset(of: breaks(shown)) && isPart(signs(typed), of: signs(shown))
+        let fits = have == want || have == want + "00" && number(shown)?.cents == 0   // ".00" may be added to a price
+        return fits && !isOtherNumber(typed, shown) && breaks(typed).isSubset(of: breaks(shown)) && isPart(signs(typed), of: signs(shown))
     }
 
-    /// Some pages make 1250 of "12.50", 50 of "-50", or 11/22/026 of "1/12/2026". All the digits are there, but it is another number.
+    /// Some pages make 1250 of "12.50", 12.00 of "1200", 50 of "-50", or 11/22/026 of "1/12/2026". All the digits are there, but it is another number.
     private static func isOtherNumber(_ typed: String, _ shown: String) -> Bool {
-        if let one = decimals(typed), let other = decimals(shown) { return one != other || hasMinus(typed) && !hasMinus(shown) }
-        guard !typed.contains(where: \.isLetter), core(typed) == core(shown), !(isLong(typed) && isLong(shown)) else { return false }
+        let isAll = core(typed) == core(shown)   // nothing else is there
+        if let one = number(typed), let other = number(shown) { return one.cents != other.cents || isAll && one.whole != other.whole || hasMinus(typed) && !hasMinus(shown) }
+        guard !typed.contains(where: \.isLetter), isAll, !(isLong(typed) && isLong(shown)) else { return false }
         let there = breaks(shown)
         return there.count > 1 && !breaks(typed).isSubset(of: there)
     }
@@ -594,11 +596,11 @@ enum TypedText {
         let plain: [Character: Character] = ["‘": "'", "’": "'", "“": "\"", "”": "\"", "„": "\"", "−": "-", "–": "-", "—": "-"]
         return String(text.filter { !$0.isLetter && !$0.isNumber && !$0.isWhitespace }.map { plain[$0] ?? $0 })
     }
-    /// What comes after the point, if the text has one number and no more.
-    private static func decimals(_ text: String) -> Double? {
+    /// What comes before and after the point, if the text has one number and no more.
+    private static func number(_ text: String) -> (whole: String, cents: Double)? {
         guard text.range(of: #"^\D*\d{1,3}([.,'’\s]?\d{3})*([.,]\d{1,2})?\D*$"#, options: .regularExpression) != nil else { return nil }
-        let part = text.range(of: #"[.,]\d{1,2}(?=\D*$)"#, options: .regularExpression).map { text[$0].dropFirst() }
-        return Double("0.\(part ?? "0")")
+        let part = text.range(of: #"[.,]\d{1,2}(?=\D*$)"#, options: .regularExpression)
+        return (text[..<(part?.lowerBound ?? text.endIndex)].filter(\.isNumber), part.flatMap { Double("0\(text[$0].replacing(",", with: "."))") } ?? 0)
     }
 
     /// Whether the box seems to have made something of its own from it: names that became bubbles at the comma, so that only the last one is still text, or ":tada:" that became a picture.
