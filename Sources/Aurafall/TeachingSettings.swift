@@ -10,6 +10,8 @@ struct TeachingSettings: View {
     @State private var section = TeachRule.Section.say
     @State private var shown = Self.firstRules
     @State private var draft: RuleDraft?
+    @State private var isTrying = false
+    @ObservedObject private var merge = TeachMerge.shared
     /// How many are listed at first. All of them count.
     static let firstRules = 10
 
@@ -23,6 +25,8 @@ struct TeachingSettings: View {
 
     private var overview: some View {
         Form {
+            conflictSection
+            mergeSection
             ruleSection
             Section {
                 if !teaching.lessons.isEmpty {
@@ -72,7 +76,50 @@ struct TeachingSettings: View {
         }
         .settingsPage("Teach")
         .sheet(item: $draft) { RuleForm(draft: $0) }
+        .sheet(isPresented: $isTrying) { if section == .say { TryReplies() } else { TryActions() } }
         .onDisappear { Agent.shared.restartWhenIdle() }   // the text may have been edited
+    }
+
+    // MARK: Rules that say the same or disagree
+
+    @ViewBuilder private var mergeSection: some View {
+        let done = merge.done.filter { $0.kept.section == section }
+        if !done.isEmpty {
+            Section {
+                ForEach(done.reversed()) { one in
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(Interface.rule(one.kept))
+                            Text("Now also stands for: \(Interface.rule(one.gone))").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button("Undo") { merge.undo(one) }.accessibilityLabel("Undo: \(one.gone.text)")
+                    }
+                }
+                Button("OK") { merge.seen() }
+            } header: { Text("Merged, as they said the same") }
+        }
+    }
+
+    @ViewBuilder private var conflictSection: some View {
+        let conflicts = merge.conflicts(section)
+        if !conflicts.isEmpty {
+            Section {
+                ForEach(conflicts) { one in
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach([one.first, one.second]) { rule in
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(Interface.rule(rule)).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                                Button("Keep this") { rules.delete(rule.id == one.first.id ? one.second.id : one.first.id) }.accessibilityLabel("Keep only: \(rule.text)")
+                            }
+                        }
+                        Button("Keep both") { merge.keepBoth(one) }
+                    }
+                }
+            } header: { Text("These contradict each other") } footer: { Hint("Which one should count?") }
+        }
     }
 
     // MARK: Rules
@@ -84,7 +131,10 @@ struct TeachingSettings: View {
             if all.isEmpty { Text("No rules yet").foregroundStyle(.secondary) }
             ForEach(all.prefix(shown)) { row($0) }
             if all.count > shown { Button("Show more (\(all.count - shown))") { shown += 20 } }
-            Button("Add rule…") { draft = RuleDraft(rule: TeachRule(section: section, when: "", wish: ""), isNew: true) }.buttonStyle(.glassProminent)
+            HStack {
+                Button("Add rule…") { draft = RuleDraft(rule: TeachRule(section: section, when: "", wish: ""), isNew: true) }.buttonStyle(.glassProminent)
+                Button("Try it…") { isTrying = true }
+            }
             let lines = section == .act ? TeachMove.lines : []
             if !lines.isEmpty {
                 DisclosureGroup("From your custom instructions") {
@@ -98,8 +148,8 @@ struct TeachingSettings: View {
                 }
             }
         } header: { Text("Rules") } footer: {
-            Hint("For example: when a task fails, say why in one sentence.",
-                 more: "What you say in a request always comes before a rule, and a rule for something specific before a general one. Rules go to your AI along with the requests they may matter for. They never change what \(AppName.current) asks you first.")
+            Hint("Or just say it: \(section == .say ? tr("“When a task fails, tell me why in one sentence.”") : tr("“When I ask about invoices, look in Numbers first.”"))",
+                 more: "\(AppName.current) reads the rule back and saves it after your yes. What you say in a request always comes before a rule, and a rule for something specific before a general one. Rules go to your AI along with the requests they may matter for. They never change what \(AppName.current) asks you first.")
         }
     }
 

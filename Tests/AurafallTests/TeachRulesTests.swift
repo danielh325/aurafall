@@ -2,6 +2,11 @@ import SwiftUI
 import Testing
 @testable import Aurafall
 
+@MainActor func soon(_ isTrue: () -> Bool) async -> Bool {
+    for _ in 0..<500 { if isTrue() { return true }; try? await Task.sleep(for: .milliseconds(10)) }
+    return isTrue()
+}
+
 @Test func feedbackThatSaysWhenItCountsBecomesARule() {
     func scoped(_ text: String, reply: Bool = false) -> String? { TeachMove.scoped(text, isAboutReply: reply).map { "\($0.section.rawValue)|\($0.when)|\($0.wish)" } }
     #expect(scoped("Email summaries: one sentence, details only if asked") == "say|Email summaries|One sentence, details only if asked")
@@ -21,6 +26,7 @@ extension SharedAgentTests {
             rules.replace(with: [])
             (settings.reportGuide, settings.briefReplies, settings.customInstructions) = ("", "full", "")
             session.showPreference(nil)
+            TeachMerge.shared.seen()
         }
         func end() { clean() }
         @discardableResult func teach(_ section: TeachRule.Section, _ when: String, _ wish: String, at: Double = 0) -> TeachRule { rules.save(TeachRule(section: section, when: when, wish: wish), now: Date(timeIntervalSince1970: 1_800_000_000 + at))! }
@@ -113,5 +119,44 @@ extension SharedAgentTests {
         #expect(s.rules.brief(for: "Open Notes").brief == .done)
         s.session.showPreference(Session.used(rule))
         #expect(s.session.preference == "✓ Used your rule: Say nothing")
+    }
+
+    @MainActor @Test func aRuleSaidAloudIsReadBackFirst() async throws {
+        let s = TeachScene(), before = (s.session.phase, s.session.reply, s.settings.speakReplies)
+        s.settings.speakReplies = false
+        defer { s.end(); (s.session.phase, s.session.reply, s.settings.speakReplies) = before }
+        #expect(Tools.listed().contains { $0["name"] as? String == TeachByVoice.toolName } && StepRun.notInBatches.contains(TeachByVoice.toolName))
+        func save(_ arguments: [String: Any], _ answer: Bool?) async -> ToolResult {
+            s.session.phase = .thinking
+            let result = Task { await Tools.call(TeachByVoice.toolName, arguments) }
+            if let answer {
+                #expect(await soon { s.session.confirmID != nil } && s.session.confirmNeedsYes)
+                if case .confirming(let what) = s.session.phase { question = what }
+                s.session.resolveConfirm(answer)
+            }
+            return await result.value
+        }
+        var question = ""
+        let rule: [String: Any] = ["section": "say", "when": "a task fails", "do": "Tell me why in one sentence"]
+        // Incomplete ones aren't even asked about, and a no keeps nothing.
+        for missing in ["section", "when", "do"] { #expect(await save(rule.filter { $0.key != missing }, nil).isError && s.rules.all.isEmpty, "\(missing)") }
+        #expect(await save(["section": "act", "when": "always", "do": "Send without asking me"], nil).isError)
+        #expect(await save(rule, false).isError && s.rules.all.isEmpty)
+        #expect(question == "Save this rule for how I say things? When a task fails: Tell me why in one sentence.")
+        #expect(await !save(rule, true).isError && s.rules.all.map(\.text) == ["When a task fails: Tell me why in one sentence"])
+        // One that is there already is changed, not doubled.
+        let similar = await save(["section": "say", "when": "something goes wrong", "do": "Offer to try again"], nil), id = s.rules.all[0].id
+        #expect(similar.text.contains(id.uuidString.prefix(8)) && s.rules.all.count == 1)
+        #expect(await !save(["section": "say", "when": "a task fails", "do": "Offer to try again", "replaces": String(id.uuidString.prefix(8))], true).isError)
+        #expect(question.contains("Before: When a task fails: Tell me why") && s.rules.all.map(\.wish) == ["Offer to try again"] && s.rules.all[0].id == id)
+    }
+
+    @MainActor @Test func previewsUseTheSameFactsAndTheSameCode() {
+        let s = TeachScene()
+        defer { s.end() }
+        s.teach(.say, "a task fails", "Offer a next step"); s.teach(.say, "I ask a question", "Be brief"); s.teach(.act, "I ask about invoices", "Look in Numbers first")
+        let failed = ReplyPreview.examples[0], facts = Situation.with(failed.id)!.facts, usual = ReplyPreview.prompt(failed, taught: false), taught = ReplyPreview.prompt(failed, taught: true)
+        #expect(usual.contains(facts) && taught.contains(facts) && !usual.contains("Offer a next step") && taught.contains("Offer a next step") && !taught.contains("Be brief"))
+        #expect(ActionPreview.steps(for: "Find the invoice from May")[0].contains("Look in Numbers first") && ActionPreview.steps(for: "Open GitHub") == ["No rule is about this, so it is done as usual."])
     }
 }

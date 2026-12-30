@@ -41,7 +41,7 @@ enum Tools {
         "y": prop("number", ""),
     ]
 
-    static let definitions: [[String: Any]] = baseDefinitions + ScheduledTask.tools + [TaskShortcut.definition, SettingsByName.definition] + PowerTools.definitions
+    static let definitions: [[String: Any]] = baseDefinitions + ScheduledTask.tools + [TaskShortcut.definition, SettingsByName.definition, TeachByVoice.definition] + PowerTools.definitions
 
     /// A step the way Claude writes it, {"press_keys": "return"} or {"wait": {"until": "prompt"}}, in the form the rest of Aurafall uses.
     /// The user waits while Claude writes, and with "tool", "args" and "keys" in every step that is a seventh more.
@@ -181,6 +181,7 @@ enum Tools {
     private static let actionTools: Set<String> = ["click", "move_mouse", "drag", "scroll", "type_text", "press_keys", "open_app", "open_url", "ask_sentient"]
 
     private static func dispatch(_ name: String, _ a: [String: Any]) async throws -> ToolResult {
+        if name == TeachByVoice.toolName { return try await TeachByVoice.handle(a) }   // nothing on the Mac, so also on a pretended one
         let session = Session.shared
         let control = ComputerControl.shared
         if actionTools.contains(name) || PowerTools.mutating.contains(name) {
