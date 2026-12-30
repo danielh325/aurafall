@@ -16,7 +16,7 @@ What it "hears" in a recording is set by the test, and so is trouble:
     curl -d 'old'         localhost:47616/mock/lang      leave out "lang" and "auto", like an older Mac ('new': back to normal)
     curl -d 'still'       localhost:47616/mock/screen    the picture of the screen stops changing ('moving': the default; 'locked'; 'ended': Stop at the Mac)
     curl -d 'mac'         localhost:47616/mock/wake      who answers to "Hey Jarvis" ('yes': the phone, the default; 'mac'; 'noName'; 'notYou')
-Settings come from /tmp/jarvis-pages/settings-en.json and -zh.json, which the Mac's tests write: AURAFALL_PAGES=/tmp/jarvis-pages swift test --filter thePagesAreOnlyToLookAt
+Settings come from /tmp/jarvis-pages/settings-en.json and -zh.json, which the Mac's tests write: AURAFALL_PAGES=/tmp/jarvis-pages swift test --filter thePagesFitTogether
 Words it knows: "send" asks for a yes, "ask" asks a question, "slow" takes 8 s, "silent" replies without a recording.
 In Chinese: 发, 问, 慢, 安静. It answers in the language of X-Language, English without one.
 "bye" and 拜拜 end a conversation. The last recording is kept in /tmp/jarvis-last-said.wav.
@@ -32,6 +32,7 @@ listeners, answers, streams = set(), {}, set()
 mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new", "screen": "moving", "wake": "yes"}
 ended = set()
 
+chosen = {}   # settings changed on the phone
 CHINESE = {"Which Sam do you mean?": "你说的是哪个小王？", "Send this to Sam: “{}”": "发给小王：“{}”", "Should I go ahead? ": "可以继续吗？",
            "Sent.": "已发送。", "I didn't send it.": "没有发送。", "Chrome is open.": "Chrome 已打开。"}
 CANTONESE = {"Which Sam do you mean?": "你讲嘅系边个小明？", "Send this to Sam: “{}”": "发俾小明：“{}”", "Should I go ahead? ": "要唔要继续？",
@@ -142,7 +143,10 @@ class Mac(BaseHTTPRequestHandler):
     def pages(self):
         lang = "zh" if self.headers.get("X-Language") == "zh" else "en"
         with open(f"/tmp/jarvis-pages/settings-{lang}.json") as file: pages = json.load(file)
-        return pages
+        for page in pages["pages"]:
+            for section in page["sections"]:
+                for row in section["rows"]: row["value"] = chosen.get(row.get("key"), row.get("value"))
+        return pages | {"seq": int(time.time() * 1000), "tag": f"{lang}{len(chosen)}{hash(json.dumps(chosen))}"}
 
     def settings(self, tag):
         until = time.time() + 10
@@ -151,6 +155,13 @@ class Mac(BaseHTTPRequestHandler):
             if pages["tag"] != tag: return self.answer(200, pages)
             time.sleep(0.3)
         self.answer(204)
+
+    def change_setting(self, asked):
+        """Keeps values, and says yes to everything else."""
+        if "set" in asked:
+            chosen.update(asked["set"])
+            return self.answer(200, {"status": "ok", "message": None, "page": self.pages()})
+        self.answer(200, {"status": "ok", "message": "Saved.", "page": self.pages()})
 
     def screen(self, view, tag):
         if mock["screen"] == "ended": ended.add(view); mock["screen"] = "moving"
@@ -217,6 +228,7 @@ class Mac(BaseHTTPRequestHandler):
             self.note(mock["wake"] + (", certain" if self.headers.get("X-Certain") else ""))
             return self.answer(200, {"status": mock["wake"]})
         self.note(body.decode())
+        if self.path == "/v1/settings/change": return self.change_setting(json.loads(body))
         if self.path == "/v1/confirm":
             asked = json.loads(body)
             if not state["confirm"] or state["confirm"]["id"] != asked["id"]: return self.answer(409, {"error": "That is no longer waiting."})
