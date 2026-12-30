@@ -1,4 +1,5 @@
 import AVFoundation
+import Synchronization
 
 /// The sound or the microphone belongs to something else, such as a phone call.
 nonisolated struct SoundBusy: Error {}
@@ -49,7 +50,7 @@ final class Sound {
     // MARK: Recording
 
     /// Records until the person stops talking or `isFinished`. Nil if there was nothing to hear. The notes are for people who don't look at the phone.
-    func record(withNotes: Bool, onLevel: (Double) -> Void) async throws -> [Int16]? {
+    func record(withNotes: Bool, live: LiveAudio?, wake: WakePhrase? = nil, onLevel: (Double) -> Void) async throws -> [Int16]? {
         try await take(.recording)
         defer { giveBack() }
         isPrivate = !Self.isOutLoud
@@ -61,23 +62,31 @@ final class Sound {
             self.microphone = nil
         }
         if isFinished { microphone.stop() }
-        let samples = await listen(to: microphone, onLevel)
+        let samples = await listen(to: microphone, live, wake, onLevel)
         microphone.stop()
         try Task.checkCancellation()
         if withNotes { _ = await play(wav(tone(880, 660))) }
         return samples
     }
 
-    private func listen(to microphone: Microphone, _ onLevel: (Double) -> Void) async -> [Int16]? {
+    private func listen(to microphone: Microphone, _ live: LiveAudio?, _ wake: WakePhrase?, _ onLevel: (Double) -> Void) async -> [Int16]? {
         let frame = sampleRate * EndOfSpeech.frame / 1000
         var all: [Int16] = [], heard = 0, end = EndOfSpeech()
+        var canUpload = wake == nil
         for await samples in microphone.samples {
             all += samples
             while all.count - heard >= frame {
                 let level = loudness(all[heard ..< heard + frame])
                 heard += frame
                 onLevel(level)
-                switch end.hear(level) {
+                let verdict = end.hear(level)
+                wake?.append(all[heard - frame ..< heard])
+                // Withhold short greetings and goodbyes until the local recognizer has classified them.
+                if let wake, !canUpload, !wake.words.isEmpty, Greeting(wake.words) == .other {
+                    canUpload = end.quiet >= 330 || heard >= 2 * sampleRate
+                }
+                if canUpload { live?.write(all.prefix(heard), end: end) }
+                switch verdict {
                 case .listening: continue
                 case _ where isHeld && !end.isFull: continue
                 case .finished: return Array(all.prefix(heard))   // the Mac takes a minute, but nothing beyond it
@@ -271,4 +280,54 @@ private final class Playing: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesize
     nonisolated func audioPlayerDecodeErrorDidOccur(_: AVAudioPlayer, error _: (any Error)?) { end.finish() }
     nonisolated func speechSynthesizer(_: AVSpeechSynthesizer, didFinish _: AVSpeechUtterance) { end.finish() }
     nonisolated func speechSynthesizer(_: AVSpeechSynthesizer, didCancel _: AVSpeechUtterance) { end.finish() }
+}
+
+extension Sound {
+    /// Schedule each piece as soon as it arrives. A reconnect resumes at the first unscheduled byte.
+    func stream(_ id: String, from mac: Mac, lang: Lang, manner: Manner) async throws -> Bool {
+        try await take(.speaking(manner))
+        defer { giveBack() }
+        if isPrivate && Self.isOutLoud { return true }
+        let engine = AVAudioEngine(), player = AVAudioPlayerNode()
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1) else { return false }
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        try engine.start()
+        defer { player.stop(); engine.stop() }
+        var offset = 0, rest = ""
+        let queued = Mutex(0)
+        for attempt in 0..<2 {
+            do {
+                rest = try await mac.speechParts(id, from: offset) { bytes in
+                    try Task.checkCancellation()
+                    let count = AVAudioFrameCount(bytes.count / 2)
+                    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
+                          let samples = buffer.floatChannelData?[0] else { throw SoundBusy() }
+                    buffer.frameLength = count
+                    bytes.withUnsafeBytes { raw in
+                        for i in 0..<Int(count) { samples[i] = Float(raw.loadUnaligned(fromByteOffset: 2 * i, as: Int16.self)) / 32768 }
+                    }
+                    queued.withLock { $0 += 1 }
+                    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
+                        queued.withLock { $0 -= 1 }
+                    }
+                    if offset == 0 { player.play() }
+                    offset += bytes.count
+                }
+                break
+            } catch {
+                try Task.checkCancellation()
+                if offset == 0 { return false }
+                if attempt == 1 { break }
+            }
+        }
+        let deadline = uptime() + Double(offset) / 48000 + 2
+        while queued.withLock({ $0 > 0 }) && uptime() < deadline && engine.isRunning { try await Task.sleep(for: .milliseconds(25)) }
+        if !rest.isEmpty {
+            let playing = Playing()
+            await playing.say(rest, in: lang)
+            withExtendedLifetime(playing) {}
+        }
+        return offset > 0 || !rest.isEmpty
+    }
 }

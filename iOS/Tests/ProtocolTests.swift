@@ -41,7 +41,7 @@ struct ProtocolTests {
         var ui = Ui(macName: "Mac", isConnected: true, state: MacState(phase: .acting, label: "Opening Mail", heard: "write to Sam"))
         #expect(ui.activity == nil)   // nobody waits for it here
         ui.isWaiting = true
-        #expect(ui.activity == .init(step: .working, status: "Working"))
+        #expect(ui.activity == .init(step: .working, status: "Pending"))
         ui.state?.confirm = Confirm(id: "a", what: "Send it to Sam")
         #expect(ui.activity == .init(step: .asking, status: "Needs your yes or no"))
         ui.isListening = true
@@ -74,10 +74,17 @@ struct ProtocolTests {
         "",
     ]) func refusesLinksToAnythingButAMacOnTheTailnet(_ text: String) { #expect(PairingLink(in: text, debug: false) == nil) }
 
-    @Test func knowsTheCodeThatIsForAndroidPhones() {
-        #expect(PairingLink.isForAndroid("aurafall://pair?link=eyJob3N0IjoibWFjIn0"))
-        #expect(PairingLink.isForAndroid("Open jarvis://pair/?link=eyJob3N0IjoibWFjIn0 on your phone"))
-        #expect(!PairingLink.isForAndroid("jarvis://pair?host=my-mac.tail1234.ts.net&code=Ab3dE6gH9k") && !PairingLink.isForAndroid("https://example.com/pair?link=1"))
+    @Test func directLinksRequireATicketAndOneTimeCode() {
+        let ticket = "endpoint" + String(repeating: "a", count: 70)
+        let link = PairingLink(in: "jarvis://pair?link=\(ticket)&code=Ab3dE6gH9k")
+        #expect(link?.ticket == ticket && link?.code == "Ab3dE6gH9k")
+        #expect(PairingLink(in: "aurafall://pair?link=invalid&code=Ab3dE6gH9k") == nil)
+        #expect(PairingLink(in: "jarvis://pair?link=\(ticket)") == nil)
+    }
+
+    @Test func understandsAutomaticLanguageAndAlerts() throws {
+        let state = try parse(#"{"seq":1,"phase":"idle","auto":true,"agentAlertsReady":true,"agentAlerts":[{"id":"96696344-0225-475C-9DB1-3BE91A0D729A","text":"Done","lang":"en"}]}"#)
+        #expect(state.auto && state.agentAlertsReady && state.agentAlerts.first?.text == "Done")
     }
 
     @Test func aTestServerIsOnlyOnThisComputer() throws {

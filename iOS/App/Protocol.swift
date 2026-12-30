@@ -2,9 +2,9 @@ import Foundation
 
 /// The languages the Mac understands and answers in. English is what it assumes when nobody says otherwise.
 nonisolated enum Lang: String, Codable {
-    case en, zh
+    case en, zh, auto
 
-    init(code: String?) { self = code.flatMap(Lang.init) ?? .en }
+    init(code: String?) { self = code == "zh" ? .zh : .en }
 
     /// For sentences that come without their language.
     static func written(_ text: String) -> Lang { text.unicodeScalars.contains(where: \.properties.isIdeographic) ? .zh : .en }
@@ -14,6 +14,12 @@ nonisolated enum Lang: String, Codable {
 nonisolated struct Confirm: Equatable {
     var id: String
     var what: String
+}
+
+nonisolated struct CompletionAlert: Equatable, Decodable, Identifiable {
+    var id: UUID
+    var text: String
+    var lang: Lang
 }
 
 /// What the Mac is doing: the state in "Phone protocol, version 1" (docs/ecosystem.md). Always complete.
@@ -30,17 +36,23 @@ nonisolated struct MacState: Equatable {
     var speech: String?
     /// Of the reply, the question or the confirmation.
     var lang = Lang.en
+    var auto = false
+    var agentAlerts: [CompletionAlert] = []
+    var agentAlertsReady = false
 
     var isWorking: Bool { phase != .idle && phase != .error }
 }
 
 nonisolated extension MacState: Decodable {
-    private enum Key: CodingKey { case seq, phase, label, heard, reply, question, confirm, id, what, speech, lang }
+    private enum Key: CodingKey { case seq, phase, label, heard, reply, question, confirm, id, what, speech, lang, auto, agentAlerts, agentAlertsReady }
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
         seq = try fields.decode(Int.self, forKey: .seq)
         phase = Phase(rawValue: try fields.decode(String.self, forKey: .phase)) ?? .idle
+        auto = (try? fields.decode(Bool.self, forKey: .auto)) ?? false
+        agentAlerts = (try? fields.decode([CompletionAlert].self, forKey: .agentAlerts)) ?? []
+        agentAlertsReady = (try? fields.decode(Bool.self, forKey: .agentAlertsReady)) ?? false
         label = fields.text(.label)
         heard = fields.text(.heard)
         reply = fields.text(.reply)
@@ -74,22 +86,30 @@ nonisolated struct PairingLink: Equatable {
     var host: String
     var code: String
 
-    /// Only Macs on a Tailscale network, and only over HTTPS; debug builds may also use a server on this computer.
+    var ticket: String?
+
+    /// Direct links identify the Mac by its public key. Web links require Tailscale HTTPS.
     init?(in text: String, debug: Bool = isDebugBuild) {
+        if let match = text.firstMatch(of: /(?:aurafall|jarvis):\/\/pair\/?\?link=(endpoint[a-z0-9]{40,1000})&code=([A-Za-z0-9]{10})(?![A-Za-z0-9])/) {
+            ticket = String(match.1)
+            host = String(match.1.prefix(24))
+            code = String(match.2)
+            return
+        }
         let web = /(https?):\/\/([^\/#?\s]+)\/?#pair=([A-Za-z0-9]{10})(?![A-Za-z0-9])/
         let app = /(aurafall|jarvis):\/\/pair\/?\?host=([^&\s]+)&code=([A-Za-z0-9]{10})(?![A-Za-z0-9])/
         guard let match = text.firstMatch(of: web)?.output ?? text.firstMatch(of: app)?.output else { return nil }
         host = match.2.lowercased()
         code = String(match.3)
-        let isMac = match.1 != "http" && host.wholeMatch(of: /([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+ts\.net/) != nil
+        let isMac = match.1 != "http" && Self.isTailnet(host)
         if !isMac && !(debug && Self.isThisComputer(host)) { return nil }
     }
 
-    static func address(of host: String) -> String { (isThisComputer(host) ? "http://" : "https://") + host }
+    static func isTailnet(_ host: String) -> Bool {
+        host.wholeMatch(of: /([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+ts\.net/) != nil
+    }
 
-    /// The Mac has another code for Android phones, which find it without Tailscale.
-    static func isForAndroid(_ text: String) -> Bool { text.contains(/(aurafall|jarvis):\/\/pair\/?\?link=/) }
-    static let forAndroid: LocalizedStringResource = "This is for Android phones. On your Mac, choose “iPhone or browser” above the code."
+    static func address(of host: String) -> String { (isThisComputer(host) ? "http://" : "https://") + host }
 
     private static func isThisComputer(_ host: String) -> Bool { host.wholeMatch(of: /127\.0\.0\.1:\d{1,5}/) != nil }
 }

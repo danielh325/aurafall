@@ -7,6 +7,8 @@ nonisolated struct Paired: Codable, Equatable {
     var name: String
     var token: String
     var aiConsentV2: Bool?
+    var ticket: String?
+    var key: Data?
 }
 
 /// Keeps the token in the Keychain, on this phone only: never part of a backup. Readable while the phone is locked, as people talk then too.

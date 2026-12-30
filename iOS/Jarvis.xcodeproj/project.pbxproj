@@ -5,6 +5,10 @@
 	};
 	objectVersion = 77;
 	objects = {
+		ABCD00000000000000000001 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/n0-computer/iroh-ffi.git"; requirement = {kind = exactVersion; version = 2.0.0; }; };
+		ABCD00000000000000000002 = {isa = XCSwiftPackageProductDependency; package = ABCD00000000000000000001; productName = IrohLib; };
+		ABCD00000000000000000003 = {isa = PBXBuildFile; productRef = ABCD00000000000000000002; };
+		ABCD00000000000000000004 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (ABCD00000000000000000003,); runOnlyForDeploymentPostprocessing = 0; };
 
 /* Begin PBXBuildFile section */
 		8BC55368D11EE47E0C49DCDD /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = BDEEA2813BD2FD274CE6B4B5 /* LICENSE */; };
@@ -201,6 +205,7 @@
 			buildConfigurationList = B6D5E915E8E9BDF0BF748745 /* Build configuration list for PBXNativeTarget "Jarvis" */;
 			buildPhases = (
 				E0992BE4761F337F2AC5BF62 /* Sources */,
+				ABCD00000000000000000004,
 				C593366D9BBD0DC5F45EA023 /* Resources */,
 				6B8E08B60F849102D210A039 /* Embed Foundation Extensions */,
 			);
@@ -214,7 +219,7 @@
 				49A6879321E631763A10E921 /* Shared */,
 			);
 			name = Jarvis;
-			packageProductDependencies = (
+			packageProductDependencies = (ABCD00000000000000000002,
 			);
 			productName = Jarvis;
 			productReference = F2EA89B09E63D9954B6EA5A4 /* Jarvis.app */;
@@ -277,6 +282,7 @@
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 7370B301BC3824D8E135198C /* Products */;
+			packageReferences = (ABCD00000000000000000001,);
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (

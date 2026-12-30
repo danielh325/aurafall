@@ -35,10 +35,10 @@ struct AudioTests {
     @Test func endsAfterAPause() {
         let (verdict, time) = listen([(20, 600)] + sentence + [(20, 5000)])
         #expect(verdict == .finished)
-        #expect(4700 ... 5000 ~= time)
+        #expect(time == 4110)
     }
 
-    @Test func aShortPauseToThinkIsNotTheEnd() { #expect(listen([(20, 600), (900, 900), (20, 1000), (900, 900)]).0 == .listening) }
+    @Test func aShortPauseToThinkIsNotTheEnd() { #expect(listen([(20, 600), (900, 900), (20, 570), (900, 900)]).0 == .listening) }
 
     @Test func worksOnANoisyStreetAndWhenTalkingAtOnce() {
         #expect(listen([(250, 900), (2500, 900), (250, 90), (2500, 1500), (250, 3000)]).0 == .finished)
@@ -58,5 +58,50 @@ struct AudioTests {
         let (verdict, time) = listen([(20, 600)] + (0 ..< 200).map { $0 % 2 == 0 ? (1500, 900) : (30, 300) })
         #expect(verdict == .finished)
         #expect(time == EndOfSpeech.longest)
+    }
+}
+
+extension AudioTests {
+    @Test func resumedSpeechInvalidatesThePreviewAndOnlyFinalSilenceIsTrimmed() async throws {
+        let server = try await Server { _, _ in .reply(200) }
+        let live = LiveAudio(mac: Mac(server.address), lang: .auto)
+        defer { live.cancel() }
+        var samples = [Int16](), end = EndOfSpeech()
+        func frames(_ count: Int, level: Int16) async throws {
+            for _ in 0..<count {
+                samples += Array(repeating: level, count: 480)
+                _ = end.hear(Double(level))
+                live.write(samples[...], end: end)
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await frames(8, level: 10)
+        try await frames(10, level: 900)
+        try await frames(8, level: 10)
+        try await frames(10, level: 1000)
+        try await frames(20, level: 10)
+        let request = live.finish(samples, confirm: nil)
+        let size = (samples.count - 14 * 480) * 2
+        #expect(request.body.count == 44 + size)
+        #expect(request.uploaded == size)
+        #expect(request.spokenAgo() >= 419)
+        #expect(server.requests.filter { $0.headers["x-preview"] == "1" }.count == 2)
+        #expect(server.requests.allSatisfy { $0.headers["x-request-id"] == request.id })
+    }
+}
+
+extension AudioTests {
+    @Test func uploadFailureDuringAPausePreservesTheRestOfTheSentence() async throws {
+        let server = try await Server { _, _ in .hangUp }
+        let live = LiveAudio(mac: Mac(server.address), lang: .en)
+        var samples = [Int16](), end = EndOfSpeech()
+        for level: Int16 in [10,10,10,10,10,10,900,900,900,900,900,10,10,10,10,10,10,1200] {
+            if level == 1200 { live.cancel() }
+            samples += Array(repeating: level, count: 480)
+            _ = end.hear(Double(level))
+            live.write(samples[...], end: end)
+        }
+        let request = live.finish(samples, confirm: nil)
+        #expect(request.uploaded == 0 && request.body == wav(samples))
     }
 }

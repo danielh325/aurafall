@@ -203,3 +203,31 @@ func taskSimulatedWorkflow(_ front: String) async throws {
     #expect(plan("type \"A and B\"") == [.type("A and B")])
     #expect(QuickRoute.parse("scroll more", lastScroll: 42) { _ in nil } == .scroll(42))
 }
+
+@Test func taskContextAcrossApps() {
+    func item(_ name: String, _ role: String = "AXButton") -> UIElementInfo {
+        UIElementInfo(role: role, name: name, value: "", frame: nil, enabled: true)
+    }
+    let export = item("Export"), name = item("Name","AXTextField"), city = item("City","AXTextField")
+    #expect(TaskContext.controlsSuffice("Click Export", [export, name]))
+    #expect(TaskContext.controlsSuffice("Set City to Leeds", [name,city]))
+    #expect(TaskContext.controlsSuffice("Fill out my profile", [name,city]))
+    #expect(!TaskContext.controlsSuffice("Click Export", [export,export]))
+    #expect(!TaskContext.controlsSuffice("Click Export", [export,item("Secret","AXSecureTextField")]))
+    #expect(!TaskContext.controlsSuffice("Click the blue button", [export]))
+    #expect(!TaskContext.controlsSuffice("Fill out my profile", [name,name]))
+    #expect(!TaskContext.controlsSuffice("Describe the chart", [name,city]))
+    #expect(BrowserForm.requested("Could you populate these fields?"))
+    #expect(BrowserForm.requested("请填写报名表"))
+}
+
+@Test func taskContextReadsTextOnlyWhenComplete() {
+    #expect(TaskContext.readsPage("Summarize this article"))
+    #expect(TaskContext.readsPage("Translate this page into Spanish"))
+    #expect(!TaskContext.readsPage("Read this page and click the red icon"))
+    let header = "Article\nhttps://example.invalid/?secret=123\n\n"
+    let result = TaskContext.page(header + "A short article.")
+    #expect(result?.text.contains("A short article.") == true && result?.text.contains("secret") == false)
+    #expect(TaskContext.page(header) == nil)
+    #expect(TaskContext.page(header + String(repeating: "x", count: 8001)) == nil)
+}
