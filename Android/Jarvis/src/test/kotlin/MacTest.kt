@@ -69,6 +69,24 @@ class MacTest {
         assertTrue(requests.drop(1).all { it.requestHeaders.getFirst("X-Request-ID") == request.id })
     }
 
+    @Test fun `reads aloud for the Mac`() = runBlocking {
+        serve {
+            when (it.requestURI.path) {
+                "/v1/voice" -> it.answer(200, """{"status":"ready","isUsed":true,"mandarin":true,"isKnown":false}""")
+                "/v1/voice/begin" -> it.answer(200, """{"status":"ready","id":"t1","lessons":1,"sentences":[{"text":"Go back.","size":"short"},{"text":"Zoom in.","size":"short"}]}""")
+                "/v1/voice/learn" -> it.answer(200, """{"status":"again","which":[0]}""")
+                else -> if (it.requestHeaders.getFirst("X-Index") == "0") it.answer(200, """{"status":"again","why":"words"}""") else it.answer(200, """{"status":"ok","now":true,"before":false}""")
+            }
+        }
+        assertEquals(VoiceState(isReady = true, isUsed = true, mandarin = true, isKnown = false), mac.voice())
+        val all = mac.beginVoice(mandarin = true)!!
+        assertEquals(VoiceLessons("t1", listOf("Go back.", "Zoom in."), 1), all)
+        assertEquals("words", mac.readAloud(all.id, 0, ByteArray(100)).why)
+        assertEquals(ReadAloud(null, now = true, before = false), mac.readAloud(all.id, 1, ByteArray(100)))
+        assertEquals(VoiceLearned(listOf(0), false), mac.learnVoice(all.id))
+        assertTrue(requests.drop(2).all { it.requestHeaders.getFirst("X-Training") == "t1" })
+    }
+
     @Test fun `tries again with the same id until the Mac answers`() = runBlocking {
         serve { if (requests.size < 3) it.close() else it.answer(200, """{"status":"accepted","heard":"open chrome"}""") }
         val request = Request.typed("open chrome")

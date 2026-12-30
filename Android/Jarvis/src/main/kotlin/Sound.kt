@@ -286,6 +286,24 @@ class Sound(private val context: Context) {
     private suspend fun Read.fill(frame: ShortArray): Boolean = invoke(frame) == frame.size
     private fun bytes(samples: ShortArray, count: Int) = ByteArray(count * 2) { i -> (samples[i / 2].toInt() shr if (i % 2 == 0) 0 else 8).toByte() }
 
+    /** A sentence read aloud, for the Mac to learn the voice from. Null if nobody said anything. */
+    suspend fun sentence(onLevel: (Double) -> Unit): ByteArray? = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) { withContext(listener) { withMicrophone(null) { read ->
+        val frame = ShortArray(FRAME_SAMPLES)
+        val end = EndOfSpeech(nothingAfter = READS_FIRST_MS, pause = SENTENCE_PAUSE_MS)
+        val all = ArrayList<ShortArray>()
+        var verdict = EndOfSpeech.Verdict.LISTENING
+        while (verdict == EndOfSpeech.Verdict.LISTENING && all.size * FRAME_MS < SENTENCE_MS) {
+            ensureActive()
+            if (!read.fill(frame)) throw SoundBusy()
+            all += frame.copyOf()
+            val level = loudness(frame, frame.size)
+            onLevel(level)
+            verdict = end.hear(level)
+        }
+        if (!end.heardSpeech) return@withMicrophone null
+        bytes(ShortArray(all.size * FRAME_SAMPLES) { all[it / FRAME_SAMPLES][it % FRAME_SAMPLES] }, all.size * FRAME_SAMPLES)
+    } } }
+
     /** The caller vibrates when the Mac accepts the request. */
     suspend fun record(live: LiveAudio, onLevel: (Double) -> Unit, onRecorded: (ByteArray) -> Unit): ByteArray? = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) {
         isFinished = false
@@ -615,6 +633,10 @@ class Sound(private val context: Context) {
         const val BEFORE_MS = 450
         const val ONSET_FRAMES = 2
         const val SHORT_MS = EndOfSpeech.PAUSE_MS
+        /** People breathe in the middle of a long sentence, and many read it to themselves first. */
+        const val SENTENCE_PAUSE_MS = 900
+        const val READS_FIRST_MS = 12_000
+        const val SENTENCE_MS = 25_000
         /** Whoever is this much quieter than the one who said the name is further away, or a television. */
         const val NEAR = 0.15
         const val CALL_STEPS = 12

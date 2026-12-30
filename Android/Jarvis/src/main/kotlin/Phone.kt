@@ -494,6 +494,17 @@ class Phone(private val context: Context) {
     /** How well that works on this phone, since it was last switched on. */
     val tally = Tally(settings)
     private val isPressed = MutableStateFlow(false)
+    /** Somebody reads aloud for the Mac, and nothing else listens. */
+    private val isTeaching = MutableStateFlow(false)
+    fun teach(on: Boolean) { if (on && state.value.isActive) fallAsleep(); isTeaching.value = on }
+    /** Reading aloud for the Mac, so that it knows this voice through this phone. */
+    suspend fun voiceState(): VoiceState? = mac?.voice()
+    suspend fun beginVoice(mandarin: Boolean): VoiceLessons? = mac?.beginVoice(mandarin)
+    suspend fun sentence(onLevel: (Double) -> Unit): ByteArray? = sound.sentence(onLevel)
+    suspend fun readAloud(id: String, index: Int, pcm: ByteArray): ReadAloud = (mac ?: throw IOException("Not paired")).readAloud(id, index, pcm)
+    suspend fun learnVoice(id: String): VoiceLearned = (mac ?: throw IOException("Not paired")).learnVoice(id)
+    /** What came of the last training, to be shown for good. */
+    val training = Training(context.getSharedPreferences("voice", Context.MODE_PRIVATE))
     /** Begins to listen anew, after a tap. */
     private val nudges = MutableStateFlow(0)
     private var standby: Job? = null
@@ -547,7 +558,8 @@ class Phone(private val context: Context) {
         standby?.cancel()
         standby = scope.launch {
             val mayListen = combine(wantsName, onScreen, holdsMicrophone) { wants, isVisible, holds -> wants && (isVisible || holds) }
-            combine(mayListen, isPressed, state, nudges) { may, pressed, ui, nudge -> (may && !pressed && !ui.isSpeaking) to nudge }.distinctUntilChanged().collectLatest { (on) -> if (on) listenOn() }
+            val isTaken = combine(isPressed, isTeaching) { pressed, teaching -> pressed || teaching }
+            combine(mayListen, isTaken, state, nudges) { may, pressed, ui, nudge -> (may && !pressed && !ui.isSpeaking) to nudge }.distinctUntilChanged().collectLatest { (on) -> if (on) listenOn() }
         }
     }
 

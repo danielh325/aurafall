@@ -229,10 +229,10 @@ struct Answer {
         return Data(("\(method) \(path) HTTP/1.1\r\n" + all.map { "\($0): \($1)\r\n" }.joined() + "\r\n").utf8) + body
     }
 
-    func ask(_ method: String, _ path: String, _ token: String? = nil, _ headers: [String: String] = [:], _ body: Data = Data()) async throws -> Answer {
+    func ask(_ method: String, _ path: String, _ token: String? = nil, _ headers: [String: String] = [:], _ body: Data = Data(), for seconds: Double = 5) async throws -> Answer {
         let client = try client()
         client.send(bytes(method, path, token, headers, body))
-        return await client.answer()
+        return await client.answer(for: seconds)
     }
 
     func say(_ text: String, _ token: String, id: UUID = UUID()) async throws -> Answer {

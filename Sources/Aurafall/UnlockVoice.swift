@@ -13,7 +13,9 @@ extension VoiceCheck {
     private nonisolated static let more: Float = 0.1, shortest = 0.5
 
     /// Much stricter than `judge`, and no if it can't be told: not turned on, nothing recorded, or the model doesn't work.
-    func isSurelyOwner(_ samples: [Float]) async -> Bool {
+    /// What was recorded through a phone doesn't count here: with that, a stranger on the same phone would get through more often.
+    func isSurelyOwner(_ samples: [Float]) async -> Bool { await Self.$phone.withValue(nil) { await isOwnerBeyondDoubt(samples) } }
+    private func isOwnerBeyondDoubt(_ samples: [Float]) async -> Bool {
         guard isOn, await load() else { return false }
         func seconds(_ count: Int) -> Double { Double(count) / Dictation.sampleRate }
         let parts = Self.stretches(in: samples).flatMap(OwnWords.parts), speech = parts.flatMap { samples[$0] }
@@ -32,7 +34,7 @@ extension VoiceCheck {
     /// Changes with every change to the owner's recorded voice. The file with it isn't protected from other programs, so `Unlock` keeps this in the keychain.
     var fingerprint: String {
         var hash = SHA256()
-        for profile in profiles.filter({ $0.guest == nil }).sorted(by: { $0.microphone < $1.microphone }) {
+        for profile in profiles.filter({ $0.guest == nil && $0.isPhone != true }).sorted(by: { $0.microphone < $1.microphone }) {
             hash.update(data: Data(profile.microphone.utf8) + [0])
             profile.voice.withUnsafeBytes { hash.update(bufferPointer: $0) }
         }
