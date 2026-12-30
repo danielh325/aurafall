@@ -46,7 +46,7 @@ final class FlowTests: XCTestCase {
         try await mock("hear", "yes")
         app.buttons["Talk"].tap()
         XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 6)   // until the Mac has heard it
+        try await Task.sleep(for: .seconds(6))   // until the Mac has heard it
         app.activate()
         XCTAssert(app.staticTexts["Open the app to say yes."].waitForExistence(timeout: 10))
         XCTAssert(app.buttons["Yes"].exists)
