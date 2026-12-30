@@ -117,6 +117,10 @@ struct Status: View {
                 }
                 .frame(maxHeight: 240)
                 .fixedSize(horizontal: false, vertical: true)
+                if let left = confirm.secondsLeft {
+                    Text("Goes ahead by itself in \(left) s, unless you say no.").font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 HStack {
                     Button { phone.decide(confirm, false) } label: { Text("No").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
                     // Not at once, or a finger on its way to something else would approve what nobody has read.

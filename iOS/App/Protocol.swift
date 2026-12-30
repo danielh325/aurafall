@@ -14,6 +14,28 @@ nonisolated enum Lang: String, Codable {
 nonisolated struct Confirm: Equatable {
     var id: String
     var what: String
+    var secondsLeft: Int?   // goes ahead by itself then, unless the user says no
+}
+
+/// Something said while a request is still being worked on. It isn't the answer.
+nonisolated struct Aside: Equatable {
+    var id: String
+    var text: String
+    var speech: String?
+    var lang = Lang.en
+}
+
+/// The hours in which nothing makes a sound by itself, in minutes since midnight.
+nonisolated struct Quiet: Codable, Equatable {
+    var from: Int
+    var to: Int
+
+    var isNow: Bool {
+        let now = Calendar.current.dateComponents([.hour, .minute], from: .now)
+        return contains((now.hour ?? 0) * 60 + (now.minute ?? 0))
+    }
+
+    func contains(_ minute: Int) -> Bool { from <= to ? (from..<to).contains(minute) : minute >= from || minute < to }
 }
 
 nonisolated struct CompletionAlert: Equatable, Codable, Identifiable {
@@ -39,12 +61,15 @@ nonisolated struct MacState: Equatable {
     var auto = false
     var agentAlerts: [CompletionAlert] = []
     var agentAlertsReady = false
+    var aside: Aside?
+    var quiet: Quiet?
+    var isUnasked = false   // nobody asked for this reply
 
     var isWorking: Bool { phase != .idle && phase != .error }
 }
 
 nonisolated extension MacState: Decodable {
-    private enum Key: CodingKey { case seq, phase, label, heard, reply, question, confirm, id, what, speech, lang, auto, agentAlerts, agentAlertsReady }
+    private enum Key: CodingKey { case seq, phase, label, heard, reply, question, confirm, id, what, speech, lang, auto, agentAlerts, agentAlertsReady, secondsLeft, aside, quiet, from, to, unasked, text }
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
@@ -60,8 +85,16 @@ nonisolated extension MacState: Decodable {
         speech = fields.id(.speech)
         lang = Lang(code: fields.text(.lang))
         if let asked = try? fields.nestedContainer(keyedBy: Key.self, forKey: .confirm), let id = asked.id(.id) {
-            confirm = Confirm(id: id, what: asked.text(.what) ?? (lang == .zh ? "继续" : "Continue"))
+            confirm = Confirm(id: id, what: asked.text(.what) ?? (lang == .zh ? "继续" : "Continue"),
+                              secondsLeft: (try? asked.decode(Int.self, forKey: .secondsLeft)).flatMap { $0 >= 0 ? $0 : nil })
         }
+        if let said = try? fields.nestedContainer(keyedBy: Key.self, forKey: .aside), let id = said.id(.id), let text = said.text(.text) {
+            aside = Aside(id: id, text: text, speech: said.id(.speech), lang: Lang(code: said.text(.lang)))
+        }
+        if let hours = try? fields.nestedContainer(keyedBy: Key.self, forKey: .quiet),
+           let from = try? hours.decode(Int.self, forKey: .from), let to = try? hours.decode(Int.self, forKey: .to),
+           (0..<1440).contains(from), (0..<1440).contains(to) { quiet = Quiet(from: from, to: to) }
+        isUnasked = (try? fields.decode(Bool.self, forKey: .unasked)) ?? false
     }
 }
 

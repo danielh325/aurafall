@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Goes ahead by itself in %lld s, unless you say no.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "%lld 秒后自动执行。不要的话请说“取消”。"}}}},
     "Hands-Free": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "免提"}}}},
     "Turn Off Hands-Free": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭免提"}}}},
     "Start Listening": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "开始聆听"}}}},

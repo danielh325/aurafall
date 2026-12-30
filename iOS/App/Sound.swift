@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import Synchronization
 
@@ -22,6 +23,12 @@ final class Sound {
 
     /// Music, a podcast or a video in another app.
     var othersPlay: Bool { AVAudioSession.sharedInstance().isOtherAudioPlaying }
+
+    /// The user's quiet hours, set on the Mac and kept here because it can be out of reach.
+    var quiet: Quiet? = saved("quiet") { didSet { if quiet != oldValue { save(quiet, as: "quiet") } } }
+    var isQuiet: Bool { quiet?.isNow == true }
+    var mayInterrupt: Bool { !isQuiet && !othersPlay }
+    private var volume: Float { isQuiet ? 0.3 : 1 }
 
     private var isInUse = false
     private var resting: Task<Void, Never>?
@@ -51,10 +58,15 @@ final class Sound {
 
     /// Records until the person stops talking or `isFinished`. Nil if there was nothing to hear. The notes are for people who don't look at the phone.
     func record(withNotes: Bool, live: LiveAudio?, wake: WakePhrase? = nil, onLevel: (Double) -> Void) async throws -> [Int16]? {
+        let isQuiet = isQuiet
+        if withNotes && isQuiet {   // before the microphone is on, because iOS doesn't vibrate while it is
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+            try await Task.sleep(for: .milliseconds(400))
+        }
         try await take(.recording)
         defer { giveBack() }
         isPrivate = !Self.isOutLoud
-        if withNotes { _ = await play(wav(tone(660, 880))) }
+        if withNotes && !isQuiet { _ = await play(wav(tone(660, 880))) }
         let microphone = try await Microphone.open()
         self.microphone = microphone
         defer {
@@ -65,7 +77,7 @@ final class Sound {
         let samples = await listen(to: microphone, live, wake, onLevel)
         microphone.stop()
         try Task.checkCancellation()
-        if withNotes { _ = await play(wav(tone(880, 660))) }
+        if withNotes && !isQuiet { _ = await play(wav(tone(880, 660))) }
         return samples
     }
 
@@ -108,13 +120,13 @@ final class Sound {
             if Self.isOutLoud { return }
         }
         if let recording, await play(recording) { return }
-        let playing = Playing()
+        let playing = Playing(volume)
         await playing.say(text, in: lang)
         withExtendedLifetime(playing) {}
     }
 
     private func play(_ recording: Data) async -> Bool {
-        let playing = Playing()
+        let playing = Playing(volume)
         defer { withExtendedLifetime(playing) {} }   // whatever plays doesn't hold on to it
         return await playing.play(recording)
     }
@@ -252,11 +264,15 @@ nonisolated private final class Microphone: @unchecked Sendable {   // after ope
 /// Plays or says one thing to its end, or until the task is cancelled.
 private final class Playing: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
     private let (ended, end) = AsyncStream<Never>.makeStream()
+    private let volume: Float
+
+    init(_ volume: Float) { self.volume = volume }
 
     /// False if the phone can't play it.
     func play(_ recording: Data) async -> Bool {
         guard let player = try? AVAudioPlayer(data: recording) else { return false }
         player.delegate = self
+        player.volume = volume
         guard player.play() else { return false }
         for await _ in ended {}
         player.stop()
@@ -268,6 +284,7 @@ private final class Playing: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesize
         let language = lang == .zh ? "zh-CN" : isOther ? AVSpeechSynthesisVoice.currentLanguageCode() : "en-US"
         let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == language && !$0.voiceTraits.contains(.isNoveltyVoice) }
         let words = AVSpeechUtterance(string: text)
+        words.volume = volume
         words.voice = voices.max { $0.quality.rawValue < $1.quality.rawValue }
         let synthesizer = AVSpeechSynthesizer()
         synthesizer.delegate = self
@@ -291,6 +308,7 @@ extension Sound {
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1) else { return false }
         engine.attach(player)
+        player.volume = volume
         engine.connect(player, to: engine.mainMixerNode, format: format)
         try engine.start()
         defer { player.stop(); engine.stop() }
@@ -324,7 +342,7 @@ extension Sound {
         let deadline = uptime() + Double(offset) / 48000 + 2
         while queued.withLock({ $0 > 0 }) && uptime() < deadline && engine.isRunning { try await Task.sleep(for: .milliseconds(25)) }
         if !rest.isEmpty {
-            let playing = Playing()
+            let playing = Playing(volume)
             await playing.say(rest, in: lang)
             withExtendedLifetime(playing) {}
         }

@@ -65,6 +65,20 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.buttons["Stop Everything"].waitForNonExistence(timeout: 4))   // it would have taken 8 seconds
     }
 
+    @MainActor func testACountdownGoesAheadUnlessYouSayNo() async throws {
+        let app = try await open(), counts = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Goes ahead by itself in")).firstMatch
+        type("Send it soon", app)
+        app.keyboards.buttons["Send"].tap()
+        XCTAssert(counts.waitForExistence(timeout: 10))
+        shoot("countdown")
+        XCTAssert(app.staticTexts["Sent."].waitForExistence(timeout: 30))
+        type("Send it soon", app)
+        app.keyboards.buttons["Send"].tap()
+        XCTAssert(counts.waitForExistence(timeout: 10))
+        app.buttons["No"].tap()
+        XCTAssert(app.staticTexts["I didn't send it."].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testLookingAtTheMacsScreen() async throws {
         let app = try await open()
         app.buttons["See Your Mac’s Screen"].tap()

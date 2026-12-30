@@ -37,6 +37,25 @@ struct ProtocolTests {
         #expect(!isReady(MacState(label: "Ready"), isConnected: false))
     }
 
+    @Test func readsCountdownsRemarksAndQuietHours() throws {
+        let state = try parse("""
+            {"seq": 1, "phase": "confirming", "confirm": {"id": "a", "what": "Send it", "secondsLeft": 4}, "unasked": true,
+             "aside": {"id": "b", "text": "马上就好。", "lang": "zh", "speech": "s"}, "quiet": {"from": 1380, "to": 540}}
+            """)
+        #expect(state.confirm == Confirm(id: "a", what: "Send it", secondsLeft: 4))
+        #expect(state.aside == Aside(id: "b", text: "马上就好。", speech: "s", lang: .zh))
+        #expect(state.quiet == Quiet(from: 1380, to: 540) && state.isUnasked)
+        let odd = try parse(#"{"seq": 1, "phase": "confirming", "confirm": {"id": "a", "what": "x", "secondsLeft": -1}, "aside": {"id": "b"}, "quiet": {"from": 0, "to": 1440}}"#)
+        #expect(odd.confirm?.secondsLeft == nil && odd.aside == nil && odd.quiet == nil && !odd.isUnasked)
+    }
+
+    @Test func quietHoursCanGoOverMidnight() {
+        let night = Quiet(from: 1380, to: 540), noon = Quiet(from: 720, to: 780)
+        #expect([1379, 1380, 0, 539, 540].map(night.contains) == [false, true, true, true, false])
+        #expect([719, 720, 779, 780].map(noon.contains) == [false, true, true, false])
+        #expect(!Quiet(from: 60, to: 60).contains(60))
+    }
+
     @Test func theLockScreenShowsNothingOfWhatWasSaid() {
         var ui = Ui(macName: "Mac", isConnected: true, state: MacState(phase: .acting, label: "Opening Mail", heard: "write to Sam"))
         #expect(ui.activity == nil)   // nobody waits for it here
@@ -44,6 +63,8 @@ struct ProtocolTests {
         #expect(ui.activity == .init(step: .working, status: "Pending"))
         ui.state?.confirm = Confirm(id: "a", what: "Send it to Sam")
         #expect(ui.activity == .init(step: .asking, status: "Needs your yes or no"))
+        ui.state?.confirm?.secondsLeft = 5
+        #expect(ui.activity == .init(step: .working, status: "Pending"))
         ui.isListening = true
         #expect(ui.activity == .init(step: .listening, status: "Listening"))
     }

@@ -16,6 +16,7 @@ nonisolated struct Narrator {
     private var saidText: String?
     private var saidSpeech: String?
     private var saidConfirm: String?
+    private var saidAside: String?
     private var mayRepeat = false   // the reply to a new request can be the same words again
 
     /// Call just before sending: what the Mac says until then is about something older.
@@ -48,7 +49,7 @@ nonisolated struct Narrator {
             return nil
         }
         let speech = state.speech == saidSpeech ? nil : state.speech
-        let confirm = state.confirm?.id == saidConfirm ? nil : state.confirm
+        let confirm = state.confirm?.id == saidConfirm || state.confirm?.secondsLeft != nil ? nil : state.confirm   // a countdown is silent
         let text = text(of: state)
         if text == nil { saidText = nil }   // the Mac has moved on, so the same words again are news
         let isNewText = state.speech == nil && text != nil && (mayRepeat ? !state.isWorking || text != before?.reply : text != saidText)
@@ -59,6 +60,13 @@ nonisolated struct Narrator {
         // The label of an error is the only thing said that isn't in the state's language.
         let lang = confirm == nil && state.question == nil && state.reply == nil ? Lang.written(text ?? "") : state.lang
         return Line(text: confirm.map { Self.ask($0, state.lang) } ?? text ?? "", speech: speech, lang: lang)
+    }
+
+    /// Said once, and only while the reply is still to come.
+    mutating func meanwhile(_ state: MacState) -> Line? {
+        guard isWaiting, let aside = state.aside, aside.id != saidAside else { return nil }
+        saidAside = aside.id
+        return Line(text: aside.text, speech: aside.speech, lang: aside.lang)
     }
 
     private func isAboutRequest(_ state: MacState) -> Bool {
@@ -72,7 +80,7 @@ nonisolated struct Narrator {
     private mutating func remember(_ state: MacState) {
         saidText = text(of: state)
         saidSpeech = state.speech ?? saidSpeech
-        saidConfirm = state.confirm?.id ?? saidConfirm
+        if let confirm = state.confirm, confirm.secondsLeft == nil { saidConfirm = confirm.id }
     }
 
     /// In the Mac's language, not the phone's, so that one voice can say all of it.

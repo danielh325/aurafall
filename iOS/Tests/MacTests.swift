@@ -146,6 +146,18 @@ extension MacTests {
         #expect(sent.map { $0.headers["x-offset"] } == ["0", "4", nil])
         #expect(sent.map { $0.headers["content-length"] } == ["4", "4", "52"])
         #expect(sent.dropFirst().allSatisfy { $0.headers["x-locked"] == "1" && $0.headers["x-by-itself"] == "1" })
+        #expect(sent.dropFirst().allSatisfy { $0.headers["x-knows"] == "aside" && $0.headers["x-called"] == nil })
+    }
+
+    @Test func onlyAsksForACountdownIfSomeoneCanSeeIt() async throws {
+        let server = try await Server { _, _ in .reply(200, #"{"status":"accepted"}"#) }
+        var request = Request(spoken: [1, 2])
+        _ = try await Mac(server.address).say(request, within: 10)
+        request.seesCountdown = true
+        _ = try await Mac(server.address).say(request, within: 10)
+        _ = try await Mac(server.address).say(Request(typed: "hi"), within: 10)
+        #expect(server.requests.map { $0.headers["x-knows"] } == ["aside", "aside, countdown", "aside"])
+        #expect(server.requests.map { $0.headers["x-called"] } == ["1", "1", nil])
     }
 
     @Test func playsSpeechPartsAndReturnsUnreadText() async throws {

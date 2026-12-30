@@ -187,6 +187,7 @@ nonisolated enum Watched {
         notifying?.cancel()
         notifying = nil
         alerts = []
+        sound.quiet = nil
         mac?.hangUp()
         for task in [following, talking, outgoing, speaking] { task?.cancel() }
         following = nil
@@ -270,7 +271,10 @@ nonisolated enum Watched {
             $0.canRepeat = lastReply != nil && lastReply?.text == new.reply && new.confirm == nil
         }
         if ui.handsFree && new.isWorking { lastInteraction = uptime() }
-        if let line, isExpected || !sound.othersPlay { speak(line, isExpected && isAloud && !hasSlept ? .aloud : .discreet) }
+        sound.quiet = new.quiet
+        let manner = isExpected && isAloud && !hasSlept ? Sound.Manner.aloud : .discreet
+        if let line, !(new.isUnasked && sound.isQuiet), isExpected || sound.mayInterrupt { speak(line, manner) }
+        if let remark = narrator.meanwhile(new) { speak(remark, manner) }
         waitForReply()
         deliverAlerts()
     }
@@ -379,6 +383,10 @@ nonisolated enum Watched {
     }
 
     private func send(_ request: Request) {
+        var request = request
+        // A countdown makes no sound, so only for someone who can see it and say no.
+        // shortcut: it still goes on if the app is closed after sending, until the phone can tell the Mac that it was closed.
+        request.seesCountdown = !request.locked && !UIAccessibility.isVoiceOverRunning
         isAloud = request.isSpoken
         hasSlept = false
         if !isAloud { sound.isPrivate = false }
@@ -429,7 +437,7 @@ nonisolated enum Watched {
         guard let state = ui.state, let confirm = state.confirm else { return }
         let lang = state.lang, question = Narrator.ask(confirm, lang)
         ui.notice = Notice(text: [ui.notice?.text, question].compactMap(\.self).joined(separator: "\n"))
-        if aloud { speak(Line(text: question, lang: lang), .aloud) }
+        if aloud && confirm.secondsLeft == nil { speak(Line(text: question, lang: lang), .aloud) }
     }
 
     func decide(_ confirm: Confirm, _ approve: Bool) {
@@ -708,7 +716,7 @@ extension Phone {
                 if !isInFront { guard await notify(alert) else { return } }
                 guard !Task.isCancelled else { return }
                 alerts = Array((alerts + [alert]).suffix(24))
-                if isInFront && !sound.othersPlay { speak(Line(text: alert.text, lang: alert.lang), .discreet) }
+                if isInFront && sound.mayInterrupt { speak(Line(text: alert.text, lang: alert.lang), .discreet) }
             }
             do { try await mac.acknowledge(alert.id) } catch { return }
         }
@@ -748,5 +756,5 @@ extension Phone {
     }
 }
 
-private func saved<T: Decodable>(_ key: String) -> T? { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
-private func save(_ value: some Encodable, as key: String) { UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: key) }
+func saved<T: Decodable>(_ key: String) -> T? { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+func save(_ value: some Encodable, as key: String) { UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: key) }

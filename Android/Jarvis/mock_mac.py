@@ -17,8 +17,10 @@ What it "hears" in a recording is set by the test, and so is trouble:
     curl -d 'old'         localhost:47616/mock/lang      leave out "lang" and "auto", like an older Mac ('new': back to normal)
     curl -d 'still'       localhost:47616/mock/screen    the picture of the screen stops changing ('moving': the default; 'locked'; 'ended': Stop at the Mac)
     curl -d 'mac'         localhost:47616/mock/wake      who answers to "Hey Jarvis" ('yes': the phone, the default; 'mac'; 'noName'; 'notYou')
-Words it knows: "send" asks for a yes, "ask" asks a question, "slow" takes 8 s, "silent" replies without a recording.
-In Chinese: 发, 问, 慢, 安静. It answers in the language of X-Language, English without one.
+    curl -d '1380-540'    localhost:47616/mock/quiet     quiet hours from 23:00 to 9:00, in minutes since midnight ('': none, the default)
+Words it knows: "send" asks for a yes, "send" with "soon" goes ahead by itself after 15 s if the app knows countdowns,
+"ask" asks a question, "slow" takes 8 s and says so if the app knows remarks, "silent" replies without a recording.
+In Chinese: 发, 马上, 问, 慢, 安静. It answers in the language of X-Language, English without one.
 "bye" and 拜拜 end a conversation. The last recording is kept in /tmp/jarvis-last-said.wav.
 Every request is printed as one line.
 """
@@ -29,15 +31,15 @@ CODE, TOKEN = "Ab3dE6gH9k", "test-token"
 lock = threading.RLock()
 state = {"seq": 1, "phase": "idle", "label": "", "heard": "", "reply": None, "question": None, "confirm": None, "speech": None, "away": False, "lang": "en", "auto": True}
 listeners, answers, streams = set(), {}, set()
-mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new", "screen": "moving", "wake": "yes"}
+mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new", "screen": "moving", "wake": "yes", "knows": ""}
 ended = set()
 recording = bytearray()
 recording_id = None
 
 CHINESE = {"Which Sam do you mean?": "你说的是哪个小王？", "Send this to Sam: “{}”": "发给小王：“{}”", "Should I go ahead? ": "可以继续吗？",
-           "Sent.": "已发送。", "I didn't send it.": "没有发送。", "Chrome is open.": "Chrome 已打开。"}
+           "Sent.": "已发送。", "I didn't send it.": "没有发送。", "Chrome is open.": "Chrome 已打开。", "One moment.": "稍等。"}
 CANTONESE = {"Which Sam do you mean?": "你讲嘅系边个小明？", "Send this to Sam: “{}”": "发俾小明：“{}”", "Should I go ahead? ": "要唔要继续？",
-             "Sent.": "发咗喇。", "I didn't send it.": "冇发到。", "Chrome is open.": "打开咗 Chrome 喇。"}
+             "Sent.": "发咗喇。", "I didn't send it.": "冇发到。", "Chrome is open.": "打开咗 Chrome 喇。", "One moment.": "等阵。"}
 decided = queue.Queue()
 
 
@@ -80,16 +82,33 @@ def picture(step, wide=1600, high=1000):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", wide, high, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"".join(rows), 1)) + chunk(b"IEND", b"")
 
 
+def count_down(what, say):
+    confirm = {"id": f"c{state['seq']}", "what": what}
+    change(phase="confirming", label="Review before I continue", confirm=confirm | {"secondsLeft": 15}, reply=None, speech=None)
+    approved = True
+    for left in range(14, -1, -1):
+        try:
+            approved = decided.get(timeout=1)
+            break
+        except queue.Empty:
+            if not state["confirm"]: return   # stopped
+            change(confirm=confirm | {"secondsLeft": left})
+    change(phase="idle", label="Ready", confirm=None, reply=say("Sent." if approved else "I didn't send it."), speech=f"s{state['seq']}")
+
+
 def work(heard, lang="en"):
     """What the Mac does with a request."""
     say = lambda text: CANTONESE[text] if lang == "yue" else CHINESE[text] if lang == "zh" else text
     knows = lambda *words: any(word in heard.lower() for word in words)
-    change(phase="thinking", label="Thinking", heard=heard, reply=None, question=None, confirm=None, speech=None, lang=lang)
+    change(phase="thinking", label="Thinking", heard=heard, reply=None, question=None, confirm=None, speech=None, lang=lang, aside=None)
+    if knows("slow", "慢") and "aside" in mock["knows"]:
+        change(aside={"id": f"a{state['seq']}", "text": say("One moment."), "lang": lang, "speech": None})
     time.sleep(8 if knows("slow", "慢") else 1)
     if knows("ask", "问"):
         return change(phase="asking", label="Waiting for you", reply=say("Which Sam do you mean?"), question=say("Which Sam do you mean?"))
     if knows("send", "发"):
         what = say("Send this to Sam: “{}”").format(heard)
+        if knows("soon", "马上") and "countdown" in mock["knows"]: return count_down(what, say)
         change(phase="confirming", label="Review before I continue", confirm={"id": f"c{state['seq']}", "what": what},
                reply=say("Should I go ahead? ") + what, speech=f"s{state['seq']}")
         try:
@@ -192,6 +211,7 @@ class Mac(BaseHTTPRequestHandler):
             key, value = self.path[6:], body.decode()
             if key == "later": change(phase="idle", reply=value, speech=f"s{state['seq']}")
             elif key == "alert": state["agentAlerts"] = state.get("agentAlerts", []) + [{"id": str(uuid.uuid4()).upper(), "text": value, "lang": "en"}]
+            elif key == "quiet": change(quiet=dict(zip(("from", "to"), map(int, value.split("-")))) if value else None)
             else: mock[key] = time.time() + float(value) if key == "down" else int(value) if key == "busy" else value
             return self.answer(204)
         if self.is_down(): return
@@ -233,6 +253,7 @@ class Mac(BaseHTTPRequestHandler):
 
     def say(self, body):
         key, spoken = self.headers["X-Request-ID"], self.headers["Content-Type"] == "audio/wav"
+        mock["knows"] = self.headers.get("X-Knows", "")
         lang = self.headers.get("X-Language") if self.headers.get("X-Language") in ("zh", "yue") else "zh" if self.headers.get("X-Language") == "auto" and any(c > "\u2e7f" for c in mock["hear"]) else "en"
         if mock["busy"] > 0:
             mock["busy"] -= 1

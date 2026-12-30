@@ -24,6 +24,7 @@ nonisolated struct Request: Equatable {
     var handsFree = false
     var locked = false
     var nameEnds: Int?
+    var seesCountdown = false
     let type: String
     let body: Data
     let confirm: Confirm?
@@ -115,6 +116,8 @@ final class Mac {
     func say(_ request: Request, within left: TimeInterval) async throws -> Answer {
         var headers = ["X-Request-ID": request.id, "X-Language": request.lang.rawValue, "X-Spoken-Ago": String(request.spokenAgo())]
         headers["X-Parts"] = "1"
+        headers["X-Knows"] = request.seesCountdown ? "aside, countdown" : "aside"
+        if request.isSpoken && (!request.handsFree || request.nameEnds != nil) { headers["X-Called"] = "1" }   // surely meant for the Mac
         if request.handsFree { headers["X-By-Itself"] = "1" }
         if request.locked { headers["X-Locked"] = "1" }
         if let end = request.nameEnds { headers["X-Name-Ends"] = String(end) }
