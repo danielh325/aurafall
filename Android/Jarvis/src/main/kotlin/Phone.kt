@@ -84,6 +84,8 @@ data class Ui(
     /** Only then is the phone kept awake. */
     val needsPhoneAwake get() = isListening || isSending || isWaiting || isSpeaking
     val canStop get() = needsPhoneAwake || state?.isWorking == true
+    /** Tapping the one button now ends what the Mac does or says; holding it still talks. A question is answered by talking, so there it talks. */
+    val tapStops get() = canStop && !isListening && state?.confirm == null && state?.question == null
     val isReadyForAgentAlert get() = isConnected && state?.agentAlertsReady == true &&
         !needsPhoneAwake && !state.isWorking
 
@@ -539,8 +541,10 @@ class Phone(private val context: Context) {
         if (on) turnOnAgain() else if (state.value.isActive) fallAsleep()
     }
 
-    /** The bar and the big button: "Hey Jarvis" and "bye" with a finger. What has been sent already is still done. */
-    fun toggle() {
+    /** A tap on the bar or the big button: stops what is going on, or else is "Hey Jarvis" and "bye" with a finger. */
+    fun tap() { if (state.value.tapStops) stop() else toggle() }
+
+    private fun toggle() {
         if (!wantsName.value) return press()
         turnOnAgain()
         voice.cancelChildren()

@@ -45,7 +45,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -136,17 +135,14 @@ private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onName: () -> Unit, o
         val showsButton = !WindowInsets.isImeVisible
         val isAuto by phone.isLanguageAuto.collectAsState()
         if (showsButton && !isLow) Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-            if (isAuto) Box(Modifier.size(56.dp)) else LanguageSwitch(phone)   // as wide as Stop, which keeps the big button in the middle
+            if (!isAuto) LanguageSwitch(phone)
             TalkButton(ui, phone, 112, onTalk)
-            StopButton(ui, phone::stop)
+            if (!isAuto) Box(Modifier.size(56.dp))   // as wide as the languages, which keeps the button in the middle
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!isAuto && (!showsButton || isLow)) LanguageSwitch(phone, Modifier.padding(end = 8.dp), isFlat = true)
             TypeField(phone::type, Modifier.weight(1f))
-            if (showsButton && isLow) {
-                TalkButton(ui, phone, 64, onTalk)
-                StopButton(ui, phone::stop)
-            }
+            if (showsButton && isLow) TalkButton(ui, phone, 64, onTalk)
         }
     }
 }
@@ -222,13 +218,6 @@ private fun ChooseAppLanguage(phone: Phone, onDone: () -> Unit) {
         },
         confirmButton = { TextButton(onDone) { Text(stringResource(R.string.cancel)) } },
     )
-}
-
-@Composable
-private fun StopButton(ui: Ui, onStop: () -> Unit) = Box(Modifier.size(56.dp)) {
-    if (ui.canStop) FilledTonalIconButton(onStop, Modifier.size(56.dp)) {
-        Icon(painterResource(R.drawable.ic_stop), stringResource(R.string.stop_everything), Modifier.size(28.dp))
-    }
 }
 
 @Composable
@@ -350,18 +339,19 @@ private fun Notice(text: String, onSendAgain: (() -> Unit)?) =
         }
     }
 
-/** Hold it, talk and let go; or tap it, talk, and it notices the end by itself. With "Hey Jarvis" on, a tap begins or ends the conversation instead. */
+/** The only button. Hold it, talk and let go; or tap it, talk, and it notices the end by itself. With "Hey Jarvis" on, a tap begins or ends the conversation instead.
+ * While the Mac works or speaks, a tap stops that, and holding talks. */
 @Composable
 fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifier? = null) {
     val loudness by animateFloatAsState(if (ui.isListening) 1.08f + (ui.level / 4_000).coerceIn(0.0, 1.0).toFloat() * 0.3f else 1f, label = "halo")
     val listens by phone.listensForName.collectAsState()
-    val label = stringResource(if (listens) (if (ui.isActive) R.string.end_talk else R.string.begin_talk) else if (ui.isListening) R.string.finish_talking else R.string.talk)
-    val action = stringResource(if (ui.isListening && !listens) R.string.action_send else R.string.action_talk)
+    val label = stringResource(if (ui.tapStops) R.string.stop_everything else if (listens) (if (ui.isActive) R.string.end_talk else R.string.begin_talk) else if (ui.isListening) R.string.finish_talking else R.string.talk)
+    val action = stringResource(if (ui.tapStops) R.string.stop else if (ui.isListening && !listens) R.string.action_send else R.string.action_talk)
     val ask by rememberUpdatedState(onAsk)
     Box(Modifier.size((size * 1.5f).dp), Alignment.Center) {
         if (ui.glows) Box(Modifier.size((size + 8).dp).scale(loudness).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), CircleShape))
         Box(
-            Modifier.size(size.dp).then(face ?: Modifier.clip(CircleShape).background(if (ui.glows) MaterialTheme.colorScheme.primary else Color.Gray))
+            Modifier.size(size.dp).then(face ?: Modifier.clip(CircleShape).background(if (ui.glows || ui.tapStops) MaterialTheme.colorScheme.primary else Color.Gray))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown().consume()
@@ -369,8 +359,8 @@ fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifie
                             waitForUpOrCancellation()
                             return@awaitEachGesture ask()
                         }
-                        if (phone.listensForName.value) {
-                            if (withTimeoutOrNull(HOLD_MS) { awaitRelease() } != null) return@awaitEachGesture phone.toggle()
+                        if (phone.listensForName.value || phone.ui.value.tapStops) {
+                            if (withTimeoutOrNull(HOLD_MS) { awaitRelease() } != null) return@awaitEachGesture phone.tap()
                             val hasStarted = phone.touch()
                             awaitRelease()
                             return@awaitEachGesture phone.letGo(hasStarted, wasHeld = true)
@@ -384,8 +374,8 @@ fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifie
                 .semantics { contentDescription = label; role = Role.Button; onClick(action) { ask(); true } },   // TalkBack and keyboards only click
             Alignment.Center,
         ) {
-            Icon(painterResource(if (listens) (if (ui.isActive) R.drawable.ic_off else R.drawable.ic_mic) else if (ui.isListening) R.drawable.ic_send else R.drawable.ic_mic), null,
-                Modifier.size((size * 0.4f).dp), tint = if (face != null || !ui.glows) Color.White else MaterialTheme.colorScheme.onPrimary)
+            Icon(painterResource(if (ui.tapStops) R.drawable.ic_stop else if (listens) (if (ui.isActive) R.drawable.ic_off else R.drawable.ic_mic) else if (ui.isListening) R.drawable.ic_send else R.drawable.ic_mic), null,
+                Modifier.size((size * 0.4f).dp), tint = if (face != null || !ui.glows && !ui.tapStops) Color.White else MaterialTheme.colorScheme.onPrimary)
         }
     }
 }
