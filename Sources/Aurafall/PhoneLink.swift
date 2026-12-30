@@ -71,6 +71,8 @@ final class PhoneLink: ObservableObject {
     var recognize: ([Float]) async throws -> Heard = { try await ChineseSpeech.recognize($0) }
 
     init() {
+        audio.onWords = { [weak self] text, atPause, samples, phone, id in self?.openAhead(text, atPause: atPause, of: samples, from: phone, id: id) }
+        audio.onDiscard = { [weak self] _, id in self?.forgetOpened(for: id) }
         phonesChange = phones.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         direct.knows = { [unowned self] device in phones.all.contains { $0.device == device } }
         direct.serve = { [unowned self] wire, device in await server.serve(wire, from: device) }
@@ -378,6 +380,37 @@ final class PhoneLink: ObservableObject {
     private static var names: [WakeName] { [WakeName(AppSettings.shared.wakeName), WakeName(WakeName.standard)] }
     var isCalledToo: () async -> Bool = { await Voice.shared.isCalledToo() }
 
+    /// The recording that something was opened for while it was still going on.
+    private var openedFor: UUID?
+    /// Opens the apps and sites a request starts with while somebody is still talking to a phone, as `Voice` does at the Mac.
+    private func openAhead(_ said: String, atPause: Bool, of samples: [Float], from phone: UUID, id: UUID) {
+        let text = Self.unnamed(said)
+        func mayOpen() -> Bool {
+            let session = Session.shared
+            return audio.isGoingOn(phone, id) && session.isFree && !session.startedEarly && session.confirmID == nil && !Voice.isScreenLocked()
+                && !(session.micOn && Voice.shared.hasVoiceInProgress) && (openedFor == id || Agent.shared.opened.isEmpty)
+        }
+        func new() -> [QuickRoute] { QuickRoute.openings(in: text, soFar: atPause, appNamed: AppControl.installedName).filter { !Agent.shared.opened.contains($0) } }
+        guard mayOpen(), !ReactionLog.shared.knowsBetter(text), !new().isEmpty else { return }
+        Task {
+            guard let who = try? await words(samples, { _ in text }).who, who.isObeyed, mayOpen() else { return }
+            let places = new()
+            guard !places.isEmpty else { return }
+            openedFor = id
+            Agent.shared.opened += places
+            Agent.shared.startOpening(places)
+        }
+    }
+    private func forgetOpened(for id: UUID?) {
+        guard let id, openedFor == id else { return }
+        openedFor = nil
+        Agent.shared.opened = []
+    }
+    private static func unnamed(_ said: String) -> String {
+        let said = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        return names.lazy.compactMap { $0.rest(of: said) }.first ?? said
+    }
+
     /// What each phone said last, and whose voice it was. People stop to think, and then the rest comes as a request of its own.
     private var lastWords: [UUID: (text: String, by: String?, ended: Date)] = [:]
     private static let thinks: TimeInterval = 5
@@ -387,7 +420,8 @@ final class PhoneLink: ObservableObject {
     }
 
     private func run(_ r: HTTPRequest, by phone: UUID, preview: PhoneAudio.Preview?) async -> PhoneAnswer {
-        defer { preview?.text.cancel() }
+        let id = r.headers["x-request-id"].flatMap(UUID.init)
+        defer { preview?.text.cancel(); forgetOpened(for: id) }
         let said: String, came = Date(), isByItself = r.headers["x-by-itself"] != nil
         let ended = r.headers["x-spoken-ago"].flatMap(Int.init).flatMap { (0...600_000).contains($0) ? came.addingTimeInterval(-Double($0) / 1000) : nil }
         var during: ClosedRange<Date>?   // when it was said, if the phone knows
