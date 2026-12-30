@@ -368,11 +368,19 @@ enum AXTree {
         return place.center
     }
 
+    /// Whether it is in view with nothing over it.
+    static func isInReach(_ el: AXUIElement) -> Bool {
+        AX.visibleFrame(el, in: AX.surroundings(of: el)).map { isOnTop(el, at: $0.center) } == true
+    }
+
     /// Whether a click there gets to it. Some pages keep a bar in place while all the rest scrolls.
     private static func isOnTop(_ el: AXUIElement, at p: CGPoint) -> Bool {
         guard let app = try? AppControl.find(nil), AppControl.owner(at: p) == app.processIdentifier else { return false }
         guard let top = self.element(at: p) else { return true }   // not every app says
-        return [(top, el), (el, top)].contains { inner, outer in sequence(first: inner, next: AX.parent).prefix(30).contains { CFEqual($0, outer) } }
+        if [(top, el), (el, top)].contains(where: { inner, outer in sequence(first: inner, next: AX.parent).prefix(30).contains { CFEqual($0, outer) } }) { return true }
+        // In Safari the words beside a tick box belong to its area, but not to the box itself.
+        let (box, _, _) = AX.inspect(el, layer: nil, descend: false), (words, _, _) = AX.inspect(top, layer: nil, descend: false)
+        return ["AXCheckBox", "AXRadioButton"].contains(box.role) && words.role == "AXStaticText" && !words.value.isEmpty && box.name.contains(words.value) && box.frame?.contains(words.frame ?? .null) == true
     }
 
     /// The same for something just found that Claude hasn't been shown. A click is what puts the cursor in a field.

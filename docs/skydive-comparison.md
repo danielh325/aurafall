@@ -128,6 +128,34 @@ Handing over the whole form in one step was tried first and dropped. Claude ofte
 
 These are simulated website forms. The way through a web page's own list was also tried on a page in a real browser engine, but not yet with real apps.
 
+### Seventh pass · "click Save" without Claude
+
+"Click Save" used to go to Claude, which looked at the screen, found the button and clicked it. Now the Mac looks for the name in the list of the window in front. If exactly one thing there has that name, it is pressed at once and Claude isn't asked. In any doubt Claude does it, as before.
+
+| Rule | Why |
+| --- | --- |
+| Exactly one button, link, tab, box or line of a list has the name, and it can be used | Two buttons called Back can mean different things |
+| It is in view with nothing over it | What lies under a dialog or another window isn't meant |
+| Names that may send, pay, delete or allow something go to Claude, and so do OK and Continue next to such words | Claude asks first where that is needed |
+| Words that only describe something, as in "the first link" or "the next tab", are no name | Somebody has to look which one is meant |
+| If a longer name begins the same way, such as Save As… beside Save, it waits for the usual pause | The user may still be speaking |
+| Requests from a phone go to Claude | The person asking may not see the Mac |
+
+"Click New Note", spoken by a synthetic voice to a simulated Mac, with real Claude. The same build did it both ways in turn, nine times each:
+
+| | Pressed after the last word | Cost |
+| --- | ---: | ---: |
+| Through Claude | 1.7 (1.4 to 2.1) s | $0.0065 |
+| At once | 0.5 (0.5 to 0.6) s | $0 |
+
+How well are names understood? Forty common button names, each spoken by three synthetic voices: 114 of 120 were pressed at once and none wrongly. Six went to Claude: Reply three times, as it may send something, and three names that were misheard.
+
+On a made-up page in a real browser engine the button was found and pressed within 10 ms. With 3,000 more things on that page the search ends after 0.15 seconds, and Claude does it.
+
+Steps now also count when there is no picture of the screen, as with the lid closed. They used to be reported as failed although they had worked.
+
+This hasn't been tried with a person's own voice or in real apps yet.
+
 #### Compare future builds
 
 On each revision run the full Swift tests first, then collect the following log on the same Mac with similar load. Change the filename for the candidate. Keep the same compiler configuration across both builds. These debug test logs are for new comparisons, separate from the optimized parser table.
