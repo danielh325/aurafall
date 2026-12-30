@@ -123,6 +123,8 @@ class Phone(private val context: Context) {
     private val narrator = Narrator()
 
     private val alertPrefs = context.getSharedPreferences("agent-alerts", Context.MODE_PRIVATE)
+    private val quietPrefs = context.getSharedPreferences("quiet", Context.MODE_PRIVATE)
+    init { sound.quiet = Quiet.of(quietPrefs.getInt("from", -1), quietPrefs.getInt("to", -1)) }
     private val heardAlerts = alertPrefs.getString("heard", null)?.split(' ')?.toMutableList() ?: mutableListOf()
     private var alertWorker: Job? = null
     private var alertPlayback: Deferred<Boolean>? = null
@@ -325,6 +327,10 @@ class Phone(private val context: Context) {
     }
 
     private fun show(new: MacState) {
+        if (new.quiet != sound.quiet) {   // kept, for when the Mac can't be asked
+            sound.quiet = new.quiet
+            quietPrefs.edit().putInt("from", new.quiet?.from ?: -1).putInt("to", new.quiet?.to ?: -1).apply()
+        }
         val isExpected = narrator.waiting
         val hasMoved = new.hasMovedSince(state.value.state)
         update { copy(state = new, isConnected = true) }
@@ -336,7 +342,8 @@ class Phone(private val context: Context) {
         if (new.reply != null && new.isClever) spoken.heard(new.lang)
         narrator.next(new)?.let {
             lastReply = it
-            if (isExpected || sound.mayInterrupt && SystemClock.elapsedRealtime() > isOverUntil) speak(it, since = if (isExpected) askedAt else SystemClock.elapsedRealtime())
+            // Then only what was just asked for is said, not what comes of a task scheduled earlier.
+            if (!(new.isUnasked && sound.isQuiet) && (isExpected || sound.mayInterrupt && SystemClock.elapsedRealtime() > isOverUntil)) speak(it, since = if (isExpected) askedAt else SystemClock.elapsedRealtime())
         }
         lastReply?.let { if (it.speech != null && it.speech == new.speech && new.reply != null) lastReply = it.copy(text = new.reply) }   // it may begin before it is written
         update { copy(canRepeat = lastReply != null && lastReply?.text == new.reply && new.confirm == null) }

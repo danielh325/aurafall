@@ -23,7 +23,7 @@ final class PhoneLink: ObservableObject {
         didSet {
             if origin != oldValue { heard = nil }
             streams.indices.forEach { streams[$0].last = nil }   // a new request is news even if it ends just like the last one
-            reply = nil
+            (reply, isUnasked) = (nil, false)
         }
     }
     /// The language of the phone that asked last; English for requests made at the Mac.
@@ -31,6 +31,8 @@ final class PhoneLink: ObservableObject {
     private var heard: String?
     /// What the phone was told last. Without `speech`, it reads the text itself.
     private var reply: (text: String, speech: String?)? { didSet { unseen = reply?.text; update() } }
+    /// Nobody has just asked for that reply, as it comes from a task scheduled earlier. In quiet hours the phone then only shows it.
+    private var isUnasked = false
     /// What of that hasn't reached the phone yet, as its app is closed.
     private var unseen: String?
 
@@ -581,6 +583,7 @@ final class PhoneLink: ObservableObject {
         guard let phone = origin, let text = (text?.plainText).map(language.own), !text.isWordless else { return }
         let speech = read(text, to: phone)
         speech?.script.end()
+        isUnasked = TaskScheduler.shared.isUnasked
         reply = (text, speech?.id)
     }
 
@@ -601,6 +604,7 @@ final class PhoneLink: ObservableObject {
     /// The first sentences of a reply that Claude is still writing. See `Speaker.begin`.
     func begin(_ text: String) -> Script? {
         guard let phone = origin, followers.contains(phone), !text.isEmpty, let speech = read(text, to: phone) else { return nil }
+        isUnasked = TaskScheduler.shared.isUnasked
         reply = (text, speech.id)
         return speech.script
     }
@@ -727,6 +731,9 @@ final class PhoneLink: ObservableObject {
         func mine(_ value: Any?) -> Any { isMine ? value ?? NSNull() : NSNull() }
         var state: [String: Any] = ["phase": phase, "label": own.own(label), "lang": mine(shown.map { Language.of($0, expecting: own).rawValue }), "heard": mine(heard), "reply": mine(text.map(own.own)), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isAway, "auto": true]
         if let moved = handedOver[phone] { state["macListens"] = moved }
+        // The phone goes by its own clock, so it is quiet too when it can't reach the Mac.
+        if let quiet = QuietHours.chosen { state["quiet"] = ["from": quiet.from, "to": quiet.to] }
+        if isMine, isUnasked { state["unasked"] = true }
         if !QuietHours.isNow(), let alerts = agentAlerts[phone], !alerts.isEmpty {
             state["agentAlerts"] = alerts.map { $0.json(AgentJobs.shared.ongoing(for: phone)) }
             state["agentAlertsReady"] = session.canAnnounceAgentAlert

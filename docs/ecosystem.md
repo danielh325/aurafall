@@ -59,6 +59,8 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 
 A phone that listens for "Hey Jarvis" by itself first asks with `POST /v1/wake`. The Mac listens to the name again, unless the phone is certain (`X-Certain: 1`), and answers `yes` (go ahead), `mac` (this Mac heard it too and answers itself, so the phone stays quiet), `noName` (it was something else) or `notYou`. What is said in the same breath comes to `/v1/say` with the name in it and `X-Name-Ends: <ms>`, where the name ends; the Mac leaves the name out. `bye` means the user is finished. Whoever talks to a locked phone may be anyone. What was said to it without a button, or after a press of a button on its lock screen, is marked `X-Locked: 1` and cannot approve an action.
 
+State has `"quiet": {"from": 1380, "to": 540}`, in minutes since midnight, if the user has chosen quiet hours. The phone goes by its own clock, so it also knows when it can't reach the Mac. It makes no sound by itself then, and what the user has just asked for is answered at 30% of the volume. `"unasked": true` marks a reply that comes from a task scheduled earlier: then it is only shown.
+
 **The user's voice through this phone.** For a Mac that listens only to its owner. A voice sounds different through each microphone, so the owner reads sentences aloud here as well.
 
 | Request | Body | Answer |

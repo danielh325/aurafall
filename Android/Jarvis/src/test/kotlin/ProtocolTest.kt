@@ -100,4 +100,14 @@ class ProtocolTest {
         listOf("yes but change the title", "yes no", "okay", "mm", "not sure", "no yes", "yesterday", "I don't know", "send it to Alex", "please", "", null, "...")
             .forEach { assertNull(it, yesOrNo(it)) }
     }
+
+    @Test fun `quiet hours go over midnight, and nonsense is none`() {
+        fun quiet(json: String) = MacState.parse("""{"seq": 1, "phase": "idle"$json}""").quiet
+        assertTrue(MacState.parse("""{"seq":1,"phase":"idle","unasked":true}""").isUnasked && !MacState.parse("""{"seq":1,"phase":"idle"}""").isUnasked)
+        assertEquals(Quiet(1380, 540), quiet(""", "quiet": {"from": 1380, "to": 540}"""))
+        for (json in listOf("", """, "quiet": null""", """, "quiet": {"from": 1380}""", """, "quiet": {"from": -5, "to": 1440}""")) assertNull(quiet(json))
+        val night = Quiet(1380, 540)
+        assertTrue(night.contains(1380) && night.contains(0) && night.contains(539) && !night.contains(540) && !night.contains(1379))
+        assertTrue(Quiet(60, 120).contains(60) && !Quiet(60, 120).contains(120) && !Quiet(600, 600).contains(600))
+    }
 }
