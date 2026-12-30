@@ -16,7 +16,7 @@
 
 </div>
 
-**In short:** ask for something in plain language, and Aurafall clicks, types and scrolls to get it done. Free and open source. It runs on [Claude Code](https://claude.com/claude-code), with your Claude plan or with DeepSeek, Kimi or another AI.
+**In short:** ask for something in plain language, and Aurafall clicks, types and scrolls to get it done. Free and open source. It runs on [Claude Code](https://claude.com/claude-code), with your Claude plan or with GPT, Gemini, DeepSeek, Kimi or another AI.
 
 **Built with** Swift · SwiftUI · Claude Code · FluidAudio (Kokoro, Cohere Transcribe) · Kotlin (Android app)
 
@@ -67,6 +67,7 @@ You are asked after the setup, and can change it in **Settings › General › A
 | Claude | A Claude plan |
 | DeepSeek | A [DeepSeek key](https://platform.deepseek.com/api_keys) |
 | Kimi | A [Kimi key](https://platform.kimi.ai) |
+| GPT, Gemini, Grok, GLM, Qwen, MiniMax, Mistral | An [OpenRouter key](https://openrouter.ai/settings/keys). One key works for all of them |
 | Other, such as a local model in Ollama | An address that works like Anthropic's, and a model that can see pictures |
 
 All of them run on [Claude Code](https://claude.com/claude-code), a free program Aurafall can install for you. Only Claude itself needs a Claude account.

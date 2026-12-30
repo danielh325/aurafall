@@ -28,7 +28,7 @@ cat <<DONE
 
 ✓ $NAME is in $(dirname "$TARGET") and open. Two things are left:
   1. Click Grant next to Accessibility and Screen Recording, and follow the bar under System Settings.
-  2. Choose your AI: Claude with your plan, or DeepSeek, Kimi or another one with its key. If Claude Code, which runs
+  2. Choose your AI: Claude with your plan, or GPT, Gemini, DeepSeek or another one with its key. If Claude Code, which runs
      all of them, is missing, $NAME offers to install it. Only Claude itself needs a Claude account.
 Then press Control-Space and ask for something.
 DONE

@@ -30,6 +30,20 @@ import Testing
     }
 }
 
+@MainActor @Test func openRouterUsesTheModelFromItsMenu() throws {
+    let settings = AppSettings.shared, before = (settings.providerRaw, settings.openRouterModel)
+    defer { (settings.providerRaw, settings.openRouterModel) = before }
+    let models = Provider.openRouterModels
+    #expect(Set(models.map(\.id)).count == models.count && Set(models.map(\.name)).count == models.count)
+    (settings.providerRaw, settings.openRouterModel) = ("OpenRouter", models[3].id)
+    let service = try #require(settings.service)
+    #expect(service.url.absoluteString == "https://openrouter.ai/api" && service.model == models[3].id)
+    // A key saved while it was still under Other is found.
+    #expect(service.keyAccount == "https://openrouter.ai/api" && service.legacyKey?.account == "openrouter.ai")
+    settings.providerRaw = "DeepSeek"
+    #expect(settings.service?.model == Provider.deepseek.preset?.model)
+}
+
 @Test func serviceKeysAreScopedToTheEndpoint() throws {
     let addresses = ["http://localhost:8080/a", "http://localhost:8081/a", "http://localhost:8080/b", "https://localhost:8080/a"]
     let accounts = try addresses.map { address in try #require(Service(address: address, model: "m")).keyAccount }

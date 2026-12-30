@@ -704,7 +704,7 @@ final class Agent {
 
     private var launchedConfig = ""
     private var currentConfig: String {
-        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.providerRaw, AppSettings.shared.serviceAddress, AppSettings.shared.serviceModel, AppSettings.shared.customInstructions, AppSettings.shared.memory, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
+        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.providerRaw, AppSettings.shared.serviceAddress, AppSettings.shared.serviceModel, AppSettings.shared.openRouterModel, AppSettings.shared.customInstructions, AppSettings.shared.memory, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
     }
 
     /// For what Claude writes down itself: it knows that already, so it needn't start again because of it.

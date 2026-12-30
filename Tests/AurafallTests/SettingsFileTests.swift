@@ -157,9 +157,11 @@ extension SharedAgentTests {
     /// Pictures of the screen go to the AI, so a file can't point to just anything, and a new Mac's choice counts as made only by an import the user agreed to.
     @MainActor @Test func anAIFromAFileIsChecked() throws {
         try withCleanSettings { settings, _, importing in
-            defer { (settings.providerRaw, settings.serviceAddress, settings.serviceModel, settings.mustChooseAI) = ("Claude", "", "", false) }
+            let model = settings.openRouterModel
+            defer { (settings.providerRaw, settings.serviceAddress, settings.serviceModel, settings.openRouterModel, settings.mustChooseAI) = ("Claude", "", "", model, false) }
             for bad: [String: String] in [["provider": "Skynet"], ["provider": "Other"], ["provider": "Other", "address": "http://ai.example", "model": "m"], ["provider": "Other", "address": "https://a:b@ai.example", "model": "m"],
-                        ["provider": "Other", "address": "https://ai.example", "model": ""], ["provider": "Other", "address": "https://ai.exa\u{200B}mple", "model": "m"]] {
+                        ["provider": "Other", "address": "https://ai.example", "model": ""], ["provider": "Other", "address": "https://ai.exa\u{200B}mple", "model": "m"],
+                        ["provider": "OpenRouter"], ["provider": "OpenRouter", "model": "someone/unknown"]] {
                 let found = try SettingsFile.read(file(["ai": bad]))
                 #expect(found.changes.isEmpty && found.skipped == ["AI: not a possible one"], "\(bad)")
             }
@@ -171,6 +173,13 @@ extension SharedAgentTests {
             #expect(settings.provider == .deepseek && !settings.mustChooseAI)
             try importing.undo?()
             #expect(settings.provider == .claude && settings.mustChooseAI)
+
+            let other = Provider.openRouterModels[5]
+            try importing.make(SettingsFile.read(file(["ai": ["provider": "OpenRouter", "model": other.id]])))
+            #expect(settings.provider == .openRouter && settings.openRouterModel == other.id)
+            #expect(try json(SettingsFile.export([.ai]))["ai"] as? [String: String] == ["provider": "OpenRouter", "model": other.id])
+            try importing.undo?()
+            #expect(settings.provider == .claude && settings.openRouterModel == model)
         }
     }
 
