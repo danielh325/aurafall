@@ -124,7 +124,7 @@ class Mac(private val route: Route, private val token: String? = null) {
     suspend fun learnVoice(id: String): VoiceLearned = call("POST", "/v1/voice/learn", headers = mapOf("X-Training" to id)) { answer(it, VoiceLearned::parse) }
 
     suspend fun say(request: Request, left: Long): Answer {
-        fun result(reply: Reply) = answer(reply) { json -> Answer(json.getString("status"), json.text("heard")) }
+        fun result(reply: Reply) = answer(reply, Answer::parse)
         if (request.uploaded > 0) {
             val tail = request.body.copyOfRange(44 + request.uploaded, request.body.size)
             try {

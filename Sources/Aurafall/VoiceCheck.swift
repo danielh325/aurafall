@@ -62,7 +62,7 @@ final class VoiceCheck: ObservableObject {
     }
 
     /// The phone that what is looked at was said into; nil: this Mac.
-    @TaskLocal nonisolated static var phone: String?
+    @TaskLocal nonisolated static var phone: PhoneEar?
 
     var isOn: Bool { AppSettings.shared.onlyMyVoice && isOwnerKnown }
     var isOwnerKnown: Bool { profiles.contains { $0.guest == nil && $0.isPhone != true } }
@@ -113,7 +113,7 @@ final class VoiceCheck: ObservableObject {
 
     /// Takes everybody else out of a recording. Nil if they were recorded before there was a filter, or it doesn't work.
     func stream(for person: [Profile]) async -> VoiceFilter.Stream? {
-        let name = Self.phone, usable = person.filter { $0.sample != nil && ($0.isPhone != true || $0.microphone == name) }
+        let name = Self.phone?.name, usable = person.filter { $0.sample != nil && ($0.isPhone != true || $0.microphone == name) }
         guard let filter, let sample = (usable.last { name != nil && $0.isPhone == true } ?? usable.last { $0.isPhone != true && $0.microphone == microphone } ?? usable.last)?.sample else { return nil }
         if let key = keys[sample] { return VoiceFilter.Stream(filter, key) }
         do {
@@ -174,7 +174,7 @@ final class VoiceCheck: ObservableObject {
     func likeness(_ voice: [Float], to guest: String? = nil, among profiles: [Profile]? = nil) -> Float {
         let theirs = (profiles ?? self.profiles).filter { $0.guest == guest }, mac = theirs.filter { $0.isPhone != true }.map(\.voice)
         let here = mac.map { VoiceModel.likeness($0, voice) }.max() ?? -1
-        guard let name = Self.phone, !mac.isEmpty, let own = theirs.last(where: { $0.isPhone == true && $0.microphone == name })?.voice else { return here }
+        guard let name = Self.phone?.name, !mac.isEmpty, let own = theirs.last(where: { $0.isPhone == true && $0.microphone == name })?.voice else { return here }
         return max(here, VoiceModel.likeness(Self.average([Self.average(mac), own]), voice) - Self.phoneMargin)
     }
     /// Measured with 23 people, taught through a clear microphone and heard through a very muffled one. Known from the clear one alone, people got through 4 times in 5.
@@ -182,6 +182,14 @@ final class VoiceCheck: ObservableObject {
     /// The two recordings of one person were alike by 0.51 or more, those of two people by 0.33 or less.
     private static let phoneMargin: Float = 0.05
     static func average(_ voices: [[Float]]) -> [Float] { VoiceModel.unit(voices.reduce([Float](repeating: 0, count: VoiceModel.size)) { zip($0, $1).map(+) }) }
+
+    /// Why somebody was turned away, for the list on their phone: how alike the voice was, how alike it has to be, and whether it was more like another one that is saved.
+    func report(on samples: [Float]) async -> (like: Float, needed: Float, isOther: Bool)? {
+        let speech = Self.stretches(in: samples).flatMap { samples[$0] }
+        guard !speech.isEmpty, await load(), let voice = try? await numbers(of: speech) else { return nil }
+        let like = people.map { likeness(voice, to: $0.guest) }.max() ?? -1
+        return (like, Self.needed(for: Double(speech.count) / Dictation.sampleRate), profiles.contains { $0.guest != nil && likeness(voice, to: $0.guest) > like })
+    }
 
     /// How much like them it has to sound. The less was said, the less even they sound like themselves.
     nonisolated static func needed(for seconds: Double) -> Float {
@@ -213,16 +221,14 @@ final class VoiceCheck: ObservableObject {
     // MARK: Turned away
 
     /// Someone was ignored. Others can talk as much as they like, but if it may have been the owner after all the bar says so,
-    /// and when that happens again right away it comes up and says what to do about it.
+    /// and when that happens again right away what to do about it. It never says so aloud.
     func turnedAway(_ who: Verdict) {
-        let session = Session.shared, shown = session.visibleReply ?? "", isAgain = Date().timeIntervalSince(unsureAt) < 30
+        let isAgain = Date().timeIntervalSince(unsureAt) < 30
         unsureAt = who == .unsure ? Date() : .distantPast
         guard who == .unsure else { return }
-        guard isAgain else { return session.mention("Not sure that was you") }
-        BarController.shared.reveal()
-        if !shown.hasPrefix(Self.unsure) { session.reply = Self.unsure + (shown.isEmpty ? "" : "\n\n" + shown) }   // an answer or a question still on screen stays below
+        Session.shared.mention(isAgain ? Self.stillUnsure : Self.unsure)
     }
-    static let unsure = "I wasn't sure that was you, so I did nothing. Say it again, or type it. If this keeps happening, record your voice again in Settings › My voice."
+    static let unsure = "Not sure that was you", stillUnsure = "Not sure that was you. More voice training helps: Settings › My voice"
 
     // MARK: Getting to know somebody
 

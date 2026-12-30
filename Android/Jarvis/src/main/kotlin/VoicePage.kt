@@ -153,6 +153,7 @@ fun VoicePage(phone: Phone, onBack: () -> Unit) {
             val tests = (all.lessons until all.sentences.size).map { read(it) }
             phone.training.tested(tests.count { it.now }, tests.size)
             now = Reading.Over(tests.count { it.now }, tests.count { it.before }, tests.size)
+            phone.diary.note(Diary.Kind.TRAINED, "${tests.count { it.now }}/${tests.size}, before ${tests.count { it.before }}/${tests.size}")
         } catch (e: IOException) { now = Reading.Failed(why(e)) } catch (e: Refused) { now = Reading.Failed(why(e)) } catch (e: SoundBusy) { now = Reading.Failed(why(e)) }
         level = 0.0
     }

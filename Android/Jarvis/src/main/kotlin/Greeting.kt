@@ -47,8 +47,14 @@ class GreetingModel(first: ByteArray, second: ByteArray, own: FloatArray? = null
     /** Looks since it came closest. */
     private var sinceBest = 0
 
-    /** Once: something that it isn't sure of, when a moment later it still isn't and won't be any more. The Mac can listen to it again. */
-    fun takeMaybe(): Pair<Greeting, Float>? = best?.takeIf { !isFound && it.second >= NEARLY && sinceBest >= SETTLED }?.also { best = null }
+    /** The closest it came to a greeting since [reset], if it wasn't one. Less than half as sure isn't worth telling. */
+    val nearly get() = best?.takeIf { !isFound && it.second >= NEARLY }
+    /** Once: something that it isn't sure of, when a moment later it still isn't and won't be any more. The Mac can listen to it again. "Hi" and "bye" are easily mixed up then. */
+    fun takeMaybe(): Pair<Greeting, Float>? = nearly?.takeIf { sinceBest >= SETTLED }?.also { best = null }
+    /** The last look found it for the first time since [reset]. */
+    var isNew = false; private set
+    /** How sure it was of the last one. */
+    var sureness = 0f; private set
 
     fun reset() {
         hellos = 0
@@ -79,7 +85,9 @@ class GreetingModel(first: ByteArray, second: ByteArray, own: FloatArray? = null
         val isFirstBye = firstGoodbyes >= 2 && (name > 0.05f || firstGoodbyes >= 4 && firstBye > 0.9995f) && bye >= hi
         val isFirstHello = firstHellos >= 2 && (name > 0.1f || firstHellos >= 4 && firstHi > 0.9995f) && hi >= bye
         val found = if (goodbyes >= IN_A_ROW || isFirstBye) Greeting.BYE else if (hellos >= IN_A_ROW || isFirstHello) Greeting.HELLO else return null
+        isNew = !isFound
         isFound = true
+        sureness = if (found == Greeting.HELLO) maxOf(hi, firstHi) else maxOf(bye, firstBye)
         return found
     }
 

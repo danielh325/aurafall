@@ -222,4 +222,22 @@
     <string name="lessons_title">让手机熟悉“Hey Jarvis”</string>
     <string name="lessons_why">如果它常常没听到你，请把“Hey Jarvis”、“Hi Jarvis”和“Bye Jarvis”一共说 20 遍，大约两分钟。</string>
     <string name="earlier_unsent">上一个请求没有送到 Mac。你可以再发送一次。</string>
+    <string name="diary_title">最近记录</string>
+    <string name="diary_text">如果“Hey Jarvis”或“Bye Jarvis”没有反应，请马上来这里看看。记录不含声音和说话内容，除非你分享，否则只留在这部手机上。</string>
+    <string name="diary_empty">还没有记录。</string>
+    <string name="diary_share">分享记录</string>
+    <string name="diary_clear">清除</string>
+    <string name="diary_on">开始聆听</string>
+    <string name="diary_off">停止聆听</string>
+    <string name="diary_heard">已识别</string>
+    <string name="diary_nearly">差一点识别到</string>
+    <string name="diary_mac">由 Mac 回应</string>
+    <string name="diary_sent">发给 Mac 的请求</string>
+    <string name="diary_blocked">麦克风被其他应用占用</string>
+    <string name="diary_free">麦克风已恢复</string>
+    <string name="diary_busy">麦克风无法使用</string>
+    <string name="diary_over">你打断了回复</string>
+    <string name="diary_not_over">回复时听到声音，但继续说了</string>
+    <string name="diary_checked">Mac 又听了一遍</string>
+    <string name="diary_trained">声音训练</string>
 </resources>

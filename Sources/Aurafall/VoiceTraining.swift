@@ -137,8 +137,16 @@ final class VoiceTraining {
         guard let said = sounds[n] else { return (false, false) }
         let voice = said.voice, seconds = said.seconds, microphone = microphone, isPhone = isPhone, guest = guest
         func isKnown(to profiles: [VoiceCheck.Profile]) -> Bool {
-            VoiceCheck.$phone.withValue(isPhone ? microphone : nil) { check.likeness(voice, to: guest, among: profiles) >= VoiceCheck.needed(for: seconds) }
+            VoiceCheck.$phone.withValue(isPhone ? PhoneEar(microphone) : nil) { check.likeness(voice, to: guest, among: profiles) >= VoiceCheck.needed(for: seconds) }
         }
         return (isKnown(to: check.profiles), isKnown(to: former))
     }
+}
+
+/// The phone whose sound is looked at, and what came of it.
+final class PhoneEar: @unchecked Sendable {   // used by one request, on the main actor
+    let name: String
+    /// Part of what was said was taken for somebody else's words.
+    var leftOut = false
+    init(_ name: String) { self.name = name }
 }

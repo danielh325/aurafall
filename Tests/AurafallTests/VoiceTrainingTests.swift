@@ -36,10 +36,10 @@ private func voice(_ likeness: Float, side: Int = 1) -> [Float] { (0..<192).map 
     try check.save([mac, phone])
     #expect(VoiceCheck(folder: folder).profiles == [mac, phone] && check.fingerprint == fingerprint)
     #expect(check.verdict(on: muffled, lasting: 3) != .owner)
-    #expect(VoiceCheck.$phone.withValue("Redmi") { check.verdict(on: muffled, lasting: 3) } == .owner)
-    #expect(VoiceCheck.$phone.withValue("Other") { check.verdict(on: muffled, lasting: 3) } != .owner)
+    #expect(VoiceCheck.$phone.withValue(PhoneEar("Redmi")) { check.verdict(on: muffled, lasting: 3) } == .owner)
+    #expect(VoiceCheck.$phone.withValue(PhoneEar("Other")) { check.verdict(on: muffled, lasting: 3) } != .owner)
     // Somebody else on the same phone.
-    #expect(VoiceCheck.$phone.withValue("Redmi") { check.verdict(on: voice(0.05, side: 2), lasting: 3) } == .someoneElse)
+    #expect(VoiceCheck.$phone.withValue(PhoneEar("Redmi")) { check.verdict(on: voice(0.05, side: 2), lasting: 3) } == .someoneElse)
     try check.save([phone])
     #expect(!check.isOwnerKnown)
 }
