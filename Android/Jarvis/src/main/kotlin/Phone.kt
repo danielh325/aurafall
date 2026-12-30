@@ -97,7 +97,7 @@ data class Ui(
     private fun describe(text: (Int) -> String, label: String?) = when {
         isRetrying -> text(if (isMacReady) R.string.status_no_connection else R.string.status_mac_not_ready)
         !isConnected -> text(if (isMacReady) R.string.status_looking else R.string.status_not_open)
-        state?.confirm != null -> text(R.string.status_confirm)
+        state?.confirm != null -> text(if (state.confirm.secondsLeft == null) R.string.status_confirm else R.string.status_pending)
         state?.question != null -> text(R.string.status_question)
         state?.phase == "error" -> label ?: text(R.string.status_error)
         isWaiting || state?.isWorking == true -> text(R.string.status_pending)
@@ -345,6 +345,7 @@ class Phone(private val context: Context) {
             // Then only what was just asked for is said, not what comes of a task scheduled earlier.
             if (!(new.isUnasked && sound.isQuiet) && (isExpected || sound.mayInterrupt && SystemClock.elapsedRealtime() > isOverUntil)) speak(it, since = if (isExpected) askedAt else SystemClock.elapsedRealtime())
         }
+        if (narrator.beginsCountdown(new)) sound.buzz()
         lastReply?.let { if (it.speech != null && it.speech == new.speech && new.reply != null) lastReply = it.copy(text = new.reply) }   // it may begin before it is written
         update { copy(canRepeat = lastReply != null && lastReply?.text == new.reply && new.confirm == null) }
         waitForReply()
@@ -459,7 +460,7 @@ class Phone(private val context: Context) {
                 LiveAudio(this, target, spokenCode).use { live ->
                     sound.record(live, ::hears) { recorded ->
                         update { copy(isListening = false, level = 0.0) }
-                        send(live.finish(recorded, confirm, isLocked = byAnyone))
+                        send(live.finish(recorded, confirm, isLocked = byAnyone, isPhoneLocked = isLocked))
                     }
                 }
             } catch (e: SoundBusy) {
@@ -772,7 +773,7 @@ class Phone(private val context: Context) {
         val lang = state.value.state?.lang ?: Lang.EN
         val question = Narrator.ask(confirm, lang)
         update { copy(notice = listOfNotNull(notice, question).joinToString("\n")) }
-        if (aloud) speak(Line(question, lang = lang))
+        if (aloud && confirm.secondsLeft == null) speak(Line(question, lang = lang))
     }
 
     private var given: Pair<String, Boolean>? = null

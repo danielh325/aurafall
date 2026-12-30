@@ -188,4 +188,5 @@
     <string name="voice_why">同一个声音在手机上听起来不一样。朗读一些句子，约两分钟，Mac 就能在这里认出你。</string>
     <string name="voice_words">听起来不像这一句。请再读一遍。</string>
     <string name="voice_saving">正在保存你的声音…</string>
+    <string name="goes_ahead">%1$d 秒后自动执行。不要的话请说“取消”。</string>
 </resources>

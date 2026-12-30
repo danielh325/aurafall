@@ -30,7 +30,9 @@ enum class Call { PHONE, MAC }
 class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code, val byItself: ByItself? = null, private val saidAt: Long = System.currentTimeMillis(),
               val id: String = UUID.randomUUID().toString(), val uploaded: Int = 0,
               /** Whoever talks to a locked phone, or presses something on it, may be anyone. */
-              val isLocked: Boolean = false) {
+              val isLocked: Boolean = false,
+              /** Also when the headphones' button was pressed, which belongs to whoever wears them. */
+              val isPhoneLocked: Boolean = isLocked) {
     val isSpoken get() = type == WAV
     /** A recording in less space, made once however often it is tried. */
     val smaller: Pair<String, ByteArray>? by lazy { if (isSpoken) compress(body.copyOfRange(44, body.size))?.let { AAC to it } else null }
@@ -216,6 +218,8 @@ class Mac(private val route: Route, private val token: String? = null) {
             request?.let { "X-Request-ID" to it.id }, request?.let { "X-Language" to it.lang },
             request?.byItself?.nameEnds?.let { "X-Name-Ends" to "$it" }, if (request?.isLocked == true) "X-Locked" to "1" else null,
             request?.byItself?.let { "X-By-Itself" to "1" },
+            request?.takeIf { it.isPhoneLocked }?.let { "X-Phone-Locked" to "1" },
+            request?.let { "X-Knows" to "countdown" },   // it shows a step that goes ahead by itself
             request?.let { "X-Parts" to "1" },   // this app plays a reply as it is made
             if (method == "POST") "X-Aurafall" to "1" else null)
         val late = { request?.let { mapOf("X-Spoken-Ago" to "${it.ago()}") } ?: emptyMap() }
