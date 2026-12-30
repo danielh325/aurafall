@@ -15,6 +15,15 @@ class ProtocolTest {
         assertTrue(state.isWorking)
     }
 
+    @Test fun `the first state after connecting is never a hand-over to the Mac`() {
+        fun state(macListens: Long?) = MacState(1, "idle", macListens = macListens)
+        assertFalse(state(5).hasMovedSince(null))
+        assertFalse(state(5).hasMovedSince(state(5)))
+        assertFalse(state(null).hasMovedSince(state(5)))
+        assertTrue(state(6).hasMovedSince(state(5)))
+        assertTrue(state(1).hasMovedSince(state(null)))
+    }
+
     @Test fun `accepts a state with fields missing and drops ids that could change a request`() {
         val state = MacState.parse("""{"seq":1,"phase":"idle","speech":"../v1/screen","confirm":{"id":"a/b","what":"x"},"new":1}""")
         assertNull(state.speech)

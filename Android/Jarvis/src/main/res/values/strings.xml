@@ -14,7 +14,7 @@
     <string name="pair_not_stored">This phone couldn\'t store the connection safely. Restart it, then use a new code.</string>
     <string name="unpair_no_answer">Removed here, but your Mac didn\'t answer. Remove this phone in %1$s\'s settings there too.</string>
     <string name="removed">This phone was removed on your Mac. Pair it again to use it.</string>
-    <string name="unanswered">Your answer didn\'t reach your Mac, so it counts as no.</string>
+    <string name="unanswered">I couldn\'t tell whether your answer arrived. Look at your Mac.</string>
     <string name="allow_microphone">Allow the microphone first, in this app\'s permissions.</string>
     <string name="heard_nothing">I didn\'t hear anything.</string>
     <string name="yes_or_no_first">Answer yes or no first.</string>

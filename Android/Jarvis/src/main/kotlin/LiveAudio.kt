@@ -52,13 +52,13 @@ class LiveAudio(scope: CoroutineScope, mac: Mac, val lang: String) : AutoCloseab
     }
 
     /** A pause can become the end or be followed by more words. Only trim the final silence. */
-    fun finish(pcm: ByteArray, confirm: Confirm?, byItself: ByItself? = null, at: Long = System.currentTimeMillis()): Request {
+    fun finish(pcm: ByteArray, confirm: Confirm?, byItself: ByItself? = null, at: Long = System.currentTimeMillis(), isLocked: Boolean = false): Request {
         close()
         val size = if (previewAt in 1..pcm.size) previewAt else pcm.size
         val offset = received.takeIf { it in 1..size && it == queued } ?: 0
         val audio = if (size == pcm.size) pcm else pcm.copyOf(size)
         val ended = at - (pcm.size - size) / 32
-        return Request("audio/wav", wav(audio), confirm, lang, byItself, ended, id, offset)
+        return Request("audio/wav", wav(audio), confirm, lang, byItself, ended, id, offset, isLocked)
     }
 
     override fun close() {

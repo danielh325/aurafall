@@ -60,6 +60,10 @@ class Sound(private val context: Context) {
 
     /** When headphones or a car last connected, in time since the phone started. */
     var connectedAt = -60_000L; private set
+    @Volatile private var unpluggedAt = -60_000L
+
+    /** Headphones have gone [since] then, so it would be out loud for everyone. It can still be read in the app. */
+    fun hasLostHeadphones(since: Long) = unpluggedAt >= since && connectedAt <= unpluggedAt
 
     init {
         audio.registerAudioDeviceCallback(object : AudioDeviceCallback() {
@@ -68,12 +72,15 @@ class Sound(private val context: Context) {
                 if (knowsOthers && added.any { it.type in HEADPHONES }) connectedAt = SystemClock.elapsedRealtime()
                 knowsOthers = true
             }
+            override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) {
+                if (removed.any { it.type in HEADPHONES } && !hasHeadphones) unpluggedAt = SystemClock.elapsedRealtime()
+            }
         }, null)
     }
 
     /** News nobody is waiting for, as from a background agent, is only read out into headphones or if this phone may ring. */
-    val mayInterrupt get() = audio.ringerMode == AudioManager.RINGER_MODE_NORMAL ||
-        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in HEADPHONES }
+    val mayInterrupt get() = audio.ringerMode == AudioManager.RINGER_MODE_NORMAL || hasHeadphones
+    private val hasHeadphones get() = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in HEADPHONES }
 
     /** The headset button goes to the app that made the last sound, so this makes one nobody hears. Music keeps the button. */
     suspend fun claimHeadsetButton() { if (!audio.isMusicActive) play(Tone.SILENCE, inCall = false) }
@@ -293,17 +300,18 @@ class Sound(private val context: Context) {
     }
 
     /** Plays the Mac's recording, or says [text] with the phone's own voice for [lang]. False if the phone has none. */
-    suspend fun say(recording: ByteArray?, text: String, lang: Lang): Boolean = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
-        if (recording != null && play(recording)) return@withFocus true
+    suspend fun say(recording: ByteArray?, text: String, lang: Lang, since: Long = SystemClock.elapsedRealtime()): Boolean = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
+        if (recording != null && play(recording, since)) return@withFocus true
         val spoken = if (text.isEmpty()) null else synthesize(text, lang)
-        if (spoken != null && play(spoken)) return@withFocus true
+        if (spoken != null && play(spoken, since)) return@withFocus true
         play(Tone.PROBLEM, inCall = false)   // nothing on this phone can say it: at least say that something happened
         text.isEmpty()
     }
 
     /** Plays 16-bit mono sound as it comes, or returns false if none does. */
-    suspend fun play(parts: ReceiveChannel<ByteArray>, rate: Int): Boolean {
+    suspend fun play(parts: ReceiveChannel<ByteArray>, rate: Int, since: Long): Boolean {
         val first = parts.receiveCatching().getOrNull() ?: return false
+        if (hasLostHeadphones(since)) return true
         return withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) { play(first, parts, rate) }
     }
 
@@ -508,6 +516,7 @@ class Sound(private val context: Context) {
         val unplugged = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 Log.i("Aurafall", "Headphones gone, so the reply stops")
+                unpluggedAt = SystemClock.elapsedRealtime()
                 isUnplugged.complete(Unit)
             }
         }
@@ -516,12 +525,14 @@ class Sound(private val context: Context) {
     }
 
     /** False if Android can't play it. */
-    private suspend fun play(recording: ByteArray): Boolean {
+    private suspend fun play(recording: ByteArray, since: Long = SystemClock.elapsedRealtime()): Boolean {
+        if (hasLostHeadphones(since)) return true
         val player = MediaPlayer()
         val isPlayed = CompletableDeferred<Boolean>()
         val unplugged = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {   // not out loud for everyone; it can still be read in the app
                 Log.i("Aurafall", "Headphones gone, so the reply stops")
+                unpluggedAt = SystemClock.elapsedRealtime()
                 isPlayed.complete(true)
             }
         }

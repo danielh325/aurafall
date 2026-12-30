@@ -84,6 +84,12 @@ class RealMacTest {
         // Spoken, and only done after a yes.
         assertTrue(ask(Request.spoken(speech("Tell Sam I'm running late"), null)).orEmpty().contains("Sam"))
         assertEquals("Send “Running late, start without me” to Sam? Say yes or no.", next().text)
+        // Not after one spoken into a locked phone, nor after one typed before the question came up. It goes on waiting.
+        val yes = speech("Yes, send it")
+        delay(2_000)   // so that the recording begins after the question
+        assertEquals("locked", mac.say(Request("audio/wav", wav(yes), isLocked = true), 60_000).status)
+        val early = Request.typed("Yes")
+        assertEquals("nothing", mac.say(Request(early.type, early.body, saidAt = System.currentTimeMillis() - 60_000), 60_000).status)
         mac.confirm(state!!.confirm!!.id, true, 10_000)
         assertEquals("I told Sam you're running late.", next().text)
 
