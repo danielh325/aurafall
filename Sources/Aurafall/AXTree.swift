@@ -296,7 +296,7 @@ enum AXTree {
                 return entry
             } catch {
                 guard Date() < end, let element = book[index]?.element, let before = AX.frame(element) else { throw error }
-                try await Task.sleep(for: .milliseconds(50))
+                try await pause(50)
                 guard AX.frame(element) != before else { throw error }
             }
         }
@@ -307,9 +307,16 @@ enum AXTree {
         let end = Date() + seconds
         while !isSo() {
             guard Date() < end else { return false }
-            try await Task.sleep(for: .milliseconds(10))
+            try await pause(10)
         }
         return true
+    }
+
+    /// Meanwhile the user may take over or say stop, and then nothing more is done.
+    private static func pause(_ milliseconds: Int) async throws {
+        let generation = ComputerControl.shared.generation
+        try await Task.sleep(for: .milliseconds(milliseconds))
+        try ComputerControl.shared.check(generation)
     }
 
     /// What a user would call the thing at this point of the front window: the control rather than the picture or word in it.
@@ -346,7 +353,7 @@ enum AXTree {
         var place = AX.frame(element), before: CGRect?
         repeat {
             before = place
-            try await Task.sleep(for: .milliseconds(50))
+            try await pause(50)
             place = AX.frame(element)
         } while place != before && Date() < end
         guard let place, let before else { throw ToolError.failed("Element #\(index) cannot be pressed and has no frame") }
@@ -403,7 +410,8 @@ enum AXTree {
 
     /// With real keys, as the page hears of those. The cursor is there already.
     private static func write(_ text: String, into el: AXUIElement, _ index: Int) async throws {
-        let box = await Typist.look()
+        let generation = ComputerControl.shared.generation, box = await Typist.look()
+        try ComputerControl.shared.check(generation)
         // A tab leads on to the next field, and a line break may send it all.
         guard box.kind == .text, box.field == .init(element: el), !text.isEmpty, !text.contains(where: { $0 == "\t" || $0.isNewline }) else {
             throw ToolError.failed("#\(index) can't be filled in like this. Click it and use type_text instead.")
