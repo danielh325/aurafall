@@ -65,7 +65,15 @@ struct RealMacTests {
         try await mac.stop(within: 10)
         try await until { state?.phase == .idle }
 
+        // Something is done while the app is closed: a short look finds it, until it has been shown.
+        _ = try await ask(Request(typed: "Something in the background"))
+        #expect(try await next().text == "The tests are running.")
         events.cancel()
+        let closed = Mac(address, token: token), news = await closed.news()
+        #expect(news.map(\.text) == ["The tests passed."])
+        try await closed.acknowledge(#require(news.first).id)
+        #expect(await closed.news().isEmpty)
+
         try await mac.unpair()
         let removed = await #expect(throws: Refused.self) { try await mac.stop(within: 5) }
         #expect(removed?.status == 401)

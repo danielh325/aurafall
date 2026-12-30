@@ -88,6 +88,9 @@ extension SharedAgentTests {
                 } else if request.contains("report") {
                     let answer = await session.ask("There are two reports. The one from May or the one from June?")
                     scene.claudeReplies("I opened the report. You said: \(answer)")
+                } else if request.contains("background") {
+                    link.phones.all.forEach { link.enqueue(AgentAlert(text: "The tests passed.", language: .en), for: $0.id) }
+                    scene.claudeReplies("The tests are running.")
                 } else { scene.claudeReplies("I wrote a short poem about the rain and put it in Notes.") }
             }
         }
