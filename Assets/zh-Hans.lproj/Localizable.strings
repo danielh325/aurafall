@@ -843,3 +843,4 @@
 "“When I ask about invoices, look in Numbers first.”" = "“我问发票时，先看 Numbers。”";
 "Find the invoice from May" = "找五月的发票";
 "Only a preview. Nothing is carried out." = "仅供预览，不会执行任何操作。";
+"Only when it took one fixed list of steps and nothing risky. A request you have corrected is done by the AI again. Routines are encrypted and stay on this Mac. An exported file isn't encrypted and can have names and messages in it." = "仅限只需一组固定步骤且没有风险的操作。你纠正过的请求会重新由 AI 执行。流程经过加密，保存在这台 Mac 上。导出的文件没有加密，可能包含姓名和消息。";
