@@ -23,6 +23,8 @@ final class PretendMac {
     var pointed: [[String: Any]] = []
     // Agents and approvals
     var agents: [(kind: String, task: String, folder: String, done: Date)] = [], approvals: [String] = []
+    /// The user's chats in Orca, and what was sent to which.
+    var orca: [(address: String, place: String, agent: String, title: String, state: String)] = [], told: [(address: String, text: String)] = []
     // ChatGPT and Claude, each the same chat in its app and on its site
     var chats = ["ChatGPT": PretendChat(), "Claude": PretendChat()], clipboard = ""
     /// Where typing goes inside the front app, e.g. Chrome's address bar.
@@ -31,7 +33,7 @@ final class PretendMac {
 
     static let apps = ["Cursor", "Terminal", "Google Chrome", "Slack", "Notes", "Finder", "Visual Studio Code", "Safari", "Docker", "Notion", "ChatGPT", "Claude"]
     private static let bundleIDs = ["ChatGPT": "com.openai.chat", "Claude": "com.anthropic.claudefordesktop", "Slack": "com.tinyspeck.slackmacgap"]
-    private static let looking: Set<String> = ["screenshot", "wait", "set_status", "ui_tree", "list_apps", "list_windows", "browser_tabs", "browser_read", "agent_results", "confirm_action"]
+    private static let looking: Set<String> = ["screenshot", "wait", "set_status", "ui_tree", "list_apps", "list_windows", "browser_tabs", "browser_read", "agent_results", "list_orca_chats", "confirm_action"]
 
     var page: String { get { tabs.isEmpty ? "" : tabs[tab] } set { if tabs.isEmpty { tabs = [newValue]; tab = 0 } else { tabs[tab] = newValue } } }
 
@@ -81,11 +83,18 @@ final class PretendMac {
                 }
                 return ToolResult(text: "Started \(agents.count) agents. They run in the background and show under the bar.")
             case "agent_results":
+                guard !agents.isEmpty else { return ToolResult(text: "No agents have been started.") }
                 let wait = Tools.double(a["wait_seconds"]) ?? 0
                 await AppControl.waitUntil(wait) { self.agents.allSatisfy { $0.done < Date() } }
                 return ToolResult(text: agents.enumerated().map {
                     "#\($0 + 1) \($1.kind), \($1.done < Date() ? "done.\nOutput: The cart multiplies price without quantity, so total() returns 5 instead of 15. Multiply price by qty." : "still running")"
                 }.joined(separator: "\n"))
+            case "list_orca_chats":
+                return ToolResult(text: orca.isEmpty ? "There are no local Orca chats to track." : orca.map { [$0.address, $0.place, $0.agent, $0.title, $0.state].joined(separator: " | ") }.joined(separator: "\n"))
+            case "send_orca_chat":   // asks by itself
+                guard orca.contains(where: { $0.address == s("address") }) else { throw ToolError.failed("That Orca chat is no longer available. List the chats again.") }
+                told.append((s("address"), s("text")))
+                return ToolResult(text: "Orca accepted the message. Jarvis is tracking this message and will announce separately when it has finished.")
             case "confirm_action": approvals.append(s("description")); return ToolResult(text: "approved")
             case "ui_tree": return ToolResult(text: screen())
             default: throw ToolError.failed("\(name) isn't available right now; use keyboard shortcuts instead.")

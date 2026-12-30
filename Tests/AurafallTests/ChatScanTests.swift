@@ -221,6 +221,9 @@ private func part(_ role: String, _ depth: Int, _ label: String = "", value: Str
     #expect(try seen("done", .cancelled).state == .ended(.cancelled) && seen("done").place == .orca("Jarvis main"))
     #expect(try JSONDecoder().decode(ChatReaders.OrcaAgent.self, from: Data(#"{"paneKey":"p","agent":"codex","state":"working"}"#.utf8)).seen { .finished }?.agent == "Codex")   // without a repository or an ID
     #expect(ChatReaders.agreed([]) == .finished && ChatReaders.agreed([.failed, .failed]) == .failed && ChatReaders.agreed([.finished, .cancelled]) == .unconfirmed)
+    // One chat outside a project once kept all of them from being listed.
+    let outside = json.replacing(#""repo":"Jarvis","#, with: ""), chat = try JSONDecoder().decode(OrcaChats.Chat.self, from: Data(outside.utf8))
+    #expect(chat.place == "main" && chat.address == "orca_session_id:010e8f17-02f9-4911-9edd-653f8f60547c")
 }
 
 // MARK: Records

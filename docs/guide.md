@@ -25,7 +25,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 - **Repeats without Claude:** ask for the same fixed thing again, like "start the dev server", and it runs at once. If a step no longer works, Claude takes over. Commands that commit, push or delete are never repeated this way. Reset it in **Settings › General › Memory**.
 - **Checks what it types:** it waits until a text box has the cursor, looks whether the text is there and adds what is missing. Where an app doesn't show its text, it looks at the screen instead. If something goes wrong, the app and the reason go into the log of your Mac, never the text.
 - **Leaves password apps alone:** 1Password, Bitwarden, Apple Passwords and similar are hidden from its screenshots.
-- **Runs agents side by side:** up to four Claude Code or Codex jobs in the background. When one ends, you hear so in a sentence on the device that started it, as soon as nobody is talking. Its result is behind its name under the bar.
+- **Runs agents side by side:** up to four Claude Code or Codex jobs in the background. When one ends, you hear so in a sentence on the device that started it, as soon as nobody is talking. Its result is behind its name under the bar. Ask "What are my agents doing?", and it also tells you about your chats in Orca.
 - **Works your other AIs:** asks ChatGPT or Claude in their own apps, answers Claude Code in your terminal, and passes answers between them.
 - **Listens:** talk instead of typing. Your speech is turned into text on your Mac, in about a tenth of a second.
 - **Works from your phone:** hold a button, say what you want, and hear the answer there. On Android, the button on your headphones does it too, with the phone locked in your pocket. Off until you [set it up](#from-your-phone).
@@ -99,20 +99,20 @@ Aurafall always runs on Claude Code, but Claude Code can send its requests to an
 
 There are two ways to connect them, and both can be on at once.
 
-**Without any other app** (Jarvis for Android 2.2 or newer):
+**Without any other app** ([Jarvis for iOS](../iOS/README.md), or [for Android](../Android/Jarvis/README.md) 2.2 or newer):
 
 1. In Aurafall, open **Settings › Phone**, switch on **Use Aurafall from my phone** and then **Connect without Tailscale**.
 2. Click **Show a code**, and in the app on your phone tap **Scan the code**.
 
 The two find each other with [iroh](https://www.iroh.computer), and everything between them is encrypted. Where they can't reach each other directly, one of iroh's free relays passes it on. It can't read any of it, but sees addresses, times and amounts. These relays are meant for hobby use and come without a guarantee. The live screen is a video this way. In the app's menu, **Stay connected** keeps the connection while you use other apps, so that alerts come at once; it needs a little more battery.
 
-**Through [Tailscale](https://tailscale.com)**, a private network of your own devices that is free for personal use. This works with every phone, also with the web app and on iPhone. Nothing is opened to the internet:
+**Through [Tailscale](https://tailscale.com)**, a private network of your own devices that is free for personal use. This also works in the browser of any phone. Nothing is opened to the internet:
 
 1. Install Tailscale on your Mac and your phone, and sign in to the same account on both.
 2. In Aurafall, open **Settings › Phone** and switch on **Use Aurafall from my phone**. If a **Turn on HTTPS** button appears, click it: phones only allow the microphone on a secure page. The certificate lists your Mac's Tailscale name publicly.
-3. Click **Show a code** and point your phone's camera at it. If **Connect without Tailscale** is on too, choose **iPhone or browser** above the code first. On an iPhone, add the page to your Home Screen first and pair it from there, or scan the code in [Jarvis for iOS](../iOS/README.md). On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](../Android/Jarvis/README.md), which also works with the screen off.
+3. Click **Show a code** and point your phone's camera at it. If **Connect without Tailscale** is on too, choose **Tailscale or browser** above the code first. On an iPhone, add the page to your Home Screen first and pair it from there, or scan the code in [Jarvis for iOS](../iOS/README.md). On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](../Android/Jarvis/README.md), which also works with the screen off.
 
-**"Hey Jarvis" on the phone** (Jarvis for Android 2.3 or newer): tap the sound wave at the top of the app and switch it on. "Hey Jarvis" begins a conversation, "Bye Jarvis" ends it, and a small bar over other apps does the same with a tap. If your Mac hears the name too, only the Mac answers. If both hear what you ask for, it is done once, and the conversation goes on at the Mac (Android 2.5 or newer). Next to your Mac, just talk to the Mac.
+**"Hey Jarvis" on the phone** (Jarvis for iOS, or for Android 2.3 or newer): tap the sound wave at the top of the app and switch it on. "Hey Jarvis" begins a conversation, and "Bye Jarvis" ends it. On Android, a small bar over other apps does the same with a tap. If your Mac hears the name too, only the Mac answers. If both hear what you ask for, it is done once, and the conversation goes on at the Mac (on Android, 2.5 or newer). Next to your Mac, just talk to the Mac.
 
 Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked. **Stay awake** sees to that while you're out, and your voice can [unlock it](#unlocking-by-voice).
 

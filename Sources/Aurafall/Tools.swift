@@ -119,7 +119,7 @@ enum Tools {
         ]),
         tool("ask_user", "Ask the user a question and wait for their typed or spoken answer.", ["question": prop("string", "")], required: ["question"]),
         tool("start_agents", "Start Claude Code or Codex jobs in the background, all at the same time, and return immediately. With a folder the agent codes there: it can read, edit and run tests (the user gets a moment to cancel). Without one it just answers a question.", ["agents": ["type": "array", "description": "1–4 jobs", "items": ["type": "object", "properties": ["agent": prop("string", "claude (default, fastest) or codex (ChatGPT's coding agent)"), "task": prop("string", "complete, self-contained instructions"), "title": prop("string", "a short task label in the user’s language, up to six words, for the spoken completion alert. Omit paths and private details"), "folder": prop("string", "project folder for coding work, e.g. ~/code/app; omit for a question")], "required": ["task"]]], "say": prop("string", "your final reply, when starting these finishes the request")], required: ["agents"]),
-        tool("list_orca_chats", "List local Orca chats with their workspace, title and address. Use this when asked to message a chat in an Orca workspace. Ask which chat if several match."),
+        tool("list_orca_chats", "List the user's Claude and Codex chats in Orca on this Mac with their address, project, title and state (working, done, or blocked and waiting for the user). Use this when asked what their agents or chats are doing, and before messaging one. Ask which chat if several match."),
         tool("send_orca_chat", "Send a message to a specific Orca chat and track that message until the agent finishes. Use this for Orca chats instead of typing into the window. Always confirm sending first.", [
             "address": prop("string", "exact Orca address from list_orca_chats"),
             "text": prop("string", "the full message that the user wants sent"),
@@ -306,7 +306,9 @@ enum Tools {
             return ToolResult(text: "Started " + jobs.map { "#\($0.id) \($0.name)" }.joined(separator: ", ") + ". They run in the background and show under the bar.")
         case "list_orca_chats":
             let chats = try await OrcaChats.shared.list()
-            let rows = chats.map { "\($0.address) | \($0.repo) › \($0.workspace) | \($0.displayAgent) | \($0.title ?? "Untitled") | \($0.state)" }
+            let rows = chats.map { chat in
+                [chat.address, [chat.repo, chat.workspace].compactMap(\.self).joined(separator: " › "), chat.displayAgent, chat.title ?? "Untitled", chat.state].joined(separator: " | ")
+            }
             return ToolResult(text: rows.isEmpty ? "There are no local Orca chats to track." : rows.joined(separator: "\n"))
         case "send_orca_chat":
             let address = try string(a, "address"), message = try string(a, "text"), title = try string(a, "title")
