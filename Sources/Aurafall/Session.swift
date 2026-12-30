@@ -104,6 +104,7 @@ final class Session: ObservableObject {
             preference = nil
         }
     }
+    static var savedRoutine: String { "⚡ " + tr("Saved routine") }
     /// The latest request in the user's words, which come before anything they taught.
     private(set) var currentRequest = ""
     /// A rule the app followed itself, and one that went to Claude with the request: whether it was followed is up to Claude.
@@ -200,6 +201,7 @@ final class Session: ObservableObject {
         }
         if let routine = Routine.replay(text), !ReactionLog.shared.knowsBetter(text), !isWorking, !(phoneAsked && routine.pressesReturn) {   // that may send something, so Claude has another look
             ReactionLog.shared.chose("routine")
+            currentRequest = routine.source   // what the user taught goes by that, not by a phrase like "morning setup"
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
             Meanwhile.shared.begin(text, mayBeLong: false, meant: .known)   // it has the steps already
@@ -209,6 +211,19 @@ final class Session: ObservableObject {
         Agent.shared.send(text, note: note)
         if preference == nil, let rule = Agent.shared.supplied?.about { preference = Self.sent(rule) }
         Meanwhile.shared.begin(text, meant: isCalled ? .called : phone == nil && !isSpokenHere ? .typed : nil)
+    }
+
+    /// The same for a step the app does by itself, without Claude.
+    func beginDirectly(_ label: String, for phone: UUID?, request: String = "") {
+        LiveGuide.shared.cancel()
+        (phoneAsked, headStartJoined) = (phone != nil, .distantPast)
+        PhoneLink.shared.origin = phone
+        (lastRequest, hasAskedMeanwhile) = (Date(), !request.isEmpty)
+        ComputerControl.shared.requestWasSent()
+        dismiss { _ in true }
+        (reply, lastRoutine, preference, currentRequest) = (nil, nil, nil, request)
+        BarController.shared.reveal()
+        phase = .acting(label)
     }
 
     /// Something the user scheduled earlier. Nobody may be looking, so `TaskScheduler` makes everything risky wait for a yes.
@@ -288,24 +303,26 @@ final class Session: ObservableObject {
     private func run(_ routine: Routine, _ text: String) {
         phase = .acting("Working")
         let agent = Agent.shared
-        agent.openFirst(of: text)
+        agent.openFirst(of: routine.source)
         let turn = agent.turn
         Task {
             let steps = StepRun()
             await Tools.$turn.withValue(turn) {
-                steps.add(routine.steps(besides: QuickRoute.openings(in: text, appNamed: AppControl.installedName)))
+                steps.add(routine.steps(besides: QuickRoute.openings(in: routine.source, appNamed: AppControl.installedName)))
                 await steps.finish()
             }
             guard turn == agent.turn else { return }   // stopped meanwhile
             if steps.interrupted { phase = .idle; return }
             if steps.failed {
-                Routine.forget(text)
                 agent.note("ran the usual steps for the next request, but one failed:\n\(steps.log.joined(separator: "\n"))")
                 phase = .thinking
                 agent.send(text)
+                Routine.forget(text)   // after that, as it knows what the user means by these words
                 return
             }
             lastRoutine = (text, Date())
+            SavedRoutines.shared.used(text)
+            if preference == nil { preference = Self.savedRoutine }
             finish(text, routine.say)
             phase = .idle
         }

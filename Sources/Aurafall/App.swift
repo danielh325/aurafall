@@ -151,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        SavedRoutines.shared.keep()
         Agent.shared.interrupt()
         AgentJobs.shared.cancelAll()
     }

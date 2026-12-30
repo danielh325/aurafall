@@ -530,7 +530,8 @@ final class ReactionLog: ObservableObject {
     }
 
     final class Keychain: Secret {
-        private let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "\(Bundle.main.bundleIdentifier ?? "") reactions", kSecAttrAccount as String: "log"]
+        private let query: [String: Any]
+        init(_ kind: String = "reactions") { query = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "\(Bundle.main.bundleIdentifier ?? "") \(kind)", kSecAttrAccount as String: "log"] }
 
         override func read() throws -> SymmetricKey {
             var found: AnyObject?
