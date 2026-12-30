@@ -29,6 +29,7 @@ nonisolated struct Trained: Codable, Equatable {
         var echo = 0.35   // the voice of the sentence before is still in the room
         var learned = 3.5
         var limit = 30.0
+        var saving = 120.0   // a busy Mac can need a minute to learn a voice
     }
 
     /// So often in a row nobody said anything.
@@ -127,7 +128,7 @@ nonisolated struct Trained: Codable, Equatable {
         for n in 0 ..< lessons { _ = try await read(n, sentences, lessons, id) }
         while true {
             stage = .saving
-            let learned = try await ask { try await self.mac.learnVoice(id, within: $0) }
+            let learned = try await ask(for: pace.saving) { try await self.mac.learnVoice(id, within: $0) }
             if learned.status == "ok" { break }
             if learned.status == "different" {
                 throw Failure(text: String(localized: "This sounds quite different from the voice your Mac knows, so nothing was saved. On your Mac, open Settings › My voice and train it there once more, then try again here."))
@@ -185,10 +186,10 @@ nonisolated struct Trained: Codable, Equatable {
         return try await withTaskCancellationHandler { try await new.value } onCancel: { new.cancel() }
     }
 
-    /// Asks again if there is no answer. That does no harm: the Mac takes the newest recording of a sentence.
-    private func ask<T>(_ attempt: (TimeInterval) async throws -> T) async throws -> T {
+    /// Asks again if there is no answer. That does no harm: the Mac takes the newest recording of a sentence, and learns only once from them all.
+    private func ask<T>(for limit: TimeInterval? = nil, _ attempt: (TimeInterval) async throws -> T) async throws -> T {
         do {
-            let answer = try await untilAnswered(within: pace.limit, pause: { try? await Task.sleep(for: .seconds($0)) }) { left in
+            let answer = try await untilAnswered(within: limit ?? pace.limit, pause: { try? await Task.sleep(for: .seconds($0)) }) { left in
                 // With a reason of its own the Mac has ended the training.
                 do { return try await attempt(left) } catch let no as NotReady { throw no.why.map { Refused(status: 503, message: $0) } ?? no }
             }

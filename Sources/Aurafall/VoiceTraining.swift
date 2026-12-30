@@ -84,6 +84,8 @@ final class VoiceTraining {
 
     let id = UUID(), lessons: [VoiceSentence], tests: [VoiceSentence], guest: String?, microphone: String, isPhone: Bool
     var began = Date()
+    /// For a phone: under way, or done.
+    var learning: Task<Outcome, any Error>?
     var all: [VoiceSentence] { lessons + tests }
     private let check: VoiceCheck, former: [VoiceCheck.Profile]
     private var sounds: [Int: VoiceCheck.Sentence] = [:], tries: [Int: Int] = [:], repeats = 0

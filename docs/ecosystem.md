@@ -76,7 +76,7 @@ State has `"quiet": {"from": 1380, "to": 540}`, in minutes since midnight, if th
 | `GET /v1/voice` | | `{"status", "isUsed", "mandarin", "isKnown"}`: `ready`, or `macFirst` if the Mac doesn't know the owner's voice itself yet |
 | `POST /v1/voice/begin` | `{"owner": true, "mandarin": false}`; `owner` only after checking who holds the phone | `{"status", "id", "lessons", "sentences": [{"text", "size"}]}`. The first `lessons` sentences are to learn from, the others to try it out |
 | `POST /v1/voice/sentence` with `X-Training: <id>`, `X-Index: <n>` | `audio/wav` | `{"status": "ok"}`, for the last ones with `now` and `before`: whether the voice was recognized, now and with what was known before. `again` with `why`: `quiet` or `words` |
-| `POST /v1/voice/learn` with `X-Training: <id>` | | `ok`; `again` with `which` to read once more; `different` if it may be somebody else's voice, and then nothing is saved |
+| `POST /v1/voice/learn` with `X-Training: <id>` | | `ok`; `again` with `which` to read once more; `different` if it may be somebody else's voice, and then nothing is saved. A busy Mac can need a minute for this. A phone that asks again in the meantime gets the answer to the same learning, so nothing counts twice |
 
 The recording counts only for what is said into this phone, together with those made at the Mac, and never for unlocking the Mac.
 

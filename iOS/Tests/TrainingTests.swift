@@ -11,8 +11,8 @@ import Testing
     /// Which sentence was sent, or which other request.
     private static func steps(_ server: Server) -> [String] { server.requests.filter { $0.path != "/v1/voice" }.map { $0.headers["x-index"] ?? String($0.path.dropFirst("/v1/voice/".count)) } }
 
-    private func training(_ server: Server, trained: Trained? = nil, owner: String? = nil, keep: @escaping (Trained?) -> Void = { _ in }, record: @escaping () async throws -> [Int16]? = { [1, 2, 3] }) -> Training {
-        Training(Mac(server.address, token: "secret"), trained: trained, pace: Self.pace, keep: keep, owner: { owner }, record: record)
+    private func training(_ server: Server, trained: Trained? = nil, pace: Training.Pace = Self.pace, owner: String? = nil, keep: @escaping (Trained?) -> Void = { _ in }, record: @escaping () async throws -> [Int16]? = { [1, 2, 3] }) -> Training {
+        Training(Mac(server.address, token: "secret"), trained: trained, pace: pace, keep: keep, owner: { owner }, record: record)
     }
 
     private func end(_ training: Training) async throws {
@@ -41,6 +41,24 @@ import Testing
         #expect(training.stage == .over(known: 1, before: 0, tests: 1))
         #expect(Self.steps(server) == ["begin", "0", "0", "1", "learn", "1", "learn", "2"])
         #expect(training.isSaved && kept?.known == 1 && kept?.tests == 1 && kept?.at != nil)
+    }
+
+    /// A busy Mac needs longer to learn a voice than for anything else.
+    @Test func waitsLongerWhileTheMacLearns() async throws {
+        let asked = Mutex<Date?>(nil)
+        let server = try await Server { request, _ in
+            switch request.path {
+            case "/v1/voice": .reply(200, Self.ready)
+            case "/v1/voice/begin": .reply(200, Self.begun)
+            case "/v1/voice/learn": asked.withLock { $0 = $0 ?? .now; return $0!.timeIntervalSinceNow } > -3 ? .hangUp : .reply(200, #"{"status":"ok"}"#)
+            default: .reply(200, #"{"status":"ok","now":true,"before":true}"#)
+            }
+        }
+        let training = training(server, pace: .init(answer: 2, retry: 0.02, echo: 0, learned: 0, limit: 2, saving: 20))
+        await training.look()
+        training.begin()
+        try await end(training)
+        #expect(training.stage == .over(known: 1, before: 1, tests: 1))
     }
 
     @Test(arguments: [#"{"status":"different"}"#, #"{"status":"again","which":[]}"#, #"{"status":"again","which":[9]}"#]) func savesNothingUnlessTheMacDid(answer: String) async throws {

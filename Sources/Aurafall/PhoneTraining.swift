@@ -24,10 +24,13 @@ extension PhoneLink {
         }
         do {
             if r.path == "/v1/voice/learn" {
-                switch try await training.learn() {
+                // A busy Mac can need longer for this than a phone waits. Asked again, it's still the same learning, so that no round counts twice.
+                let learning = training.learning ?? Task { try await training.learn() }
+                training.learning = learning
+                switch try await learning.value {
                 case .learned: return .json(["status": "ok"])
-                case .again(let which): return .json(["status": "again", "which": which])
-                case .different: trainings[phone.id] = nil; return .json(["status": "different"])
+                case .again(let which): training.learning = nil; return .json(["status": "again", "which": which])
+                case .different: return .json(["status": "different"])
                 }
             }
             guard let n = r.headers["x-index"].flatMap(Int.init), training.all.indices.contains(n), let sound = Wave.decode(r.body) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
