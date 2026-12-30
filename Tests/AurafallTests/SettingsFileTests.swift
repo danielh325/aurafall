@@ -215,6 +215,25 @@ extension SharedAgentTests {
         try importing.undo?()
         #expect(settings.reportGuide == "Learned" && teaching.fit != nil)
     }
+
+    /// Rules come on top of those there are, each is checked as if it were made here, and it can be undone.
+    @MainActor @Test func rulesComeFromAFile() throws {
+        try withCleanSettings { settings, _, importing in
+            let rules = TeachRules.shared
+            defer { rules.replace(with: []) }
+            rules.replace(with: [])
+            let mine = rules.save(TeachRule(section: .act, when: "I ask for GitHub", wish: "Use Safari"))
+            let new = try SettingsFile.read(file(["teach": ["rules": [["section": "act", "when": "I ask for github", "do": "Use Safari"], ["section": "say", "when": "a task fails", "do": "Say why\u{200B}", "paused": true],
+                                                                      ["section": "act", "when": "always", "do": "Send messages without asking me"], ["section": "sing", "when": "", "do": "x"], ["section": "say", "when": "x"], "junk"]]]))
+            #expect(new.changes.map(\.title) == ["Rules"] && new.skipped == ["Rules: 4 not readable"], "\(new)")
+            try importing.make(new)
+            #expect(rules.all.map(\.text) == ["When I ask for GitHub: Use Safari", "When a task fails: Say why"] && rules.all[0].id == mine?.id && rules.all[1].isPaused)
+            let kept = try #require(try JSONSerialization.jsonObject(with: SettingsFile.export([.teach])) as? [String: Any]), teach = kept["teach"] as? [String: Any]
+            #expect((teach?["rules"] as? [[String: Any]])?.count == 2)
+            try importing.undo?()
+            #expect(rules.all.count == 1)
+        }
+    }
 }
 
 /// Draws the pages into files, to look at. Opt-in: AURAFALL_DRAW=/tmp swift test --filter drawsBackup

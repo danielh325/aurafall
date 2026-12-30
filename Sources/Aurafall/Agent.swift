@@ -152,6 +152,9 @@ final class Agent {
         Self.record("User: \(text)")
     }
 
+    /// What the user has taught that went along with the latest request.
+    private(set) var supplied: TeachRules.Guidance?
+
     /// For tests: what goes along with a request.
     var onNote: ((String?) -> Void)?
 
@@ -170,6 +173,8 @@ final class Agent {
             warming = false
             if hasBegun { stopReply() }   // cancelled before that, Claude would forget the conversation so far too
         }
+        let taught = TeachRules.shared.guidance(for: text, front: NSWorkspace.shared.frontmostApplication?.localizedName ?? "")
+        supplied = taught
         let past = historyOwed ? Self.pastConversation : nil
         let id = turn, target = stdin
         let own = Self.openings(in: text, isSeen: early != nil), first = own + opened.filter { !own.contains($0) }, before = glance
@@ -189,7 +194,7 @@ final class Agent {
             }
             let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
             let begun = first.isEmpty ? nil : "[\(AppName.current) itself is opening \(first.compactMap(\.place).joined(separator: " and ")) and bringing it to the front, so go on from there and don't open it again.\(early != nil ? " The picture may be from just before that." : "")]"
-            let full = [past, cutOff, takeNotes(), text, note, inChinese, begun, ReplyLength.note(length), AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
+            let full = [past, cutOff, takeNotes(), text, note, inChinese, begun, ReplyLength.note(length), taught.note, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
                 let message = try Self.userMessage(full, screen: screen)
                 Performance.trace.emitEvent("ModelWrite")
@@ -737,7 +742,7 @@ final class Agent {
         do_steps returns a new frame. Batch only predictable steps. When they finish the task, give your short reply as say.
         Retain needed values across views. Ask before unsafe actions.
         """ : AppName.put(in: Self.systemPrompt)
-        if !guest { prompt += "\n\nReply in the language of the user's latest request. If that isn't clear, such as for a name or a number alone, use \(settings.ownLanguage.isChinese ? "standard Mandarin in Simplified Chinese" : "English")." }
+        if !guest { prompt += "\n\nReply in the language of the user's latest request. If that isn't clear, such as for a name or a number alone, use \(settings.ownLanguage.isChinese ? "standard Mandarin in Simplified Chinese" : "English").\n\n" + TeachRules.explanation }
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
         }

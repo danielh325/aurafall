@@ -6,6 +6,7 @@ struct ReactionSettings: View {
     @ObservedObject var log = ReactionLog.shared
     @State private var shown = 10
     @State private var isDeleting = false
+    @State private var draft: RuleDraft?
 
     var body: some View {
         Section {
@@ -23,17 +24,19 @@ struct ReactionSettings: View {
                  more: "\(AppName.current) remembers what follows from it, and what it learned goes to Claude with your requests. It never changes what \(AppName.current) asks you first. Feedback is encrypted and stays on this Mac for \(Int(ReactionLog.daysKept)) days, what was learned until you undo it. Requests without feedback are only counted.")
         }
         if settings.logReactions { lengthSection }
-        let known = log.lessons.filter { !$0.isOff }
+        let known = log.lessons.filter { !$0.isOff && $0.rule == nil }   // the others are among the rules
         if !known.isEmpty {
             Section("What it learned from you") {
                 ForEach(known.reversed()) { lesson in
                     HStack(alignment: .firstTextBaseline) {
                         Text(lesson.text).fixedSize(horizontal: false, vertical: true)
                         Spacer()
+                        Button("Make it a rule…") { draft = RuleDraft(rule: TeachMove.rule(for: .lesson(lesson)), source: .lesson(lesson)) }.buttonStyle(.borderless).accessibilityLabel("Make it a rule: \(lesson.text)")
                         Button("Forget") { log.forget(lesson) }.buttonStyle(.borderless).accessibilityLabel("Forget: \(lesson.text)")
                     }
                 }
             }
+            .sheet(item: $draft) { RuleForm(draft: $0) }
         }
         if !log.entries.isEmpty {
             Section("Your feedback, newest first") {

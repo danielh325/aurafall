@@ -86,6 +86,27 @@ final class Session: ObservableObject {
         }
     }
     private func hideHeard() { heardTask?.cancel(); if heardText != nil { heardText = nil } }
+    /// What came of something the user taught. Only shown, never said, and gone a few seconds after the work is over.
+    @Published private(set) var preference: String? { didSet { fadePreference() } }
+    func showPreference(_ text: String?) { preference = text }
+    static var preferenceTime: TimeInterval = 4   // tests wait less
+    private var fading: Task<Void, Never>?
+    private func fadePreference() {
+        fading?.cancel()
+        guard preference != nil else { return }
+        fading = Task {
+            var left = Self.preferenceTime
+            while left > 0 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                if !isWorking, !isPointerOnBar { left -= 0.1 }
+            }
+            preference = nil
+        }
+    }
+    /// A rule the app followed itself, and one that went to Claude with the request: whether it was followed is up to Claude.
+    static func used(_ rule: TeachRule) -> String { "✓ " + tr("Used your rule: \(rule.wish)") }
+    static func sent(_ rule: TeachRule) -> String { "✓ " + tr("Your rule went along: \(rule.wish)") }
 
     /// Shown for a moment where it otherwise says "Listening".
     @Published private(set) var notice: String?
@@ -107,7 +128,7 @@ final class Session: ObservableObject {
     /// The bar has to be there in full. Otherwise it is only a pill.
     var hasSomethingToShow: Bool {
         if case .error = phase { return visibleReply != nil }   // said once it has been read
-        return phase != .idle || micOn || startedEarly || notice != nil || heardText != nil || !input.isEmpty || visibleReply != nil
+        return phase != .idle || micOn || startedEarly || notice != nil || heardText != nil || !input.isEmpty || visibleReply != nil || preference != nil
     }
 
     // MARK: User actions
@@ -158,7 +179,7 @@ final class Session: ObservableObject {
             return
         }
         dismiss { _ in true }
-        reply = nil
+        (reply, preference) = (nil, nil)
         if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
         Performance.trace.emitEvent("Route")
@@ -182,6 +203,7 @@ final class Session: ObservableObject {
         }
         phase = .thinking
         Agent.shared.send(text, note: note)
+        if preference == nil, let rule = Agent.shared.supplied?.about { preference = Self.sent(rule) }
         Meanwhile.shared.begin(text, meant: isCalled ? .called : phone == nil && !isSpokenHere ? .typed : nil)
     }
 
@@ -193,7 +215,7 @@ final class Session: ObservableObject {
         (lastRequest, hasAskedMeanwhile) = (Date(), false)
         ComputerControl.shared.requestWasSent()
         dismiss { _ in true }
-        (reply, lastRoutine) = (nil, nil)
+        (reply, lastRoutine, preference) = (nil, nil, nil)
         phase = .acting("Starting your task")
         Agent.shared.send(task, note: note)
     }
@@ -336,7 +358,8 @@ final class Session: ObservableObject {
                     done.append(result)
                     if case .openURL = step, step != steps.last { await AppControl.waitUntil(1.5) { Browser.isFront } }
                 }
-                let isSpoken = steps.contains(where: \.isSpoken), brief = Teaching.Brief(rawValue: AppSettings.shared.briefReplies) ?? .full
+                let isSpoken = steps.contains(where: \.isSpoken), (brief, rule) = TeachRules.shared.brief(for: text)
+                if isSpoken, brief != .full, let rule, preference == nil { preference = Self.used(rule) }
                 finish(text, done.map(Language.of(text).own).joined(separator: " "), spoken: isSpoken && brief == .full)
                 if isSpoken, brief == .done, PhoneLink.shared.origin == nil { Speaker.shared.say(Language.of(text).own("Done.")) }
             } catch is CancellationError {
