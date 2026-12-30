@@ -83,3 +83,6 @@ nonisolated func sentByReturn(_ old: String, _ new: String) -> String? {
           word.isEmpty || !old.isEmpty && !word.contains(" ") else { return nil }
     return String(new.prefix(end) + rest)
 }
+
+func saved<T: Decodable>(_ key: String) -> T? { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+func save(_ value: some Encodable, as key: String) { UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: key) }

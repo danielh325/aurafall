@@ -47,7 +47,9 @@ struct HelpScreen: View {
         }
     }
 
-    private var license: String { Bundle.main.url(forResource: "LICENSE", withExtension: nil).flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "" }
+    private var license: String {
+        ["LICENSE", "SileroVAD.txt"].compactMap { Bundle.main.url(forResource: $0, withExtension: nil) }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n\n")
+    }
 }
 
 private struct DiaryList: View {

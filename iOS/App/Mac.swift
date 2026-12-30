@@ -160,6 +160,13 @@ final class Mac {
         try JSONDecoder().decode(Answer.self, from: await post("called", headers: ["X-Answers": "1"], within: 1.6)).status == "mac"
     }
 
+    /// Whether what was heard over the reply `id` are the words of somebody who may interrupt it. An older Mac can't tell. `isSure`: this iPhone knows how a reply sounds there.
+    func overheard(_ words: [Int16], over id: String, lang: Lang, isSure: Bool) async throws -> Bool {
+        struct Judged: Decodable { var theirs: Bool }
+        let headers = ["X-Speech": id, "X-Language": lang.rawValue, "X-Sure": isSure ? "1" : "0"]
+        return try JSONDecoder().decode(Judged.self, from: await post("overheard", words.withUnsafeBytes { Data($0) }, type: Self.pcm, headers: headers, within: 2.5)).theirs
+    }
+
     func acknowledge(_ id: UUID) async throws { _ = try await post("agent-alert/ack", json(["id": id.uuidString])) }
 
     func confirm(_ id: String, _ approve: Bool, within left: TimeInterval) async throws { _ = try await post("confirm", json(["id": id, "approve": approve]), within: left) }

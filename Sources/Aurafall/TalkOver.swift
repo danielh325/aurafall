@@ -1,9 +1,10 @@
 import AVFoundation
 
 /// Listens while Aurafall talks: takes the reply out of what the microphone hears and notices when somebody talks over it.
-final class TalkOver: @unchecked Sendable {
+/// The iPhone app is built with this file, EchoCanceller.swift and SpeechDetector.swift too. What else they need there is in iOS/App/Ear.swift.
+nonisolated final class TalkOver: @unchecked Sendable {
     /// 16 kHz sound and when it was played or heard.
-    struct Track {
+    nonisolated struct Track {
         private(set) var start: TimeInterval = 0, samples: [Float] = []
         /// `early` still fits the canceller. After a part that came late, the next ones seem to come too early.
         private static let inexact = 160, early = 3_200, gone = Int(Dictation.sampleRate)   // samples
@@ -62,7 +63,7 @@ final class TalkOver: @unchecked Sendable {
                 clean.append((next, detector.hearsVoice))
                 sound += next
                 sinceLook += 1
-                if sinceLook >= Self.again, clean.suffix(Self.latest).filter(\.isVoice).count >= Self.voiced { (sinceLook, isTalking, began) = (0, true, beginning()) }
+                if sinceLook >= Self.again, hasVoice { (sinceLook, isTalking, began) = (0, true, beginning()) }
             }
             played.forget(before: heard.start - 1)
             let old = max(0, clean.count - Self.kept)
@@ -71,6 +72,8 @@ final class TalkOver: @unchecked Sendable {
             return (sound, isTalking)
         }
     }
+
+    private var hasVoice: Bool { clean.suffix(Self.latest).filter(\.isVoice).count >= Self.voiced }
 
     private func beginning() -> Int {
         var first = clean.count, silence = 0
@@ -82,6 +85,13 @@ final class TalkOver: @unchecked Sendable {
 
     /// Everything since somebody began to talk, without the reply.
     func words() -> [Float] { lock.withLock { clean[began...].flatMap(\.sound) } }
+    /// Whether somebody is talking at this moment. If so, `words()` begin where they did.
+    func isStillTalking() -> Bool {
+        lock.withLock {
+            if hasVoice { began = beginning() }
+            return hasVoice
+        }
+    }
     /// What was heard since the reply was paused and its echo has gone, so nothing of it is left in there: for how long somebody spoke, and how long they have been quiet.
     func alone() -> (sound: [Float], voice: TimeInterval, quiet: TimeInterval) {
         lock.withLock {

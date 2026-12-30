@@ -3,7 +3,7 @@ import Accelerate
 /// Takes what Aurafall itself is saying out of what the microphone hears, so people can talk over it.
 /// It keeps learning how sound gets from the speakers to the microphone: for each frequency, and for each 16 ms that it may be late
 /// (a partitioned-block frequency-domain Kalman filter). Apple's own takes seconds to start and stops the microphone meanwhile.
-final class EchoCanceller {
+nonisolated final class EchoCanceller {
     static let block = 256   // samples at 16 kHz
     private static let latest = 24   // blocks: sound that arrives up to 0.38 s late still counts as the echo
     private static let memory: Float = 0.9995   // how much of what it learned it trusts a block later
@@ -76,7 +76,7 @@ final class EchoCanceller {
 
     // MARK: Frequencies
 
-    private struct Spectrum {   // without the lowest and the highest one, which hold no speech
+    nonisolated private struct Spectrum {   // without the lowest and the highest one, which hold no speech
         var re = [Float](repeating: 0, count: block), im = [Float](repeating: 0, count: block)
         var power: [Float] { vDSP.add(multiplication: (re, re), multiplication: (im, im)) }
         mutating func add(_ other: Spectrum) { (re, im) = (vDSP.add(re, other.re), vDSP.add(im, other.im)) }

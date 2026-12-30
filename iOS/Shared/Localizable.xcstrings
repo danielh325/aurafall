@@ -75,6 +75,8 @@
     "Stopped listening": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "停止聆听"}}}},
     "Recognized": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已识别"}}}},
     "Your Mac answered instead": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "由 Mac 回应"}}}},
+    "You talked over the reply": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "你打断了回复"}}}},
+    "Heard something over the reply, but went on": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "回复时听到声音，但继续说了"}}}},
     "Request to your Mac": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "发给 Mac 的请求"}}}},
     "Another app took the microphone": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "麦克风被其他 App 占用"}}}},
     "The microphone wasn’t available": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "麦克风无法使用"}}}},

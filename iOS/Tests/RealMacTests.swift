@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 @testable import Jarvis
 import Testing
@@ -41,7 +42,7 @@ struct RealMacTests {
         #expect(try await mac.say(poem, within: 60).status == "accepted")
         let reply = try await next()
         #expect(reply.text == "I wrote a short poem about the rain and put it in Notes.")
-        let recording = try await mac.speech(#require(reply.speech))
+        let speech = try #require(reply.speech), recording = try await mac.speech(speech)
         #expect(recording.starts(with: Data("RIFF".utf8)))
         #expect(recording.count > 50_000)
         try await Task.sleep(for: .seconds(2))
@@ -53,6 +54,17 @@ struct RealMacTests {
         var isWhole: Bool?
         for _ in 0 ..< 20 where isWhole == nil { isWhole = try? await mac.isWhole(id, at: sound.count) }   // a busy Mac may need longer than the app waits
         #expect(isWhole == true)
+
+        // What a microphone gets of a reply must not stop it, but what somebody says over it must. Most words only count once they are heard twice, so the app asks again.
+        func areTheirs(_ words: [Int16]) async -> [Bool] {
+            var looks: [Bool] = []
+            for _ in 0 ..< 20 where looks.count < 2 {   // a busy Mac may need longer than the app waits
+                if let judged = try? await mac.overheard(words, over: speech, lang: .en, isSure: true) { looks.append(judged) }
+            }
+            return looks
+        }
+        #expect(try await areTheirs(heard(recording)) == [false, false])
+        #expect(try await areTheirs(spoken()).last == true)
 
         // Spoken, and only done after a yes.
         #expect(try await ask(Request(spoken: spoken()))?.contains("Sam") == true)
@@ -87,6 +99,17 @@ struct RealMacTests {
     }
 
     /// What the microphone would deliver: a file of the Mac's own voice saying “Tell Sam I'm running late”.
+    /// The Mac's recording, as a microphone gets it.
+    private func heard(_ recording: Data) throws -> [Int16] {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try recording.write(to: file)
+        let sound = try AVAudioFile(forReading: file)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: sound.processingFormat, frameCapacity: AVAudioFrameCount(sound.length)))
+        try sound.read(into: buffer)
+        return Resampler().heard(buffer, AVAudioTime(hostTime: 0)).samples
+    }
+
     private func spoken() throws -> [Int16] {
         let file = try Data(contentsOf: URL(filePath: #require(environment["AURAFALL_SPEECH"])))
         let start = try #require(file.range(of: Data("data".utf8))).upperBound + 4
