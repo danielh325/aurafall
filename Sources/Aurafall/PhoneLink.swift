@@ -290,7 +290,7 @@ final class PhoneLink: ObservableObject {
         phones.noteUse(of: phone.id)
         switch r.path {
         case "/v1/say": return await say(r, by: phone.id)
-        case "/v1/called": return .json(["status": await isCalledToo() ? "mac" : "yes"])
+        case "/v1/called": return .json(["status": await answers(r)])
         case "/v1/voice", "/v1/voice/begin", "/v1/voice/sentence", "/v1/voice/learn": return await train(r, phone)
         case "/v1/audio":
             let named = isAuto(r) ? nil : language(of: r)
@@ -374,10 +374,19 @@ final class PhoneLink: ObservableObject {
         guard await canHear(), let heard = try? await words(samples, { [self] in await hear($0) }) else { return .error(503, "Your Mac is still getting ready to understand speech. Try again in a minute, or type.") }
         let text = heard.text ?? "", isCertain = r.headers["x-certain"] != nil
         // Bad recordings are misheard, so a phone that is certain is believed.
-        guard !Voice.isGoodbye(text), isCertain || Self.names.contains(where: { $0.isIn(text) }) else { return .json(["status": "noName"]) }
+        // One that only thinks it may have been the name asks often, and people also talk about it. So then somebody has to call it.
+        let isNamed = r.headers["x-nearly"] == "1" ? Self.names.contains { $0.rest(of: text) != nil } : isCertain || Self.names.contains { $0.isIn(text) }
+        guard !Voice.isGoodbye(text), isNamed else { return .json(["status": "noName"]) }
         guard heard.who != .someoneElse else { return .json(["status": "notYou"]) }
-        return .json(["status": await isCalledToo() ? "mac" : "yes"])
+        return .json(["status": await answers(r)])
     }
+    /// Who answers to the name. A phone since 3.4 does it itself and only says so; before, this Mac came first.
+    private func answers(_ r: HTTPRequest) async -> String {
+        guard r.headers["x-answers"] == "1" else { return await isCalledToo() ? "mac" : "yes" }
+        phoneAnswers()
+        return "yes"
+    }
+    var phoneAnswers: () -> Void = { Voice.shared.phoneAnswered() }   // tests replace it
     /// Phones only know one name, whatever the Mac's is.
     private static var names: [WakeName] { [WakeName(AppSettings.shared.wakeName), WakeName(WakeName.standard)] }
     var isCalledToo: () async -> Bool = { await Voice.shared.isCalledToo() }

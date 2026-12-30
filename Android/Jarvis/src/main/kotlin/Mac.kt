@@ -104,9 +104,14 @@ class Mac(private val route: Route, private val token: String? = null) {
         call("POST", "/v1/audio", "audio/x-jarvis-pcm", bytes, 1_500, headers = headers) { }
     }
 
-    suspend fun called(): Call = call("POST", "/v1/called", left = 1_600) {
+    /** Tells the Mac that this phone has heard its name and answers, so that the Mac doesn't. An older one decides itself. */
+    suspend fun called(): Call = call("POST", "/v1/called", left = 1_600, headers = mapOf("X-Answers" to "1")) {
         answer(it) { json -> if (json.getString("status") == "mac") Call.MAC else Call.PHONE }
     }
+
+    /** Whether [pcm] has "Hey Jarvis" in it, which this phone isn't sure of: `yes`, and then this phone answers, `noName` or `notYou`. */
+    suspend fun isName(pcm: ByteArray): String =
+        call("POST", "/v1/wake", WAV, wav(pcm), 2_000, headers = mapOf("X-Nearly" to "1", "X-Answers" to "1")) { answer(it) { json -> json.getString("status") } }
 
     // Reading aloud, so that the Mac knows the user's voice through this phone. See `PhoneTraining.swift`.
 

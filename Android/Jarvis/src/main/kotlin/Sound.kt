@@ -152,12 +152,15 @@ class Sound(private val context: Context) {
      * Listens on this phone until [word] is said, for hours if need be, on the phone's own microphone. Other apps keep the sound meanwhile.
      * [isForUs] then decides, while the recording goes on so that nothing is lost: false goes back to waiting.
      * Returns what was said in the same breath, or if they wait for an answer ([Said.goesOn] is false) only the name.
+     * Where [word] isn't sure, [isName] listens to the last seconds again, while this goes on listening.
      */
-    suspend fun waitForName(word: WakeWord, live: LiveAudio, onLevel: (Double) -> Unit, isForUs: suspend () -> Boolean): Said = withContext(listener) {
-        withMicrophone(null) { read ->
+    suspend fun waitForName(word: WakeWord, live: LiveAudio, onLevel: (Double) -> Unit, isName: suspend (ByteArray) -> Boolean, isForUs: suspend () -> Boolean): Said = withContext(listener) {
+        var asking: Deferred<Boolean>? = null
+        try { withMicrophone(null) { read ->
             word.reset()
             Log.i("Aurafall", "Waiting for the name")
-            val lately = Lately(NAME_MS * SAMPLE_RATE / 1000)
+            val lately = Lately((NAME_MS + ASKS_MS) * SAMPLE_RATE / 1000)
+            var askedAt = -ASK_STEPS
             val step = ShortArray(WakeWord.STEP)
             var steps = 0
             var ignoreUntil = 0
@@ -167,22 +170,42 @@ class Sound(private val context: Context) {
                 lately.add(step)
                 val phrase = word.hear(step)
                 if (phrase == Greeting.BYE) ignoreUntil = steps + 12
-                if (phrase != Greeting.HELLO || steps < ignoreUntil) continue
-                followName(read, word, lately, live, onLevel, isForUs)?.let { return@withMicrophone it }
+                val asked = asking
+                var since = 0   // steps that were heard after the name
+                if (phrase != Greeting.HELLO) {
+                    if (asked?.isCompleted == true) {
+                        asking = null
+                        if (!asked.await() || steps < ignoreUntil) continue
+                        since = steps - askedAt
+                    } else {
+                        if (word.takeMaybe() != null && asked == null && steps >= ignoreUntil && steps - askedAt >= ASK_STEPS) {
+                            val heard = lately.last(NAME_MS * SAMPLE_RATE / 1000)
+                            askedAt = steps
+                            asking = async(Dispatchers.Main) { isName(bytes(heard, heard.size)) }
+                        }
+                        continue
+                    }
+                } else if (steps < ignoreUntil) continue
+                asking?.cancel()
+                asking = null
+                followName(read, word, lately, since, live, onLevel, isForUs)?.let { return@withMicrophone it }
                 word.reset()
                 lately.clear()
             }
             @Suppress("UNREACHABLE_CODE") throw SoundBusy()
-        }
+        } } finally { asking?.cancel() }
     }
 
-    private suspend fun followName(read: Read, word: WakeWord, lately: Lately, live: LiveAudio,
+    /** [since]: so many steps in [lately] came after the name. They may have the beginning of a request in them. */
+    private suspend fun followName(read: Read, word: WakeWord, lately: Lately, since: Int, live: LiveAudio,
                                    onLevel: (Double) -> Unit, isForUs: suspend () -> Boolean): Said? = coroutineScope {
-        val volume = voiceLevel(lately.last())
+        val after = lately.last(since * WakeWord.STEP)
+        var replayed = 0
+        val volume = lately.last(NAME_MS * SAMPLE_RATE / 1000 + after.size).let { voiceLevel(it.copyOf(it.size - after.size)) }
         val answer = async(Dispatchers.Main) { isForUs() }
         // Keep a small overlap for a command that started before detection. A standalone
         // greeting only sends the coordination signal.
-        val overlap = lately.last(2 * WakeWord.STEP)
+        val overlap = lately.last(2 * WakeWord.STEP + after.size).let { it.copyOf(it.size - after.size) }
         val pcm = ByteArrayOutputStream().apply { write(bytes(overlap, overlap.size)) }
         var sent = false
         // The last consonant can outlast the detector. Keep those samples in the
@@ -197,10 +220,13 @@ class Sound(private val context: Context) {
             if (answer.isCompleted) {
                 if (!answer.await()) return@coroutineScope null
                 calledAt = volume
-                if (!end.heardSpeech && time >= WAITS_MS && end.quietMs >= 120) return@coroutineScope Said(byteArrayOf(), null, goesOn = false)
+                if (!end.heardSpeech && replayed + frame.size > after.size && time >= WAITS_MS && end.quietMs >= DRAWS_BREATH_MS) return@coroutineScope Said(byteArrayOf(), null, goesOn = false)
                 if (verdict == EndOfSpeech.Verdict.FINISHED) return@coroutineScope Said(pcm.toByteArray(), null, at = endedAt)
             }
-            if (!read.fill(frame)) throw SoundBusy()
+            if (replayed + frame.size <= after.size) {
+                after.copyInto(frame, 0, replayed, replayed + frame.size)
+                replayed += frame.size
+            } else if (!read.fill(frame)) throw SoundBusy()
             time += FRAME_MS
             if (verdict != EndOfSpeech.Verdict.LISTENING) continue   // they have finished, and only the answer is missing
             val chunk = bytes(frame, frame.size)
@@ -824,10 +850,15 @@ class Sound(private val context: Context) {
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID)
         /** As much from before the name was noticed goes with it; it takes about a second to say. */
         const val NAME_MS = 2_000
+        /** Sound kept while the Mac listens to a name that the phone isn't sure of, and so many steps of 80 ms between two questions. */
+        const val ASKS_MS = 2_600
+        const val ASK_STEPS = 38
         /** As long as it takes to say "bye … Jarvis" with a pause in it, and to notice it. */
         const val GREETING_MS = 2_600
         /** Whoever hasn't gone on this long after the name waits for a sign. */
         const val WAITS_MS = 300
+        /** Between the name and what they want people pause for a moment, and while the phone says "Hi" it doesn't hear them. The Mac waits as long. */
+        const val DRAWS_BREATH_MS = 500
         /** Loudspeakers and rooms go on sounding for a moment. */
         const val ECHO_MS = 90
         /** Kept from before a voice was noticed. */

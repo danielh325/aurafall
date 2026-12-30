@@ -40,7 +40,7 @@ The phone recognizes greetings locally. The Mac transcribes requests. The phone 
 
 Use the sound wave button to enable hands-free listening. The microphone stays on while the phone is locked. Calls suspend listening.
 
-- Say “Hi Jarvis” or “Hey Jarvis” to begin, also with a pause between the words. Anyone can wake the phone. The phone glows and sends an empty `POST /v1/called` to coordinate the greeting. If the Mac heard you too, it takes over. If coordination times out, the phone answers. Keep talking to skip the greeting.
+- Say “Hi Jarvis” or “Hey Jarvis” to begin, also with a pause between the words. Anyone can wake the phone. The phone glows, answers at once and tells the Mac with an empty `POST /v1/called` and `X-Answers: 1`, so the Mac stays quiet, or gives up the conversation it has just begun. If the phone isn't sure, it sends the last two seconds to `/v1/wake` with `X-Nearly: 1` and goes on listening meanwhile. An older Mac still comes first. Keep talking to skip the greeting.
 - The button and floating bar glow during a conversation and turn gray when inactive. A vibration confirms the Mac accepted the request. “Pending” covers thinking and working.
 - Say “Bye Jarvis” to end locally, or tap the button or bar. The conversation also ends after two quiet minutes when the Mac is idle. You can talk over a reply: see below.
 - The Mac applies its configured voice checks to requests. Unlock the phone before approving an action.

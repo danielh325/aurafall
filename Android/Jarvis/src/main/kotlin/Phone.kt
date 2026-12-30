@@ -641,16 +641,12 @@ class Phone(private val context: Context) {
     private suspend fun awaitName(word: WakeWord) = coroutineScope {
         update { copy(waitsForName = true) }
         LiveAudio(this, mac ?: return@coroutineScope, spokenCode).use { live ->
-            val said = sound.waitForName(word, live, ::hears) {
+            val said = sound.waitForName(word, live, ::hears, ::isName) {
                 if (!wakeUp()) return@waitForName false
                 update { copy(waitsForName = false, isListening = true) }
-                val answer = whoAnswers()
-                tally.heard(answer)
-                if (answer == Call.MAC) {
-                    fallAsleep()
-                    update { copy(waitsForName = true, isListening = false) }
-                }
-                state.value.isActive
+                answerToName()
+                tally.heard()
+                true
             }
             update { copy(isListening = false, level = 0.0) }
             lastTalk = SystemClock.elapsedRealtime()
@@ -674,17 +670,21 @@ class Phone(private val context: Context) {
         return now - lastTalk > QUIET_MS
     }
 
-    /** The name stays local. A missed coordination signal leaves this phone in charge. */
-    private suspend fun whoAnswers(): Call? {
+    /** This phone always answers to its name, at once. The Mac only hears about it, so that it stays quiet. An older one may answer itself, and then it has the conversation. */
+    private fun answerToName() {
         freshen()
-        return try {
-            withTimeoutOrNull(1_650) { mac?.called() }
-        } catch (_: IOException) {
-            null
-        } catch (e: Refused) {
-            if (e.status == 401) forget(context.words(R.string.removed))
-            null
+        scope.launch {
+            try {
+                if (mac?.called() == Call.MAC) { voice.cancelChildren(); leaveToMac() }
+            } catch (_: IOException) {
+            } catch (e: Refused) { if (e.status == 401) forget(context.words(R.string.removed)) }
         }
+    }
+
+    /** The Mac listens again to what this phone isn't sure of. Out of its reach it wasn't the name. */
+    private suspend fun isName(pcm: ByteArray): Boolean {
+        val status = try { withTimeoutOrNull(ASKS_MS) { mac?.isName(pcm) } } catch (_: IOException) { null } catch (_: Refused) { null }
+        return status == "yes"
     }
 
     /** What was said in the conversation, or null if that is over. */
@@ -698,7 +698,7 @@ class Phone(private val context: Context) {
             return
         }
         if (said.nameEnds != null) {
-            if (whoAnswers() == Call.MAC) return fallAsleep()
+            answerToName()
             if (!said.goesOn) return greet()
         }
         sendInLine(said, live)
@@ -1108,6 +1108,7 @@ class Phone(private val context: Context) {
         /** After this long without a word the conversation is over. */
         const val QUIET_MS = 120_000L
         const val BUSY_MS = 3_000L
+        const val ASKS_MS = 2_000L
         const val BY_ITSELF_LIMIT_MS = 20_000L
         const val LONG_MS = 3_000
         val WORKING = setOf("thinking", "acting")
@@ -1119,14 +1120,9 @@ class Phone(private val context: Context) {
 class Tally(private val prefs: SharedPreferences) {
     val time get() = prefs.getLong("time", 0)
     val calls get() = prefs.getInt("calls", 0)
-    val unanswered get() = prefs.getInt("unanswered", 0)
 
     fun listened(time: Long) = prefs.edit().putLong("time", this.time + time).apply()
-    fun heard(answer: Call?) {
-        val edit = prefs.edit().putInt("calls", calls + 1)
-        if (answer == null) edit.putInt("unanswered", unanswered + 1)
-        edit.apply()
-    }
+    fun heard() = prefs.edit().putInt("calls", calls + 1).apply()
     fun clear() = prefs.edit().remove("time").remove("calls").remove("mistakes").remove("unanswered").apply()
 }
 
