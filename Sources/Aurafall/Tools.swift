@@ -483,7 +483,7 @@ enum Tools {
             let shot = try? await screenshotResult("")
             return ToolResult(text: "Stopped at step \(run.log.count).\n\(log)\n\(shot?.text ?? "")", imageBase64: shot?.imageBase64, isError: true)
         }
-        if run.isDoubtful { return try await screenshotResult("\(log)\nThe user hasn't been told anything yet.") }
+        if run.isDoubtful { return try await stepsResult("\(log)\nThe user hasn't been told anything yet.") }
         let told = Agent.shared.tell(a["say"], steps: a["again"] as? Bool == true ? steps : nil), next = told.isEmpty && !Agent.shared.isChecking ? goOn : told
         let look = a["look"] as? Bool ?? !readingTools.contains(steps.last?["tool"] as? String ?? "")
         // A verified field edit already read the value back. Preserve explicit checks and
@@ -499,10 +499,16 @@ enum Tools {
         if !run.lastStepSettled || speed != .fast {
             try await Task.sleep(for: .seconds(speed.settleDelay))
         }
-        let result = try await screenshotResult(log + next + "\n", skipIfUnchanged: true)
+        let result = try await stepsResult(log + next + "\n", skipIfUnchanged: true)
         // Steps that left no trace on the screen may have missed, so then Claude does look.
         guard result.imageBase64 != nil, let finished = Agent.shared.finish() else { return result }
         return ToolResult(text: log + finished)
+    }
+
+    /// Steps that worked still count when there is no picture, as with the lid closed.
+    private static func stepsResult(_ log: String, skipIfUnchanged: Bool = false) async throws -> ToolResult {
+        do { return try await screenshotResult(log, skipIfUnchanged: skipIfUnchanged) }
+        catch let error as ToolError { return ToolResult(text: "\(log)\nThe steps ran, but there is no screenshot to show it: \(error.message)") }
     }
 
     // MARK: Waiting
@@ -599,6 +605,7 @@ enum Tools {
         PressWhenShown.looked()
         if let standIn {
             let look = await standIn("screenshot", [:])
+            if look.isError { throw ToolError.failed(look.text) }
             return ToolResult(text: prefix + " " + look.text, imageBase64: look.imageBase64)
         }
         // Listing the front window's elements while the capture runs saves Claude a separate ui_tree call.

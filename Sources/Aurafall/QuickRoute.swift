@@ -11,6 +11,7 @@ enum QuickRoute: Equatable {
     case otherWindow(app: String?)            // nil = the front app
     case window(AppControl.Arrangement, app: String?)   // nil = the front app
     case stayAwake(StayAwakeRequest)
+    case pressNamed(String)
 
     private static let sentientName = #"(?:os\s+)?senti(?:ent|ant|nel|nal)(?:\s+os)?"#
     private static let webEndings = "com|org|net|io|ai|dev|app|edu|gov|co|me|tv"
@@ -100,6 +101,12 @@ enum QuickRoute: Equatable {
     /// The request without the "hey, can you" and "please" around it.
     static func core(_ text: String) -> String {
         removing(trail, from: removing(lead, from: text))
+    }
+
+    /// What "click …" names. Not part of `chain`, as it takes a look at the window to know whether there is such a thing. "Now" stays, as in "Not now".
+    static func named(_ text: String) -> String? {
+        capture(#"^(?:click|press|hit|tap)(?:\s+on)?\s+(?:the\s+)?(\S.*?)(?:[\s,]+(?:please|for\s+me|thanks|thank\s+you))*[\s,.!?]*$"#, removing(lead, from: text))
+            .flatMap { (2...60).contains($0.count) ? $0 : nil }
     }
 
     private static func removing(_ pattern: String, from s: String) -> String {
@@ -398,6 +405,9 @@ enum QuickRoute: Equatable {
             return try await AppControl.arrange(try AppControl.find(app), arrangement)
         case .stayAwake(let request):
             return try request.carryOut()
+        case .pressNamed(let name):
+            try await PressByName.press(name)
+            return "Clicked."
         }
     }
 
@@ -427,7 +437,7 @@ enum QuickRoute: Equatable {
     var claudeCanRetry: Bool { switch self { case .askSentient, .stayAwake: false; default: true } }
 
     /// Scrolling and tabs show their own result; announcing each one would only slow down the next command.
-    var isSpoken: Bool { switch self { case .scroll, .press, .type, .clickHere, .otherWindow, .window: false; default: true } }
+    var isSpoken: Bool { switch self { case .scroll, .press, .type, .clickHere, .otherWindow, .window, .pressNamed: false; default: true } }
 
     var label: String {
         switch self {
@@ -437,7 +447,7 @@ enum QuickRoute: Equatable {
         case .scroll: "Scrolling"
         case .press: "Pressing keys"
         case .type: "Typing"
-        case .clickHere: "Clicking"
+        case .clickHere, .pressNamed: "Clicking"
         case .otherWindow: "Switching window"
         case .window: "Arranging windows"
         case .stayAwake(let request): request.kind == .off ? "Letting your Mac sleep" : "Keeping your Mac awake"

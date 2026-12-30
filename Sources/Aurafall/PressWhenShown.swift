@@ -220,7 +220,7 @@ enum PressWhenShown {
     }
 
     /// A control's title, description and placeholder are joined in its name; the text of mere words is their value.
-    private static func names(of thing: Thing) -> [String] {
+    static func names(of thing: Thing) -> [String] {
         let i = thing.info
         return ([i.name] + i.name.components(separatedBy: " — ") + (i.actionable ? [] : [i.value])).map(plain).filter { !$0.isEmpty }
     }
@@ -245,13 +245,13 @@ enum PressWhenShown {
 
     /// The instructions already tell Claude to ask first. This is a second net, since here it presses something it hasn't seen.
     static func isRisky(_ name: String) -> Bool { name.range(of: risky, options: .regularExpression) != nil }
-    private static let risky = #"\b(?:send|post|(?:un)?publish|share|submit|reply|comment|invite|call|pay|buy|purchase|order|check ?out|(?:un)?subscribe|donate|transfer|withdraw|upgrade|renew|delete|remove|erase|destroy|wipe|trash|bin|empty|discard|clear|reset|restore|revert|roll ?back|don't save|replace|overwrite|(?:un)?install|revoke|terminate|quit|leave|block|restart|shut ?down|log ?out|sign(?! ?in\b)|book|reserve|accept|agree|allow|authori[sz]e|grant|approve|trust|enable|disable|(?:de)?activate|turn off|cancel(?= \w)|merge|push|deploy)\b|\bformat (?:(?:this|the|your) )?(?:disk|drive|volume|card)|发送|发布|发表|提交|分享|评论|回复|邀请|支付|付款|购买|下单|订购|订阅|退订|转账|删除|移除|清空|清除|抹掉|废纸篓|丢弃|不保存|替换|覆盖|重置|恢复|还原|卸载|安装|退出|登出|注销|停用|禁用|允许|同意|接受|授权|批准|信任|合并|部署|보내기|전송|게시|공유|제출|초대|결제|구매|주문|구독|송금|삭제|제거|지우기|비우기|휴지통|저장 안|대치|덮어쓰기|초기화|복원|설치|종료|로그아웃|탈퇴|비활성화|허용|동의|수락|승인"#
+    private static let risky = #"\b(?:send|post|(?:un)?publish|share|submit|reply|comment|invite|call|pay|buy|purchase|order|check ?out|(?:un)?subscribe|donate|transfer|withdraw|upgrade|renew|delete|remove|erase|destroy|wipe|trash|bin|empty|discard|clear|reset|restore|revert|roll ?back|don't save|replace|overwrite|(?:un)?install|revoke|terminate|quit|leave|block|restart|shut ?down|log ?out|sign(?! ?in\b)|book|reserve|bid|bet|sell|trade|go live|start (?:\w+ )*trial|confirm(?= \w)|close (?:\w+ )?account|accept|agree|allow|authori[sz]e|grant|approve|trust|enable|disable|(?:de)?activate|turn off|cancel(?= \w)|merge|push|deploy)\b|\bformat (?:(?:this|the|your) )?(?:disk|drive|volume|card)|发送|发布|发表|提交|分享|评论|回复|邀请|支付|付款|购买|下单|订购|订阅|退订|转账|删除|移除|清空|清除|抹掉|废纸篓|丢弃|不保存|替换|覆盖|重置|恢复|还原|卸载|安装|退出|登出|注销|停用|禁用|允许|同意|接受|授权|批准|信任|合并|部署|보내기|전송|게시|공유|제출|초대|결제|구매|주문|구독|송금|삭제|제거|지우기|비우기|휴지통|저장 안|대치|덮어쓰기|초기화|복원|설치|종료|로그아웃|탈퇴|비활성화|허용|동의|수락|승인"#
 
     /// What "OK" does depends on the question it answers.
-    private static let vague: Set<String> = ["ok", "okay", "yes", "continue", "confirm", "proceed", "next", "done", "apply", "go", "start", "finish", "got it", "i understand", "format",
+    static let vague: Set<String> = ["ok", "okay", "yes", "continue", "confirm", "proceed", "next", "done", "apply", "go", "start", "finish", "got it", "i understand", "format",
                                              "好", "好的", "是", "确定", "确认", "继续", "下一步", "完成", "格式化", "확인", "예", "네", "계속", "다음", "완료", "포맷"]
 
-    private static func isGrave(around frame: CGRect, _ things: [Thing]) -> Bool {
+    static func isGrave(around frame: CGRect, _ things: [Thing]) -> Bool {
         things.filter { ($0.info.frame ?? .null).intersects(frame.insetBy(dx: -300, dy: -200)) }.contains { thing in
             let text = "\(thing.info.name) \(thing.info.value)".lowercased()
             let readings = thing.isRead ? [\[Character].first, \.last].map { way in String(text.map { lookalikes[$0]?[keyPath: way] ?? $0 }) } : []
@@ -278,10 +278,10 @@ extension PressWhenShown.Window {
         return Self(list: {
             guard let app = try current() else { return [] }
             guard Date() > pause else { return nil }
-            let found = try AXTree.find(app: app, maxNodes: 0, until: Date() + 0.15)
+            let found = try things(in: app)
             // Asking all the time would hold up both apps. Until then the picture shows all that can be pressed.
-            if found.isLate { pause = Date() + 1 }
-            return found.isLate ? nil : found.all.map { PressWhenShown.Thing(info: $0.info, id: $0.element, element: $0.element) }
+            if found == nil { pause = Date() + 1 }
+            return found
         }, words: {
             guard let app = try current(), let shot = try await ScreenCapture.shared.frontWindow(of: app) else { return nil }
             let image = shot.image, area = shot.area, data = image.dataProvider?.data
@@ -297,20 +297,27 @@ extension PressWhenShown.Window {
         }, seen: {
             let seen = AXTree.seen, list = seen?.isLate == false ? seen?.all.map { PressWhenShown.Thing(info: $0.info, id: $0.element) } : nil
             return PressWhenShown.Sight(list: list, words: await PressWhenShown.seenWords?.value ?? nil)
-        }, press: { thing in
-            let app = try current()
-            var point = thing.info.frame?.center
-            if let element = thing.element {
-                guard AX.visibleFrame(element, in: AX.surroundings(of: element)) != nil else { throw ToolError.failed("It is there but out of view. Scroll to it first.") }
-                point = try await AXTree.press(thing.info, element)
-            }
-            guard let point else { return }   // pressed without the mouse
-            guard let app, AppControl.owner(at: point) == app.processIdentifier else { throw ToolError.failed("Another window is in front of it. Take a look.") }
-            try await ComputerControl.shared.click(at: point)
-        })
+        }, press: { try await press($0, in: current()) })
     }
 
-    @MainActor private static var inFront: NSRunningApplication? {
+    /// All that the app says is in its window, or nil if that takes too long.
+    @MainActor static func things(in app: NSRunningApplication) throws -> [PressWhenShown.Thing]? {
+        let found = try AXTree.find(app: app, maxNodes: 0, until: Date() + 0.15)
+        return found.isLate ? nil : found.all.map { PressWhenShown.Thing(info: $0.info, id: $0.element, element: $0.element) }
+    }
+
+    @MainActor static func press(_ thing: PressWhenShown.Thing, in app: NSRunningApplication?) async throws {
+        var point = thing.info.frame?.center
+        if let element = thing.element {
+            guard AX.visibleFrame(element, in: AX.surroundings(of: element)) != nil else { throw ToolError.failed("It is there but out of view. Scroll to it first.") }
+            point = try await AXTree.press(thing.info, element)
+        }
+        guard let point else { return }   // pressed without the mouse
+        guard let app, AppControl.owner(at: point) == app.processIdentifier else { throw ToolError.failed("Another window is in front of it. Take a look.") }
+        try await ComputerControl.shared.click(at: point)
+    }
+
+    @MainActor static var inFront: NSRunningApplication? {
         NSWorkspace.shared.frontmostApplication.flatMap { $0.activationPolicy == .regular && $0.processIdentifier != getpid() ? $0 : nil }
     }
 }

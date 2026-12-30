@@ -363,8 +363,8 @@ extension SharedAgentTests {
     }
 
     @MainActor @Test func asksBeforeAnythingRisky() async throws {
-        for name in ["Send", "Buy now", "Place order", "Delete", "Don't Save", "Move to Trash", "Allow", "Post", "Pay $12", "Install", "Sign up", "Unsubscribe", "Move to Bin", "Empty Bin", "Disable", "Deactivate account", "Cancel subscription", "Revert", "Restore", "发送", "注销", "삭제", "탈퇴"] { #expect(PressWhenShown.isRisky(PressWhenShown.plain(name)), "\(name)") }
-        for name in ["Download", "Save", "Next", "Continue", "Open", "Cancel", "New Folder", "Sign in", "Signature", "Export…", "Settings", "Sender", "Posts", "Binary", "Leaves", "Callouts"] { #expect(!PressWhenShown.isRisky(PressWhenShown.plain(name)), "\(name)") }
+        for name in ["Send", "Buy now", "Place order", "Delete", "Don't Save", "Move to Trash", "Allow", "Post", "Pay $12", "Install", "Sign up", "Unsubscribe", "Move to Bin", "Empty Bin", "Disable", "Deactivate account", "Cancel subscription", "Revert", "Restore", "Sell", "Place Bid", "Go Live", "Start free trial", "Start my 7 day trial", "Confirm booking", "Close account", "Close my account", "发送", "注销", "삭제", "탈퇴"] { #expect(PressWhenShown.isRisky(PressWhenShown.plain(name)), "\(name)") }
+        for name in ["Download", "Save", "Next", "Continue", "Open", "Cancel", "New Folder", "Sign in", "Signature", "Export…", "Settings", "Sender", "Posts", "Binary", "Leaves", "Callouts", "Seller", "Better", "Trademarks", "Start", "Confirm", "Close", "Close tab", "Live"] { #expect(!PressWhenShown.isRisky(PressWhenShown.plain(name)), "\(name)") }
         let mail = PretendWindow { _ in [button("Send", 1)] }
         #expect(await mail.refusal("Send").contains("confirm_action") && mail.pressed.isEmpty)
         try await Tools.$isApproved.withValue(true) { try await mail.press("Send") }

@@ -294,14 +294,18 @@ final class Session: ObservableObject {
     }
 
     /// What to do at once for this text, or nil if it needs Claude (or answers a question Claude asked).
-    func quickRoutes(_ text: String) -> [QuickRoute]? {
+    /// `isSaying`: they may not be done yet.
+    func quickRoutes(_ text: String, isSaying: Bool = false) -> [QuickRoute]? {
         guard isFree, !ReactionLog.shared.knowsBetter(text) else { return nil }
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-        return QuickRoute.chain(text, inBrowser: Browser(rawValue: front) != nil, lastScroll: recentScroll, appNamed: AppControl.installedName)
+        if let known = QuickRoute.chain(text, inBrowser: Browser(rawValue: front) != nil, lastScroll: recentScroll, appNamed: AppControl.installedName) { return known }
+        // What they taught goes first, and whoever is at a phone may not see that window.
+        guard !phoneAsked, let name = QuickRoute.named(text), Routine.replay(text) == nil, PressByName.find(name, isSaying: isSaying) != nil else { return nil }
+        return [.pressNamed(name)]
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || (isFree && TaskShortcut.number(in: text) != nil) || quickRoutes(text) != nil || (isFree && Routine.replay(text)?.isWhole(text) == true && !ReactionLog.shared.knowsBetter(text)) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || (isFree && TaskShortcut.number(in: text) != nil) || quickRoutes(text, isSaying: true) != nil || (isFree && Routine.replay(text)?.isWhole(text) == true && !ReactionLog.shared.knowsBetter(text)) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {

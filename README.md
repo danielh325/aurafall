@@ -55,7 +55,7 @@ Move the mouse or type to take over. Say "stop" or press <kbd>Esc</kbd> <kbd>Esc
 - **Works from your phone,** in English or Chinese, with an [iPhone](iOS/README.md) and an [Android](Android/Jarvis/README.md) app.
 - **Runs coding agents side by side:** up to four Claude Code or Codex jobs.
 - **Shows you where to click,** with an arrow on your screen.
-- **Skips the AI for simple commands,** so "scroll down" or "open Cursor and Terminal" is instant.
+- **Skips the AI for simple commands,** so "scroll down", "click Save" or "open Cursor and Terminal" is instant.
 - **Hides password apps** such as 1Password and Bitwarden from its screenshots.
 
 ## Choose your AI
