@@ -59,6 +59,7 @@ enum PowerTools {
         tool("browser_forward", "Go forward in the active tab.", ["browser": browserArg]),
         tool("browser_reload", "Reload the active tab.", ["browser": browserArg]),
         tool("browser_read", "Read the active tab's title, URL and visible text (trimmed to ~8k chars).", ["browser": browserArg]),
+        tool("browser_form", "Read the current foreground page and ordered fields before filling them, including after navigation. No clicks."),
         tool("browser_fill", "Fill the current ordered controls once and verify. Only with a supplied browser form.", [
             "values": ["type": "array", "items": ["type": "string"]], "save": prop("boolean", "press Save draft only if explicitly requested"),
         ], required: ["values"]),
@@ -75,6 +76,7 @@ enum PowerTools {
     ]
 
     static func dispatch(_ name: String, _ a: [String: Any]) async throws -> ToolResult {
+        if name == "browser_form" { return try Agent.shared.inspectForm() }
         if name == "browser_fill" { return try await Agent.shared.fillForm(a) }
         if name.hasPrefix("browser_") { return try await browser(name, a) }
         let session = Session.shared

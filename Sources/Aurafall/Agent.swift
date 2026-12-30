@@ -27,8 +27,8 @@ final class Agent {
     always in the pixel space of the latest screenshot.
 
     How to work:
-    - Act immediately. The user's message usually comes with a screenshot of the screen as they asked; use it \
-    and don't call screenshot first unless it is missing. Take the fewest actions needed. \
+    - Act immediately. The user's message usually comes with a screenshot \
+    or structured text and controls. Use those directly. Ask for a screenshot only when you need visual information or coordinates. Take the fewest actions needed. \
     Action tools return a fresh screenshot and the front window's elements; use those instead of calling screenshot or ui_tree again.
     - Requests are often dictated: expect filler words, misheard names and half sentences. Take the most likely meaning from \
     the screen, the open windows and the last request, and act on it; ask only if a wrong guess would do harm. \
@@ -52,7 +52,8 @@ final class Agent {
     Escape interrupts it, /clear starts afresh. Its permission questions are the user's to answer: press return only if they said yes
       Slack: cmd+k, type_text the channel or person, press_keys return, type_text the message; then confirm_action with the step press_keys return
       write something: open_app, press_keys cmd+n, type_text with ALL the text including line breaks
-      fill a form: use browser_fill when given ordered controls. Otherwise click the first field, ONE type_text with a tab between all the entries, lists and dates too, then click the checkboxes
+      fill fields in any app: use ui_set_value for named editable fields, batching the steps. On websites use browser_fill with supplied controls, \
+    or end navigation with browser_form to get them. When unavailable click the first field, ONE type_text with a tab between all the entries, lists and dates too, then click the checkboxes
       gather facts: browser_navigate, browser_read, browser_navigate, browser_read (look:false; the text comes back)
       go on with what a step brings up, without looking, when the user names it or you know its words: click Export, press_when_shown "PDF", press_when_shown "Save"
       go through pages, however long each takes: click Next, press_when_shown "Next", press_when_shown "Next", press_when_shown "Finish"
@@ -155,11 +156,23 @@ final class Agent {
 
     private var browserForm: (Browser, BrowserForm)?
 
-    private func formContext(_ text: String) -> ToolResult? {
+    func inspectForm() throws -> ToolResult {
+        browserForm = nil
+        guard turnActive, let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+              let result = browserContext(request, front: front, inspect: true) else {
+            throw ToolError.failed("No single editable form available. Use ui_tree or a screenshot and ordinary controls.")
+        }
+        return result
+    }
+
+    private func browserContext(_ text: String, front: String?, inspect: Bool = false) -> ToolResult? {
         guard Self.sharesScreen, Tools.standIn == nil, !TaskScheduler.shared.isActing,
-              !ComputerControl.shared.humanIsActive, BrowserForm.requested(text),
-              let front = requestFront, let browser = Browser(rawValue: front),
-              let raw = try? BrowserControl.run(BrowserScript.runJS(browser, BrowserForm.capture(text)), browser: browser),
+              !ComputerControl.shared.humanIsActive, let front, let browser = Browser(rawValue: front) else { return nil }
+        if !inspect, TaskContext.readsPage(text),
+           let page = try? BrowserControl.run(BrowserScript.readPage(browser), browser: browser),
+           let result = TaskContext.page(page) { return result }
+        guard inspect || BrowserForm.requested(text),
+              let raw = try? BrowserControl.run(BrowserScript.runJS(browser, BrowserForm.capture(text, openTab: !inspect)), browser: browser),
               let form = try? JSONDecoder().decode(BrowserForm.self, from: Data(raw.utf8)) else { return nil }
         browserForm = (browser, form)
         return form.context
@@ -201,16 +214,16 @@ final class Agent {
         glance = nil
         let inChinese = early == nil ? PhoneLink.shared.language.noteForClaude : nil   // a head start is always from the Mac's microphone
         browserForm = nil
-        let form = look && early == nil && first.isEmpty && before == nil ? formContext(text) : nil
-        let screenTask: Task<ToolResult?, Never>? = !look || form != nil ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen() } : Task {
+        let context = look && early == nil && first.isEmpty ? browserContext(text, front: requestFront) : nil
+        let screenTask: Task<ToolResult?, Never>? = !look || context != nil ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen(text) } : Task {
             // Better a picture of the app Aurafall is opening than of the one being left, if it's there soon.
             if await before?.value != nil { Tools.lastImageHash = nil }
             await AppControl.waitUntil(Self.openingWait) { self.opening?.isOver != false }
-            return await Self.currentScreen()
+            return await Self.currentScreen(text)
         }
         Task {
             let captured = await screenTask?.value
-            let screen = form ?? captured
+            let screen = context ?? captured
             guard let target, id == turn else {   // stopped while capturing, so Claude never sees this image
                 Tools.lastImageHash = nil
                 return
@@ -599,11 +612,11 @@ final class Agent {
 
     static var sharesScreen = true   // tests turn this off
     /// What the user is looking at as they ask; sending it along saves Claude a round trip to look.
-    private static func currentScreen() async -> ToolResult? {
+    private static func currentScreen(_ request: String = "") async -> ToolResult? {
         guard sharesScreen else { return nil }
         if Tools.standIn != nil { return try? await Tools.screenshotResult("Current screen.") }
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
-        do { return try await Tools.screenshotResult("Current screen, frontmost app: \(front). \(AppControl.describe(AppControl.allWindows()))", skipIfUnchanged: true) } catch {
+        do { return try await Tools.screenshotResult("Current screen, frontmost app: \(front). \(AppControl.describe(AppControl.allWindows()))", skipIfUnchanged: true, request: request) } catch {
             NSLog("Aurafall: sending the request without a screenshot: \(error)")
             return nil
         }
