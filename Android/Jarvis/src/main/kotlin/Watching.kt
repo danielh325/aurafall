@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -120,6 +121,10 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
 
     // Without Tailscale it is a video; if that way fails, the pictures below take over.
     var isFilm by remember(round) { mutableStateOf(phone.films) }
+    var scrolled by remember { mutableStateOf<Int?>(null) }   // what the picture is the first to show
+    val wasFilm by rememberUpdatedState(isFilm)
+    DisposableEffect(Unit) { onDispose { phone.stoppedWatching(wasFilm) } }
+    LaunchedEffect(scrolled) { scrolled?.let { withFrameNanos { }; withFrameNanos { }; phone.sawScroll(it, isVideo = false) } }   // drawn in the first, seen by the second
     var film by remember(round) { mutableStateOf<Size?>(null) }
     var isFilmShown by remember(round) { mutableStateOf(false) }
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
@@ -129,7 +134,7 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
             try {
                 phone.watch().collect { new ->
                     new.picture?.let { file ->
-                        withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(file.file, 0, file.file.size) }?.let { picture = it }
+                        withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(file.file, 0, file.file.size) }?.let { picture = it; if (file.scroll != null) scrolled = file.scroll }
                     }
                     why = new.why
                     isOver = new.isOver
@@ -184,9 +189,10 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                 // A question that waits for a yes is always there, whatever is hidden.
                 val confirm = ui.state?.confirm
+                val step by phone.scrollSize.collectAsState()
                 if (confirm != null) Question(glass, confirm, ui.state.lang, phone)
-                else if (showsControls && hasPicture && !isOver) ScrollButtons(glass, isOn = ui.isConnected && ui.state?.isWorking != true, Modifier.align(Alignment.End).padding(end = 10.dp)) { pixels ->
-                    if (pixels == null) { trouble = busyText; troubles++ } else phone.scroll(pixels) { trouble = it; troubles++ }
+                else if (showsControls && hasPicture && !isOver) ScrollButtons(glass, isOn = ui.isConnected && ui.state?.isWorking != true, Modifier.align(Alignment.End).padding(end = 10.dp)) { way ->
+                    if (way == null) { trouble = busyText; troubles++ } else phone.scroll(way * step.scroll) { trouble = it; troubles++ }
                 }
                 if (showsControls || ui.isListening) Controls(glass, ui, phone, onTalk, Modifier.align(Alignment.End), trouble)
             }
@@ -221,9 +227,9 @@ private fun Controls(glass: Glass, ui: Ui, phone: Phone, onTalk: () -> Unit, mod
 
 /** Up and down for the Mac's active window, just above the button that talks. Dimmed while the Mac works: then a tap gives null, as what the Mac is about to click would move away. */
 @Composable
-private fun ScrollButtons(glass: Glass, isOn: Boolean, modifier: Modifier, onScroll: (Int?) -> Unit) = Column(modifier.alpha(if (isOn) 1f else 0.4f), Arrangement.spacedBy(8.dp)) {
-    RoundGlass(glass, 48, R.drawable.ic_up, stringResource(R.string.scroll_up), tint = 0.7f) { onScroll(if (isOn) -SCROLL else null) }
-    RoundGlass(glass, 48, R.drawable.ic_down, stringResource(R.string.scroll_down), tint = 0.7f) { onScroll(if (isOn) SCROLL else null) }
+private fun ScrollButtons(glass: Glass, isOn: Boolean, modifier: Modifier, onScroll: (way: Int?) -> Unit) = Column(modifier.alpha(if (isOn) 1f else 0.4f), Arrangement.spacedBy(8.dp)) {
+    RoundGlass(glass, 48, R.drawable.ic_up, stringResource(R.string.scroll_up), tint = 0.7f) { onScroll(if (isOn) -1 else null) }
+    RoundGlass(glass, 48, R.drawable.ic_down, stringResource(R.string.scroll_down), tint = 0.7f) { onScroll(if (isOn) 1 else null) }
 }
 
 /** What waits for a yes. Its buttons are solid, as they have to be read on anything. */
@@ -262,6 +268,8 @@ private fun Zoomable(size: Size, onTap: () -> Unit, content: @Composable (Modifi
     }
 }
 
+private class Scrolled { @Volatile var id: Int? = null }
+
 /** The Mac's screen as video, for as long as this is shown. [onChange] hears why there is no picture, null once there is one; [onEnd], that it doesn't come this way any more. */
 @Composable
 private fun Film(phone: Phone, modifier: Modifier, onSize: (Size) -> Unit, onEnd: () -> Unit, onChange: (Watched?) -> Unit) {
@@ -271,6 +279,7 @@ private fun Film(phone: Phone, modifier: Modifier, onSize: (Size) -> Unit, onEnd
     AndroidView({ context ->
         TextureView(context).apply {
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                private val scrolled = Scrolled()
                 private var scope = MainScope()
                 override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
                     scope = MainScope()
@@ -278,7 +287,7 @@ private fun Film(phone: Phone, modifier: Modifier, onSize: (Size) -> Unit, onEnd
                         val surface = Surface(texture)
                         val player = Player(surface) { w, h -> post { sized(Size(w.toFloat(), h.toFloat())) } }
                         var isOver = false
-                        try { phone.film(player) { isOver = it?.isOver == true; changed(it) } } finally {   // first the decoder lets go of the surface, then it can go
+                        try { phone.film(player, { scrolled.id = it }) { isOver = it?.isOver == true; changed(it) } } finally {   // first the decoder lets go of the surface, then it can go
                             player.close()
                             surface.release()
                             if (!isActive) texture.release()
@@ -291,7 +300,7 @@ private fun Film(phone: Phone, modifier: Modifier, onSize: (Size) -> Unit, onEnd
                     return false
                 }
                 override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) { }
-                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) { }
+                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) { scrolled.id?.let { scrolled.id = null; phone.sawScroll(it, isVideo = true) } }
             }
         }
     }, modifier)
@@ -316,5 +325,3 @@ private fun KeepPrivate(isOver: Boolean) {
 
 private const val UNTOUCHED_MS = 600_000L
 private const val NOTICE_MS = 7_000L
-/** What a tap moves the Mac's window by, in its pixels. */
-private const val SCROLL = 250

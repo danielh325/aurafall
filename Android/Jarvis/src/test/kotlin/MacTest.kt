@@ -271,7 +271,7 @@ class WatchTest {
         server.createContext("/v1/screen") { e ->
             seen += Triple(e.requestHeaders.getFirst("X-Live"), e.requestHeaders.getFirst("If-None-Match"), e.remoteAddress.port)
             when (seen.size) {
-                1, 3 -> { e.responseHeaders.add("ETag", "t${seen.size}"); e.sendResponseHeaders(200, 3); e.responseBody.write(byteArrayOf(1, 2, seen.size.toByte())) }
+                1, 3 -> { e.responseHeaders.add("ETag", "t${seen.size}"); if (seen.size == 3) e.responseHeaders.add("X-Scroll", "12"); e.sendResponseHeaders(200, 3); e.responseBody.write(byteArrayOf(1, 2, seen.size.toByte())) }
                 2 -> e.sendResponseHeaders(204, -1)
                 4 -> """{"error":"Somebody at your Mac ended this."}""".let { e.sendResponseHeaders(409, it.length.toLong()); e.responseBody.write(it.toByteArray()) }
                 else -> """{"error":"Your Mac is locked"}""".let { e.sendResponseHeaders(503, it.length.toLong()); e.responseBody.write(it.toByteArray()) }
@@ -283,7 +283,8 @@ class WatchTest {
         assertEquals("t1", first.tag)
         assertEquals(3, first.file.size)
         assertNull(mac.watch("view", first.tag))
-        assertEquals("t3", mac.watch("view", first.tag)!!.tag)
+        assertNull(first.scroll)
+        assertEquals("t3" to 12, mac.watch("view", first.tag)!!.let { it.tag to it.scroll })
         assertEquals("Somebody at your Mac ended this.", assertThrows(Refused::class.java) { runBlocking { mac.watch("view", "t3") } }.message)
         assertEquals("Your Mac is locked", assertThrows(NotReady::class.java) { runBlocking { mac.watch("view", "t3") } }.why)
         assertEquals(listOf(null, "t1", "t1", "t3", "t3"), seen.map { it.second })

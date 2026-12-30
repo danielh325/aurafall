@@ -317,7 +317,7 @@ final class PhoneLink: ObservableObject {
             return .done
         case "/v1/stop": Session.shared.submit("stop", from: phone.id); return .done
         case "/v1/screen": return if let view = r.headers["x-live"] { await watch(view, r, on: connection, phone) } else { await screen(for: phone.id) }
-        case "/v1/screen/video": return await film(r.headers["x-live"] ?? "", on: connection, phone)
+        case "/v1/screen/video": return await film(r.headers["x-live"] ?? "", on: connection, phone, showsScrolls: r.headers["x-scrolls"] == "1")
         case "/v1/scroll": return await scroll(r, phone)
         case "/v1/unpair":
             connection.phone = nil   // so that this answer still gets through
@@ -674,7 +674,7 @@ final class PhoneLink: ObservableObject {
             let outcome = try await ScreenWatch.shared.next(after: r.headers["if-none-match"], view: view, phone: phone.id, name: phone.name) { isGone }
             guard phones.contains(phone.id) else { return .error(401, "This phone isn't paired with this Mac any more.") }
             return switch outcome {
-            case .picture(let new): PhoneAnswer(type: "image/jpeg", body: new.jpeg, headers: ["ETag": new.tag])
+            case .picture(let new): PhoneAnswer(type: "image/jpeg", body: new.jpeg, headers: ["ETag": new.tag].merging(ScreenWatch.shared.marks(of: view).shown(by: new.taken).map { ["X-Scroll": "\($0)"] } ?? [:]) { $1 })
             case .unchanged: .done
             case .ended: .error(409, "Somebody at your Mac ended this.")
             }
@@ -682,13 +682,13 @@ final class PhoneLink: ObservableObject {
     }
 
     /// The screen as video, see `ScreenVideo`. The phone answers while it goes on, which only works over `DirectLink`.
-    private func film(_ view: String, on connection: PhoneConnection, _ phone: PairedPhone) async -> PhoneAnswer? {
+    private func film(_ view: String, on connection: PhoneConnection, _ phone: PairedPhone, showsScrolls: Bool) async -> PhoneAnswer? {
         guard UUID(uuidString: view) != nil else { return .error(400, "The request has no number.") }
         guard !Voice.isScreenLocked() else { return .error(503, "Your Mac is locked") }
         guard ScreenWatch.shared.mayStay(view, phone.id, phone.name) else { return .error(409, "Somebody at your Mac ended this.") }
         let source = ScreenWatch.shared.source(), own = phones.language(of: phone.id)
         do { try await source.check() } catch { return Self.noPicture(error) }
-        let video = ScreenVideo(source, noPicture: own.own("Your Mac couldn't take a picture of its screen. It may be locked or asleep."), send: { await connection.send($0, isAnswer: true) }, receive: { await connection.receive() })
+        let video = ScreenVideo(source, noPicture: own.own("Your Mac couldn't take a picture of its screen. It may be locked or asleep."), marks: showsScrolls ? ScreenWatch.shared.marks(of: view) : nil, send: { await connection.send($0, isAnswer: true) }, receive: { await connection.receive() })
         await connection.converse("application/octet-stream", linger: server.deadlines.linger) {
             await video.run { @MainActor [phones] in
                 if Voice.isScreenLocked() { return own.own("Your Mac is locked") }
@@ -702,7 +702,7 @@ final class PhoneLink: ObservableObject {
 
     /// Scrolls the active window for somebody who watches it: at once, without the AI. Never while a request is worked on, as what it is about to click would move away.
     private func scroll(_ r: HTTPRequest, _ phone: PairedPhone) async -> PhoneAnswer {
-        guard let view = r.headers["x-live"], UUID(uuidString: view) != nil, let json = Self.object(r.body), (json["id"] as? Int).flatMap(UInt32.init(exactly:)) != nil,
+        guard let view = r.headers["x-live"], UUID(uuidString: view) != nil, let json = Self.object(r.body), let id = (json["id"] as? Int).flatMap(UInt32.init(exactly:)),
               let pixels = json["by"] as? Int, (-Self.furthestScroll...Self.furthestScroll).contains(pixels), pixels != 0 else { return .error(400, "That request isn't complete.") }
         guard !Voice.isScreenLocked() else { return .error(503, "Your Mac is locked") }
         guard !ScreenWatch.shared.hasEnded(view) else { return .error(409, "Somebody at your Mac ended this.") }
@@ -711,7 +711,7 @@ final class PhoneLink: ObservableObject {
         do { try await scrollScreen(pixels) } catch ToolError.permission { return .error(503, "Aurafall isn't allowed to scroll yet. On your Mac, turn on Accessibility for it in System Settings.") } catch {
             return .error(409, "There is no window to scroll on your Mac.")
         }
-        ScreenWatch.shared.scrolled()
+        ScreenWatch.shared.scrolled(id, in: view)
         let way = phone.device.flatMap(direct.way(of:))
         return .json(["way": way == .direct ? "direct" : way == .relay ? "relay" : "tailscale"])
     }

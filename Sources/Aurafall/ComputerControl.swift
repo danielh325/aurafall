@@ -148,24 +148,20 @@ final class ComputerControl {
         post(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(-pixels), wheel2: 0, wheel3: 0))
     }
 
-    /// For somebody who watches from a phone: they can't see what the pointer happens to rest on, so unless that is well inside the active window, its middle is scrolled. Without
-    /// a glide, as they wait to see it.
+    /// For somebody who watches from a phone: they can't see what the pointer happens to rest on, so it goes to the main part of the active window. Without a glide, as they
+    /// wait to see it.
     func scrollWatched(_ pixels: Int) async throws {
         let startGeneration = generation
         try AX.ensureTrusted()
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        guard let frame = AppControl.allWindows().first(where: { $0.pid == front && $0.onScreen })?.frame else { throw ToolError.failed("No window to scroll") }
-        let target = Self.scrollTarget(in: frame, pointer: cursor)
+        guard let front, let frame = AppControl.allWindows().first(where: { $0.pid == front && $0.onScreen })?.frame else { throw ToolError.failed("No window to scroll") }
+        let target = ScrollPlace.target(in: frame, areas: ScrollPlace.areas(of: front, in: frame), pointer: cursor)
         await BarController.shared.stepAside(from: CGRect(x: target.x - 1, y: target.y - 1, width: 2, height: 2))
         try check(startGeneration)
         if target != cursor { post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left)) }
         let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(clamping: 0 &- pixels), wheel2: 0, wheel3: 0)
         wheel?.location = target
         post(wheel)
-    }
-
-    nonisolated static func scrollTarget(in frame: CGRect, pointer: CGPoint) -> CGPoint {
-        frame.insetBy(dx: frame.width * 0.25, dy: frame.height * 0.15).contains(pointer) ? pointer : CGPoint(x: frame.midX, y: frame.midY)
     }
 
     private var pointerIsOverBar: Bool {

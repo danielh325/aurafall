@@ -22,6 +22,8 @@ final class ScreenWatch: ObservableObject {
     /// Views that were ended here. The phone has to open a new one to go on.
     private var ended: Set<String> = []
     private var latest: (picture: Picture, at: Date)?
+    /// Each view's scrolls.
+    private var marks: [String: ScrollMarks] = [:]
     private var lastScroll = ContinuousClock.now - .seconds(60)
     /// Seconds between two pictures just after a scroll, for so long.
     private static let hurry = 0.12, hurries = Duration.seconds(1)
@@ -85,8 +87,18 @@ final class ScreenWatch: ObservableObject {
 
     /// Whether somebody at the Mac ended this view.
     func hasEnded(_ view: String) -> Bool { ended.contains(view) }
+    func marks(of view: String) -> ScrollMarks {
+        if let known = marks[view] { return known }
+        if marks.count > 20 { marks = marks.filter { watching[$0.key] != nil } }
+        let new = ScrollMarks()
+        marks[view] = new
+        return new
+    }
     /// A phone has just scrolled. Whoever gets pictures gets the next one at once, and none from before.
-    func scrolled() { lastScroll = .now }
+    func scrolled(_ id: UInt32, in view: String) {
+        lastScroll = .now
+        marks(of: view).add(id, at: lastScroll)
+    }
 
     /// Where a video comes from. Tests replace it.
     var source: () -> any VideoSource = { ScreenSource() }
@@ -113,7 +125,7 @@ final class ScreenWatch: ObservableObject {
     private func leave() {
         taking?.cancel()
         taking = nil
-        (watcher, latest, leaving) = (nil, nil, nil)
+        (watcher, latest, leaving, marks) = (nil, nil, nil, [:])
         if let awake { ProcessInfo.processInfo.endActivity(awake) }
         awake = nil
         sign?.orderOut(nil)

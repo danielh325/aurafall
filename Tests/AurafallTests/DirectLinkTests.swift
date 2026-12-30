@@ -61,7 +61,7 @@ final class PretendScreen: VideoSource, @unchecked Sendable {
 /// Reads a live view as the Android app does.
 @MainActor private final class Viewer {
     struct Picture { let number: UInt32, width: Int, height: Int, isNew: Bool, video: Data }
-    enum Event { case picture(Picture), quiet, over(String) }
+    enum Event { case picture(Picture), quiet, over(String), scroll(Int, picture: Int) }
     private let stream: BiStream
     init(_ stream: BiStream) { self.stream = stream }
     private func read(_ count: Int) async throws -> Data { try await stream.recv().readExact(size: UInt32(count)) }
@@ -79,6 +79,7 @@ final class PretendScreen: VideoSource, @unchecked Sendable {
             let isNew = try await self.number(1) == 1, video = try await read(size)
             for kind in [UInt8(1), 2] { try await stream.send().writeAll(buf: Data([kind]) + withUnsafeBytes(of: number.bigEndian) { Data($0) }) }
             return .picture(Picture(number: number, width: width, height: height, isNew: isNew, video: video))
+        case 3: return .scroll(try await number(4), picture: try await number(4))
         case 0: return .over(String(decoding: try await read(try await number(4)), as: UTF8.self))
         default: return .quiet
         }
@@ -121,6 +122,34 @@ extension SharedAgentTests {
         #expect(other.width == 800 && other.height == 500 && other.video.starts(with: whole))
         // Words still get through meanwhile.
         #expect(await phone.ask(scene.bytes("GET", "/v1/state", token))?.status == 200)
+
+        // A phone that measures is told which picture is the first to show its scroll; other phones aren't.
+        let scrollScreen = link.scrollScreen, measured = UUID().uuidString
+        defer { link.scrollScreen = scrollScreen }
+        screen = PretendScreen()
+        link.scrollScreen = { [screen] _ in Task { try? await Task.sleep(for: .milliseconds(50)); screen.draw(5) } }
+        watch.source = { [screen] in screen }
+        let stream = try await phone.stream()
+        try await stream.send().writeAll(buf: scene.bytes("GET", "/v1/screen/video", token, ["X-Live": measured, "X-Scrolls": "1"]))
+        let measuring = Viewer(stream)
+        #expect(try await measuring.head().hasPrefix("HTTP/1.1 200"))
+        _ = try await measuring.nextNew()
+        let tapped = await phone.ask(scene.bytes("POST", "/v1/scroll", token, ["X-Live": measured], Data(#"{"id":41,"by":600}"#.utf8)))
+        #expect(tapped?.status == 200 && ["direct", "relay"].contains(tapped?.json["way"] as? String))
+        var mark: (scroll: Int, picture: Int)?, shown: Viewer.Picture?
+        while shown == nil {
+            switch try await measuring.next() {
+            case .scroll(let id, let picture): mark = (id, picture)
+            case .picture(let new) where new.isNew: shown = new
+            case .over(let why): Issue.record("\(why)"); shown = first
+            default: break
+            }
+        }
+        #expect(mark?.scroll == 41 && mark?.picture == shown.map { Int($0.number) })
+        viewer = try await look(screen)
+        _ = try await viewer.nextNew()
+        _ = await phone.ask(scene.bytes("POST", "/v1/scroll", token, ["X-Live": measured], Data(#"{"id":42,"by":600}"#.utf8)))
+        while true { let event = try await viewer.next(); if case .scroll = event { Issue.record("Not asked for"); break }; if case .picture(let new) = event, new.isNew { break } }
 
         // The Stop button here ends it, and that view can't be opened again.
         let view = UUID().uuidString

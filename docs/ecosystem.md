@@ -51,8 +51,8 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 | `POST /v1/confirm` | `{"id", "approve"}` | 204; 409 if it is no longer waiting |
 | `POST /v1/stop` | | 204 |
 | `GET /v1/screen` | | the screen now, `image/jpeg`, password apps hidden |
-| `GET /v1/screen` with `X-Live: <uuid>` and `If-None-Match: <ETag>` | | for following the screen: the next picture that differs, with its `ETag`; 204 if nothing changes for 10 s, then ask again; 409 if somebody at the Mac ended it. The UUID stays the same until the phone closes the view |
-| `GET /v1/screen/video` with `X-Live: <uuid>` | then 5 bytes for each picture | the screen as video, HEVC, as described in `ScreenVideo.swift`. Only over a direct link, as the phone answers while it goes on; the same refusals as above |
+| `GET /v1/screen` with `X-Live: <uuid>` and `If-None-Match: <ETag>` | | for following the screen: the next picture that differs, with its `ETag`; 204 if nothing changes for 10 s, then ask again; 409 if somebody at the Mac ended it. The UUID stays the same until the phone closes the view. `X-Scroll: <id>` marks the first picture that shows a scroll |
+| `GET /v1/screen/video` with `X-Live: <uuid>` | then 5 bytes for each picture | the screen as video, HEVC, as described in `ScreenVideo.swift`. Only over a direct link, as the phone answers while it goes on; the same refusals as above. With `X-Scrolls: 1` it also says which picture is the first to show a scroll |
 | `POST /v1/scroll` with `X-Live: <the view>` | `{"id": 7, "by": 250}`: the phone's own number for it, and pixels, down if positive, up to 2000 | `{"way"}`: `direct`, `relay` or `tailscale`. Scrolls the Mac's active window at once, without the AI. 409 while the Mac works on a request or waits for a yes, while somebody uses it, or once the view was ended there; 503 while it is locked. Never send it twice. 404 from an older Mac |
 | `POST /v1/unpair` | | 204, forgets this phone |
 

@@ -106,7 +106,7 @@ There are two ways to connect them, and both can be on at once.
 1. In Aurafall, open **Settings › Phone**, switch on **Use Aurafall from my phone** and then **Connect without Tailscale**.
 2. Click **Show a code**, and in the app on your phone tap **Scan the code**.
 
-The two find each other with [iroh](https://www.iroh.computer), and everything between them is encrypted. Where they can't reach each other directly, one of iroh's free relays passes it on. It can't read any of it, but sees addresses, times and amounts. These relays are meant for hobby use and come without a guarantee. The live screen is a video this way. On Android, its two arrows scroll the Mac's active window, except while the Mac works on a request. In the app's menu, **Stay connected** keeps the connection while you use other apps, so that alerts come at once; it needs a little more battery.
+The two find each other with [iroh](https://www.iroh.computer), and everything between them is encrypted. Where they can't reach each other directly, one of iroh's free relays passes it on. It can't read any of it, but sees addresses, times and amounts. These relays are meant for hobby use and come without a guarantee. The live screen is a video this way. On Android, its two arrows scroll the Mac's active window, except while the Mac works on a request. How far is up to you, under **⋮ › Live screen**. In the app's menu, **Stay connected** keeps the connection while you use other apps, so that alerts come at once; it needs a little more battery.
 
 **Through [Tailscale](https://tailscale.com)**, a private network of your own devices that is free for personal use. This works with every phone, also with the web app and on iPhone. Nothing is opened to the internet:
 
