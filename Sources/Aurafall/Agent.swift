@@ -152,7 +152,11 @@ final class Agent {
         Self.record("User: \(text)")
     }
 
+    /// For tests: what goes along with a request.
+    var onNote: ((String?) -> Void)?
+
     private func deliver(_ text: String, _ note: String?, _ length: ReplyLength.Choice?) {
+        onNote?(note)
         dropCheck()
         turnStart = Date()
         requestFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier

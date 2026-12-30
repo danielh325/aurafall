@@ -221,4 +221,5 @@
     <string name="lessons_text">屏幕会提示说什么、怎么说。请像平时一样拿着手机，或把它放在平时的位置。每句说一遍，然后等下一句。\n\n录音只留在这部手机上，学完立即删除。</string>
     <string name="lessons_title">让手机熟悉“Hey Jarvis”</string>
     <string name="lessons_why">如果它常常没听到你，请把“Hey Jarvis”、“Hi Jarvis”和“Bye Jarvis”一共说 20 遍，大约两分钟。</string>
+    <string name="earlier_unsent">上一个请求没有送到 Mac。你可以再发送一次。</string>
 </resources>

@@ -228,4 +228,5 @@
     <string name="lessons_text">You\'ll see what to say and how. Hold the phone as you usually do, or put it where it usually lies. Say each phrase once, then wait for the next.\n\nThe recordings stay on this phone and are deleted as soon as it has learned from them.</string>
     <string name="lessons_title">Teach this phone “Hey Jarvis”</string>
     <string name="lessons_why">If it often misses you, say “Hey Jarvis”, “Hi Jarvis” and “Bye Jarvis”, 20 times in all. That takes about two minutes.</string>
+    <string name="earlier_unsent">Your request before this one didn\'t reach your Mac. You can send it again.</string>
 </resources>
