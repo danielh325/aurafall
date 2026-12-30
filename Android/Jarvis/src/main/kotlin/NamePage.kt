@@ -100,7 +100,7 @@ fun NamePage(ui: Ui, phone: Phone, returns: Int, onName: (Boolean) -> Unit, onBa
                 Topic(stringResource(R.string.tally_title))
                 val tally = phone.tally
                 val minutes = remember(returns, ui.waitsForName) { tally.time / 60_000 }
-                Body(stringResource(R.string.tally_text, minutes / 60, minutes % 60, tally.calls, tally.unanswered))
+                Body(stringResource(R.string.tally_text, minutes / 60, minutes % 60, tally.calls))
             }
         }
     }

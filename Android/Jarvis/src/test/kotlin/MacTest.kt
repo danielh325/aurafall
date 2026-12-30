@@ -46,6 +46,7 @@ class MacTest {
         }
         assertEquals(Call.MAC, mac.called())
         assertEquals("0", requests.single().requestHeaders.getFirst("Content-Length"))
+        assertEquals("1", requests.single().requestHeaders.getFirst("X-Answers"))
         val live = LiveAudio(this, mac, Request.AUTO)
         val end = EndOfSpeech(20.0, warmUp = 0)
         val frame = ByteArray(FRAME_SAMPLES * 2)
@@ -97,6 +98,14 @@ class MacTest {
         assertEquals("Bearer secret", headers.getFirst("Authorization"))
         assertEquals("1", headers.getFirst("X-Aurafall"))
         assertNull(headers.getFirst("Origin"))
+    }
+
+    @Test fun `lets the Mac listen again to what may have been the name`() = runBlocking {
+        serve { it.answer(200, """{"status":"yes"}""") }
+        assertEquals("yes", mac.isName(ByteArray(64_000)))
+        val asked = requests.single()
+        assertEquals("/v1/wake", asked.requestURI.path)
+        assertEquals(listOf("1", "1", "audio/wav", "64044"), listOf("X-Nearly", "X-Answers", "Content-Type", "Content-Length").map { asked.requestHeaders.getFirst(it) })
     }
 
     @Test fun `asks whose words it hears over a reply`() = runBlocking {

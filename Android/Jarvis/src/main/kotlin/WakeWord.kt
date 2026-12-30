@@ -83,6 +83,9 @@ class WakeWord private constructor(private val env: OrtEnvironment, private val 
         return found
     }
 
+    /** Once: what it doesn't take for a greeting by itself, and how sure it was. */
+    fun takeMaybe(): Pair<Greeting, Float>? = greetings.takeMaybe()
+
     /** What a recording of somebody saying [kind] teaches: the moments right after it, and as a counterexample those when only its first word was said. */
     fun learn(sound: ShortArray, kind: Greeting): List<Example> {
         reset()

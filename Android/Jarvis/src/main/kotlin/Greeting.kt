@@ -42,12 +42,22 @@ class GreetingModel(first: ByteArray, second: ByteArray, own: FloatArray? = null
     private var goodbyes = 0
     private var firstHellos = 0
     private var firstGoodbyes = 0
+    private var best: Pair<Greeting, Float>? = null
+    private var isFound = false
+    /** Looks since it came closest. */
+    private var sinceBest = 0
+
+    /** Once: something that it isn't sure of, when a moment later it still isn't and won't be any more. The Mac can listen to it again. */
+    fun takeMaybe(): Pair<Greeting, Float>? = best?.takeIf { !isFound && it.second >= NEARLY && sinceBest >= SETTLED }?.also { best = null }
 
     fun reset() {
         hellos = 0
         goodbyes = 0
         firstHellos = 0
         firstGoodbyes = 0
+        best = null
+        isFound = false
+        sinceBest = 0
     }
 
     fun hidden(features: FloatArray): FloatArray = second.hidden(features)
@@ -58,6 +68,8 @@ class GreetingModel(first: ByteArray, second: ByteArray, own: FloatArray? = null
         val (_, firstHi, firstBye) = scores
         OwnVoice.score(used, second.hidden(features, hidden), scores)
         val (_, hi, bye) = scores
+        sinceBest++
+        if (maxOf(hi, bye) > (best?.second ?: 0f)) { sinceBest = 0; best = if (hi > bye) Greeting.HELLO to hi else Greeting.BYE to bye }
         // Two looks in a row, 80 ms apart: a single one is often a slip.
         hellos = if (hi > SURE_HELLO) hellos + 1 else 0
         goodbyes = if (bye > SURE_BYE) goodbyes + 1 else 0
@@ -66,7 +78,9 @@ class GreetingModel(first: ByteArray, second: ByteArray, own: FloatArray? = null
         // Needs support from the name, or a sustained, very clear phrase, which also counts when it misses the first vowel.
         val isFirstBye = firstGoodbyes >= 2 && (name > 0.05f || firstGoodbyes >= 4 && firstBye > 0.9995f) && bye >= hi
         val isFirstHello = firstHellos >= 2 && (name > 0.1f || firstHellos >= 4 && firstHi > 0.9995f) && hi >= bye
-        return if (goodbyes >= IN_A_ROW || isFirstBye) Greeting.BYE else if (hellos >= IN_A_ROW || isFirstHello) Greeting.HELLO else null
+        val found = if (goodbyes >= IN_A_ROW || isFirstBye) Greeting.BYE else if (hellos >= IN_A_ROW || isFirstHello) Greeting.HELLO else return null
+        isFound = true
+        return found
     }
 
     companion object {
@@ -75,5 +89,8 @@ class GreetingModel(first: ByteArray, second: ByteArray, own: FloatArray? = null
         const val SURE_HELLO = 0.95f
         const val SURE_BYE = 0.85f
         const val IN_A_ROW = 2
+        private const val NEARLY = 0.4f
+        /** A third of a second: the name ends in the look that is the surest, and nobody should have to wait for long. */
+        private const val SETTLED = 4
     }
 }

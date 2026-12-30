@@ -441,6 +441,17 @@ final class Voice {
     }
     func heardItsName(at time: Date = Date()) { calledAt = time }
 
+    /// A phone has heard its name and answers, which it always does before this Mac: whoever talks to a phone wants it there, also right next to the Mac.
+    /// So nothing is answered here for the next moments, and if this Mac was quicker it gives the conversation up. What it is working on goes on.
+    func phoneAnswered() {
+        phoneAnswers = Date() + Self.sameCall
+        greeting?.cancel()
+        Speaker.shared.takeBackHi()
+        guard Session.shared.micOn, !Self.isScreenLocked() else { return }
+        stop()
+        if Session.shared.isFree { BarController.shared.hide() }
+    }
+
     /// Shows the bar and listens. `rest` is what was already said after the name; the recording goes on, so nothing is lost.
     /// `isTheirs`: somebody who counts said it, so it may be shown.
     private func wake(saying rest: String, isTheirs: Bool = false) async {
