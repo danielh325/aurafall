@@ -29,6 +29,12 @@ final class PhoneAudio {
         for phone in Array(recordings.keys) { discard(phone) }
     }
 
+    /// What was said up to a pause, if nothing has been said since.
+    func preview(of phone: UUID, id: UUID, at offset: Int) -> Preview? {
+        guard let one = recordings[phone], one.id == id, one.bytes.count == offset else { return nil }
+        return one.preview
+    }
+
     func append(_ request: HTTPRequest, from phone: UUID, language: Language?,
                 transcribe: @escaping ([Float]) async throws -> String?) -> PhoneAnswer {
         guard let id = request.headers["x-request-id"].flatMap(UUID.init),

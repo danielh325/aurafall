@@ -55,6 +55,8 @@ class Sound(private val context: Context) {
 
     private val audio = context.getSystemService(AudioManager::class.java)
     @Volatile private var isFinished = false
+    /** Somebody is saying something without the button right now. */
+    @Volatile var isMidSentence = false; private set
     /** While the button is held, only letting go ends the recording, not a pause to think. */
     @Volatile var isHeld = false
 
@@ -185,7 +187,8 @@ class Sound(private val context: Context) {
         var verdict = EndOfSpeech.Verdict.LISTENING
         var time = 0
         var endedAt = 0L
-        while (true) {
+        isFinished = false
+        try { while (true) {
             if (answer.isCompleted) {
                 if (!answer.await()) return@coroutineScope null
                 calledAt = volume
@@ -199,13 +202,15 @@ class Sound(private val context: Context) {
             pcm.write(chunk)
             val level = loudness(frame, frame.size)
             if (answer.isCompleted) onLevel(level)
-            verdict = end.hear(level)
+            end.patience = live.patience
+            verdict = if (isFinished && end.heardSpeech) EndOfSpeech.Verdict.FINISHED else end.hear(level)
+            isMidSentence = end.heardSpeech
             if (answer.isCompleted && answer.await() && end.heardSpeech) {
                 live.write(if (sent) chunk else pcm.toByteArray(), end)
                 sent = true
             }
             endedAt = System.currentTimeMillis()
-        }
+        } } finally { isMidSentence = false }
         @Suppress("UNREACHABLE_CODE") null
     }
 
@@ -247,6 +252,7 @@ class Sound(private val context: Context) {
                 onVoice(true)
                 val pcm = ByteArrayOutputStream().apply { before.last().let { write(bytes(it, it.size)) } }
                 val end = EndOfSpeech(background, SHORT_MS, calledAt * NEAR, warmUp = 0)
+                isFinished = false
                 var nameEnds: Int? = null
                 var started = false
                 var checkingName = true
@@ -268,7 +274,11 @@ class Sound(private val context: Context) {
                     }
                     val now = loudness(frame, frame.size)
                     onLevel(now)
-                    verdict = end.hear(now)
+                    // After its name in the middle of a conversation nothing goes to the Mac yet, so it can't judge either.
+                    val named = nameEnds
+                    end.patience = if (named == null) live.patience else if (pcm.size() / 32 - end.quietMs - named < 300) EndOfSpeech.PAUSE_MS else EndOfSpeech.UNSURE_MS
+                    verdict = if (isFinished && end.heardSpeech) EndOfSpeech.Verdict.FINISHED else end.hear(now)
+                    isMidSentence = end.heardSpeech
                     // Keep a possible standalone greeting private. Once the phrase window
                     // closes, stream the buffered onset and then each new frame.
                     if (pcm.size() / 32 >= 1700 || end.heardSpeech && end.quietMs >= 330) checkingName = false
@@ -277,11 +287,12 @@ class Sound(private val context: Context) {
                         started = true
                     }
                 }
+                isMidSentence = false
                 onVoice(false)
                 before.clear()
                 if (verdict == EndOfSpeech.Verdict.FINISHED) {
                     val duration = pcm.size() / 32
-                    val goesOn = nameEnds == null || duration - nameEnds > EndOfSpeech.PAUSE_MS + 180
+                    val goesOn = nameEnds == null || duration - nameEnds > end.quietMs + 180
                     return@withMicrophone Said(pcm.toByteArray(), nameEnds, goesOn)
                 }
             }
@@ -300,7 +311,7 @@ class Sound(private val context: Context) {
 
     private suspend fun lesson(pause: Int, longest: Int, onLevel: (Double) -> Unit, begins: Int = EndOfSpeech.NOTHING_MS): ShortArray? = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) { withContext(listener) { withMicrophone(null) { read ->
         val frame = ShortArray(FRAME_SAMPLES)
-        val end = EndOfSpeech(nothingAfter = begins, pause = pause)
+        val end = EndOfSpeech(nothingAfter = begins, patience = pause)
         val all = ArrayList<ShortArray>()
         var verdict = EndOfSpeech.Verdict.LISTENING
         while (verdict == EndOfSpeech.Verdict.LISTENING && all.size * FRAME_MS < longest) {
@@ -408,7 +419,10 @@ class Sound(private val context: Context) {
                 yield()   // reading holds the thread, and whatever else runs on it has to get its turn
                 microphone.read(frame, 0, frame.size)
             }
-        } finally { microphone.release() }
+        } finally {
+            isMidSentence = false
+            microphone.release()
+        }
     }
 
     private suspend fun collect(live: LiveAudio, onLevel: (Double) -> Unit, end: EndOfSpeech, read: suspend (ShortArray) -> Int): ByteArray? {
@@ -422,6 +436,7 @@ class Sound(private val context: Context) {
             pcm.write(chunk)
             val level = loudness(frame, count)
             onLevel(level)
+            end.patience = live.patience
             val verdict = end.hear(level)
             live.write(chunk, end)
             if (isHeld && !end.isFull) continue

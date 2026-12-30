@@ -26,6 +26,15 @@ final class Voice {
         QuickRoute.core(text).range(of: #"(?:^|\b(?:and|then)\s+)(?:ask|tell|message|text|email|have)\s+(?:claude\s+code|\w+|\w+(?:\s+\w+)?\s+(?:too|two|2))$|\bwith\s+the\s+message$"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
     private static let unfinishedPause: TimeInterval = 1.8
+    /// Whether a phone may take a pause after these words for the end. It hears only how loud somebody is, so it asks. Phones wait less than the Mac, so more counts as unfinished.
+    static func soundsWhole(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = words(text).last else { return true }   // a noise
+        if text.hasSuffix(",") || text.hasSuffix("，") || text.hasSuffix("、") || text.hasSuffix("…") || text.hasSuffix("...") || text.hasSuffix("-") || text.hasSuffix("—") { return false }
+        if LanguageGuess.isChinese(last) { return !unfinishedChinese.contains { last.hasSuffix($0) } }
+        return pause(after: text, instant: false) < unfinishedPause && !["also", "plus", "when", "while", "until", "before", "after", "than", "your", "their", "our", "his", "every", "each", "is", "are", "like", "which", "where", "please"].contains(last)
+    }
+    private static let unfinishedChinese = ["然后", "还有", "而且", "因为", "所以", "但是", "如果", "或者", "以及", "跟", "和", "把", "给", "帮我", "的话", "就是", "那个", "这个", "嗯", "呃", "接着", "再"]
     /// How often to look at whose voice it is while someone keeps talking.
     private static let earEvery: TimeInterval = 0.4
     /// What is said this soon after a request that ended while others were talking is the rest of their sentence.

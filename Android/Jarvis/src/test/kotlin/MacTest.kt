@@ -99,6 +99,35 @@ class MacTest {
         assertNull(headers.getFirst("Origin"))
     }
 
+    /** Speaks, pauses and returns how long the pause may last once the Mac has had its say. */
+    private suspend fun kotlinx.coroutines.CoroutineScope.patience(answer: (HttpExchange) -> Unit): Int {
+        serve { if (it.requestURI.path == "/v1/audio") it.sendResponseHeaders(204, -1) else answer(it) }
+        val live = LiveAudio(this, mac, Request.AUTO)
+        val end = EndOfSpeech(20.0, warmUp = 0)
+        val frame = ByteArray(FRAME_SAMPLES * 2)
+        repeat(10) { end.hear(800.0); live.write(frame, end) }
+        delay(100)
+        assertEquals(EndOfSpeech.UNSURE_MS, live.patience)   // nobody knows yet
+        repeat(8) { end.hear(20.0); live.write(frame, end); delay(10) }
+        withTimeout(3000) { while (synchronized(requests) { requests.none { it.requestURI.path == "/v1/audio/whole" } }) delay(10) }
+        delay(150)
+        val asked = requests.last { it.requestURI.path == "/v1/audio/whole" }.requestHeaders
+        assertEquals("${(10 + 6) * frame.size}", asked.getFirst("X-Offset"))
+        val patience = live.patience
+        // They go on, so what was judged is over.
+        repeat(3) { end.hear(800.0); live.write(frame, end) }
+        if (mac.judges) assertEquals(EndOfSpeech.UNSURE_MS, live.patience)
+        live.close()
+        return patience
+    }
+    @Test fun `a whole sentence ends soon`() = runBlocking { assertEquals(EndOfSpeech.PAUSE_MS, patience { it.answer(200, """{"whole":true}""") }) }
+    @Test fun `an unfinished one gets more time`() = runBlocking { assertEquals(EndOfSpeech.THINKS_MS, patience { it.answer(200, """{"whole":false}""") }) }
+    @Test fun `without an answer it waits a little longer, to be safe`() = runBlocking { assertEquals(EndOfSpeech.UNSURE_MS, patience { it.answer(503, """{"error":"Not ready"}""") }) }
+    @Test fun `an older Mac is as quick as before`() = runBlocking {
+        assertEquals(EndOfSpeech.PAUSE_MS, patience { it.answer(404, """{"error":"There is nothing here."}""") })
+        assertEquals(false, mac.judges)
+    }
+
     @Test fun `says which language it is in, and the same again when tried again`() = runBlocking {
         serve { if (requests.size < 3) it.close() else it.answer(200, """{"status":"accepted"}""") }
         for (request in listOf(Request.typed("打开浏览器", "zh"), Request.spoken(ByteArray(320), null, "zh"), Request.typed("开 Chrome", Request.AUTO), Request.typed("open chrome"))) {

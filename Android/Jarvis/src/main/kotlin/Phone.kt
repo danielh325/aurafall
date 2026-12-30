@@ -561,8 +561,12 @@ class Phone(private val context: Context) {
         if (on) turnOnAgain() else if (state.value.isActive) fallAsleep()
     }
 
-    /** A tap on the bar or the big button: stops what is going on, or else is "Hey Jarvis" and "bye" with a finger. */
-    fun tap() { if (state.value.tapStops) stop() else toggle() }
+    /** A tap on the bar or the big button: stops what is going on, sends what is being said, or else is "Hey Jarvis" and "bye" with a finger. */
+    fun tap() {
+        if (state.value.tapStops) return stop()
+        if (isPressed.value || state.value.isActive && sound.isMidSentence) return sound.finishRecording()
+        toggle()
+    }
 
     private fun toggle() {
         if (!wantsName.value) return press()

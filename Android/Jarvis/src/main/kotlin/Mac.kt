@@ -85,6 +85,13 @@ class Mac(private val route: Route, private val token: String? = null) {
         return call("POST", "/v1/pair", JSON, body.toString().toByteArray()) { answer(it) { json -> Welcome(json.getString("token"), json.text("mac"), json.text("host")) } }
     }
 
+    /** False once this Mac has shown that it can't tell whether a sentence is whole. */
+    @Volatile var judges = true
+
+    /** Whether what was sent up to byte [offset] sounds like a whole sentence. */
+    suspend fun isWhole(id: String, offset: Int): Boolean =
+        call("POST", "/v1/audio/whole", left = 1_500, headers = mapOf("X-Request-ID" to id, "X-Offset" to "$offset")) { answer(it) { json -> json.getBoolean("whole") } }
+
     suspend fun audio(id: String, lang: String, offset: Int, bytes: ByteArray, preview: Boolean) {
         val headers = mapOf("X-Request-ID" to id, "X-Language" to lang, "X-Offset" to "$offset", "X-Preview" to if (preview) "1" else "0")
         call("POST", "/v1/audio", "audio/x-jarvis-pcm", bytes, 1_500, headers = headers) { }
