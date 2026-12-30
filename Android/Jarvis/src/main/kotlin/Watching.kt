@@ -111,7 +111,7 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
     val pausedText = stringResource(R.string.still_watching)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     BackHandler(onBack = onBack)
-    KeepPrivate()
+    KeepPrivate(isOver)
 
     // Without Tailscale it is a video; if that way fails, the pictures below take over.
     var isFilm by remember(round) { mutableStateOf(phone.films) }
@@ -119,8 +119,8 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
     var isFilmShown by remember(round) { mutableStateOf(false) }
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
 
-    LaunchedEffect(round, isFilm) {
-        if (!isFilm) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    LaunchedEffect(round, isFilm, isOver) {
+        if (!isFilm && !isOver) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
                 phone.watch().collect { new ->
                     new.picture?.let { file ->
@@ -210,7 +210,7 @@ private fun Question(glass: Glass, confirm: Confirm, lang: Lang, phone: Phone) =
     Text(Narrator.question(confirm, lang), Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button({ phone.decide(confirm, false) }, Modifier.weight(1f).heightIn(min = 54.dp), colors = ButtonDefaults.buttonColors(Color(0xFFF3E7E1), Color(0xFF241A16))) { Text(stringResource(R.string.no), style = MaterialTheme.typography.titleMedium) }
-        Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 54.dp)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }
+        Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 54.dp), enabled = isSeen(confirm)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }
     }
 }
 
@@ -272,16 +272,18 @@ private fun Film(phone: Phone, modifier: Modifier, onSize: (Size) -> Unit, onEnd
     }, modifier)
 }
 
-/** The phone stays on, and the list of recent apps doesn't show the Mac's screen. */
+/** The phone stays on until it is over, and the list of recent apps doesn't show the Mac's screen. */
 @Composable
-private fun KeepPrivate() {
+private fun KeepPrivate(isOver: Boolean) {
     val view = LocalView.current
     val activity = LocalActivity.current
+    DisposableEffect(isOver) {
+        view.keepScreenOn = !isOver
+        onDispose { view.keepScreenOn = false }
+    }
     DisposableEffect(Unit) {
-        view.keepScreenOn = true
         if (Build.VERSION.SDK_INT >= 33) activity?.setRecentsScreenshotEnabled(false) else activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose {
-            view.keepScreenOn = false
             if (Build.VERSION.SDK_INT >= 33) activity?.setRecentsScreenshotEnabled(true) else activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }

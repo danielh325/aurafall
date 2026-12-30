@@ -12,7 +12,7 @@
     <string name="pair_not_stored">这部手机无法安全地保存连接。请重启手机，然后使用新的配对码。</string>
     <string name="unpair_no_answer">已在手机上移除，但 Mac 没有回应。请在 Mac 的 %1$s 设置里也移除这部手机。</string>
     <string name="removed">这部手机已在 Mac 上被移除。要继续使用，请重新配对。</string>
-    <string name="unanswered">你的回答没有送到 Mac，所以按“不”处理。</string>
+    <string name="unanswered">不确定你的回答有没有送到，请看一下 Mac。</string>
     <string name="allow_microphone">请先在本应用的权限设置里允许使用麦克风。</string>
     <string name="heard_nothing">我没有听到声音。</string>
     <string name="yes_or_no_first">请先回答“可以”或“取消”。</string>

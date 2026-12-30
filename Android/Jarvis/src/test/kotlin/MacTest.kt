@@ -60,12 +60,12 @@ class MacTest {
             live.write(frame, end)
             delay(10)
         }
-        val request = live.finish(ByteArray(28 * frame.size), null, ByItself(null, true))
+        val request = live.finish(ByteArray(28 * frame.size), null, isLocked = true)   // Talk on the lock screen
         assertEquals(14 * frame.size, request.uploaded)
         assertEquals("accepted", mac.say(request, 2000).status)
         val final = requests.takeLast(2)
         assertEquals(listOf("audio/x-jarvis-pcm", "audio/wav"), final.map { it.requestHeaders.getFirst("Content-Type") })
-        assertTrue(final.all { it.requestHeaders.getFirst("X-Locked") == "1" })
+        assertTrue(final.all { it.requestHeaders.getFirst("X-Locked") == "1" && !it.requestHeaders.containsKey("X-By-Itself") })
         assertTrue(requests.drop(1).all { it.requestHeaders.getFirst("X-Request-ID") == request.id })
     }
 
@@ -91,7 +91,7 @@ class MacTest {
 
     @Test fun `says how long ago it was spoken, anew for every try`() = runBlocking {
         serve { if (requests.size < 2) it.close() else it.answer(200, """{"status":"mac","heard":"open notes"}""") }
-        val request = Request.spoken(ByteArray(320), null, byItself = ByItself(null, false), saidAt = System.currentTimeMillis() - 1_000)
+        val request = Request.spoken(ByteArray(320), null, byItself = ByItself(null), saidAt = System.currentTimeMillis() - 1_000)
         val answer = untilAnswered(120_000, System::currentTimeMillis, { delay(300) }) { left -> mac.say(request, left) }
         assertEquals(Answer("mac", "open notes"), answer)
         val ago = requests.map { it.requestHeaders.getFirst("X-Spoken-Ago").toLong() }
@@ -99,8 +99,8 @@ class MacTest {
         assertEquals(listOf("1", "1"), requests.map { it.requestHeaders.getFirst("X-By-Itself") })
         mac.say(Request.typed("open notes"), 5_000)
         mac.say(Request.spoken(ByteArray(320), null), 5_000)   // with the button
-        assertEquals(listOf(false, true), requests.drop(2).map { it.requestHeaders.containsKey("X-Spoken-Ago") })
-        assertTrue(requests.drop(2).none { it.requestHeaders.containsKey("X-By-Itself") })
+        assertTrue(requests.drop(2).all { it.requestHeaders.containsKey("X-Spoken-Ago") })   // a typed yes can be too late as well
+        assertTrue(requests.drop(2).none { it.requestHeaders.containsKey("X-By-Itself") || it.requestHeaders.containsKey("X-Locked") })
     }
 
     @Test fun `acknowledges a spoken agent alert without submitting a voice request`() = runBlocking {

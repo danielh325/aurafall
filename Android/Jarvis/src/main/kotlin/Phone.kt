@@ -182,7 +182,7 @@ class Phone(private val context: Context) {
             IrohAndroid.installAndroidContext(context)
             DirectRoute(it, vault.device { SecretKey.generate().toBytes() })
         }
-        return if (direct != null && other != null) EitherRoute(direct, other) else direct ?: other ?: throw IllegalArgumentException("No way to the Mac")
+        return if (direct != null && other != null) EitherRoute(direct, other, scope) else direct ?: other ?: throw IllegalArgumentException("No way to the Mac")
     }
 
     /** Returns what went wrong, or null. */
@@ -326,7 +326,7 @@ class Phone(private val context: Context) {
 
     private fun show(new: MacState) {
         val isExpected = narrator.waiting
-        val hasMoved = new.macListens != null && new.macListens != state.value.state?.macListens
+        val hasMoved = new.hasMovedSince(state.value.state)
         update { copy(state = new, isConnected = true) }
         if (hasMoved) {
             // Without anything of ours in the state, the Mac gives the answer as well.
@@ -336,7 +336,7 @@ class Phone(private val context: Context) {
         if (new.reply != null && new.isClever) spoken.heard(new.lang)
         narrator.next(new)?.let {
             lastReply = it
-            if (isExpected || sound.mayInterrupt && SystemClock.elapsedRealtime() > isOverUntil) speak(it)
+            if (isExpected || sound.mayInterrupt && SystemClock.elapsedRealtime() > isOverUntil) speak(it, since = if (isExpected) askedAt else SystemClock.elapsedRealtime())
         }
         lastReply?.let { if (it.speech != null && it.speech == new.speech && new.reply != null) lastReply = it.copy(text = new.reply) }   // it may begin before it is written
         update { copy(canRepeat = lastReply != null && lastReply?.text == new.reply && new.confirm == null) }
@@ -431,12 +431,13 @@ class Phone(private val context: Context) {
 
     // MARK: Talking
 
-    /** The big button, the notification's button and the headset's [key]: starts, and ends early if already listening. */
-    fun press(key: Int = KeyEvent.KEYCODE_HEADSETHOOK) {
+    /** The big button, the notification's button or, with a [key], the headset's: starts, and ends early if already listening. */
+    fun press(key: Int? = null) {
         val target = mac ?: return
         if (state.value.isListening) return sound.finishRecording()
-        if (!HeadsetButton.wantsToTalk(key, state.value.isSpeaking, SystemClock.elapsedRealtime() - sound.connectedAt)) return voice.cancelChildren()
+        if (!HeadsetButton.wantsToTalk(key ?: KeyEvent.KEYCODE_HEADSETHOOK, state.value.isSpeaking, SystemClock.elapsedRealtime() - sound.connectedAt)) return voice.cancelChildren()
         if (isPressed.value || SystemClock.elapsedRealtime() - talkingEnded < SAME_PRESS_MS) return   // meant to end the recording that just ended
+        askedAt = SystemClock.elapsedRealtime()
         if (!canRecord) return tell(context.getString(R.string.allow_microphone))
         turnOnAgain()
         voice.cancelChildren()
@@ -444,17 +445,21 @@ class Phone(private val context: Context) {
         isPressed.value = true
 
         val confirm = state.value.state?.confirm   // what a yes is about, even if the Mac has moved on by the end of it
+        val byAnyone = key == null && isLocked   // Talk is on the lock screen too; the headphones' button belongs to whoever wears them
         update { copy(isListening = true, notice = null, unsent = null) }
         talking = scope.launch {
             val pcm = try {
                 LiveAudio(this, target, spokenCode).use { live ->
                     sound.record(live, ::hears) { recorded ->
                         update { copy(isListening = false, level = 0.0) }
-                        send(live.finish(recorded, confirm))
+                        send(live.finish(recorded, confirm, isLocked = byAnyone))
                     }
                 }
             } catch (e: SoundBusy) {
                 return@launch update { copy(notice = context.getString(R.string.sound_busy)) }
+            } catch (e: CancellationException) {   // a call took the sound away: half a request is not sent, but they should know
+                currentCoroutineContext().ensureActive()
+                return@launch update { if (isListening) copy(notice = context.getString(R.string.sound_busy)) else this }
             } finally {
                 isPressed.value = false
                 talkingEnded = SystemClock.elapsedRealtime()
@@ -635,7 +640,7 @@ class Phone(private val context: Context) {
 
     /** One after the other: whoever goes on talking wants the first thing done as well. */
     private fun sendInLine(said: Sound.Said, live: LiveAudio) {
-        val request = live.finish(said.pcm, state.value.state?.confirm, ByItself(said.nameEnds, isLocked), said.at)
+        val request = live.finish(said.pcm, state.value.state?.confirm, ByItself(said.nameEnds), said.at, isLocked)
         val before = inLine
         inLine = scope.launch {
             before?.join()
@@ -683,7 +688,7 @@ class Phone(private val context: Context) {
         if (request.confirm == null || !narrator.waiting) narrator.sent()
         // Whoever only spoke doesn't see that it is still trying, and a minute later it would come as a surprise.
         val answer = answered(if (request.byItself == null) request.timeLeft() else request.timeLeft().coerceAtMost(BY_ITSELF_LIMIT_MS)) { left -> mac?.say(request, left) }
-        if (request.byItself != null) Log.i(TAG, "Said in the conversation: ${answer?.status}, name in it: ${request.byItself.nameEnds != null}, locked: ${request.byItself.isLocked}")
+        if (request.byItself != null) Log.i(TAG, "Said in the conversation: ${answer?.status}, name in it: ${request.byItself.nameEnds != null}, locked: ${request.isLocked}")
         if (request.byItself != null) lastTalk = if (answer?.status in UNHEARD) lastTalk else SystemClock.elapsedRealtime()
         if (answer == null) {
             if (request.byItself != null && state.value.isActive) { fallAsleep(); nudges.value++ }
@@ -729,7 +734,7 @@ class Phone(private val context: Context) {
             "nothing", "notYou" -> {
                 if (confirm == null) narrator.giveUp()
                 tell(context.getString(if (answer.status == "notYou") R.string.not_you else R.string.not_caught), aloud = request.isSpoken)
-                confirm?.let { askAgain(it, aloud = request.isSpoken) }
+                if (confirm != null) askAgain(aloud = request.isSpoken)
             }
             else -> if (confirm == null) narrator.accepted(answer.heard)?.let(::speak) else settle(confirm, answer.heard)
         }
@@ -740,20 +745,26 @@ class Phone(private val context: Context) {
         val approve = yesOrNo(heard)
         if (approve != null) return confirm(confirm, approve, isOnlyAnswer = false)
         val hasMovedOn = withTimeoutOrNull(SETTLE_MS) { state.first { it.state?.confirm?.id != confirm.id } } != null
-        if (!hasMovedOn) askAgain(confirm)
+        if (!hasMovedOn) askAgain()
     }
 
-    private fun askAgain(confirm: Confirm, aloud: Boolean = true) {
+    private fun askAgain(aloud: Boolean = true) {
+        val confirm = state.value.state?.confirm ?: return   // the one that waits now, perhaps no longer the one they answered
         val lang = state.value.state?.lang ?: Lang.EN
         val question = Narrator.ask(confirm, lang)
         update { copy(notice = listOfNotNull(notice, question).joinToString("\n")) }
         if (aloud) speak(Line(question, lang = lang))
     }
 
+    private var given: Pair<String, Boolean>? = null
+
     fun decide(confirm: Confirm, approve: Boolean) {
         voice.cancelChildren()
         update { copy(notice = null) }
-        reach { confirm(confirm, approve, isOnlyAnswer = true) }
+        val answer = confirm.id to approve
+        val isOnlyAnswer = given != answer   // after a second tap on the same button, the first may have got through
+        given = answer
+        reach { confirm(confirm, approve, isOnlyAnswer) }
     }
 
     private suspend fun confirm(confirm: Confirm, approve: Boolean, isOnlyAnswer: Boolean) {
@@ -780,6 +791,7 @@ class Phone(private val context: Context) {
 
     /** One thing at a time goes to the Mac, and the newest wins: whoever repeats themselves doesn't want it done twice. */
     private fun reach(work: suspend () -> Unit) {
+        askedAt = SystemClock.elapsedRealtime()
         turnOnAgain()
         outgoing?.cancel()
         outgoing = scope.launch {
@@ -826,6 +838,7 @@ class Phone(private val context: Context) {
     /** Says the last reply once more, from the start. */
     fun repeat() {
         val line = lastReply ?: return
+        askedAt = SystemClock.elapsedRealtime()
         voice.cancelChildren()
         speak(line)
     }
@@ -875,6 +888,7 @@ class Phone(private val context: Context) {
                 return onChange(Watched(why = why, isOver = true))
             } catch (e: Refused) {
                 if (e.status == 401) return forget(context.getString(R.string.removed))
+                if (e.status == 404) return   // an older Mac has no video, so it comes as pictures
                 return onChange(Watched(why = e.message, isOver = true))
             } catch (e: IOException) {
                 Log.i(TAG, "The live screen broke off: $e")
@@ -885,7 +899,11 @@ class Phone(private val context: Context) {
         }
     }
 
-    private fun speak(line: Line) {
+    /** When they last wanted something, with headphones on or not. */
+    private var askedAt = 0L
+
+    /** If headphones have gone [since] then, it is only shown: it was not meant for everyone. */
+    private fun speak(line: Line, since: Long = askedAt) {
         val alert = alertPlayback
         alert?.cancel()
         val previous = speaking
@@ -894,9 +912,10 @@ class Phone(private val context: Context) {
             alert?.join()
             talking?.join()
             state.first { !it.isListening }
+            if (sound.hasLostHeadphones(since)) return@launch
             update { copy(isSpeaking = true) }
             try {
-                val isSaid = line.speech?.let { sayAsItComes(it, line) } ?: sound.say(line.speech?.let { recording(it) }, line.text, line.lang)
+                val isSaid = line.speech?.let { sayAsItComes(it, line, since) } ?: sound.say(line.speech?.let { recording(it) }, line.text, line.lang, since)
                 if (!isSaid) context.getString(if (line.lang.isChinese) R.string.no_voice_zh else R.string.no_voice_en).let { why ->
                     update { if (notice?.contains(why) == true) this else copy(notice = listOfNotNull(notice, why).joinToString("\n")) }
                 }
@@ -905,13 +924,13 @@ class Phone(private val context: Context) {
     }
 
     /** Plays the Mac's sound from the first sentence on, while the rest is still being made. Null if the Mac can't do that or this phone can't play it. */
-    private suspend fun sayAsItComes(id: String, line: Line): Boolean? = coroutineScope {
+    private suspend fun sayAsItComes(id: String, line: Line, since: Long): Boolean? = coroutineScope {
         val parts = Channel<ByteArray>(Channel.UNLIMITED)
         val rest = async { fetch(id, line.text, parts) }
-        val isPlayed = sound.play(parts, Mac.SPEECH_RATE)
+        val isPlayed = sound.play(parts, Mac.SPEECH_RATE, since)
         val unread = rest.await()
         when {
-            !unread.isNullOrEmpty() -> sound.say(null, unread, line.lang)
+            !unread.isNullOrEmpty() -> sound.say(null, unread, line.lang, since)
             isPlayed -> true
             else -> null
         }

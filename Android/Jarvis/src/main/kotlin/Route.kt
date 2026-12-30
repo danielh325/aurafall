@@ -5,8 +5,10 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -35,6 +37,8 @@ interface Route {
     val isDirect: Boolean
     /** Hands over the answer for as long as [read] takes, on a thread that may wait. No answer is an [IOException]. */
     suspend fun <T> send(out: Outgoing, read: (Reply) -> T): T
+    /** Whether the Mac can be reached this way now. It may take a while to find out. */
+    suspend fun isThere(): Boolean = true
     /** Ends every connection, because the network they were made on is gone. */
     fun hangUp()
     /** Nothing is needed for now. */
@@ -89,23 +93,33 @@ class HttpRoute(private val address: String) : Route {
 }
 
 /** Directly, and through Tailscale as long as that doesn't work. */
-class EitherRoute(private val direct: Route, private val other: Route, private val now: () -> Long = System::currentTimeMillis) : Route {
-    @Volatile private var failedAt = Long.MIN_VALUE / 2
-    override val isDirect get() = now() - failedAt > AGAIN_MS
+class EitherRoute(private val direct: Route, private val other: Route, private val scope: CoroutineScope, private val now: () -> Long = System::currentTimeMillis) : Route {
+    /** Null while the direct way works, as far as anybody knows. */
+    @Volatile private var failedAt: Long? = null
+    private var look: Job? = null
+    override val isDirect get() = failedAt == null
 
     override suspend fun <T> send(out: Outgoing, read: (Reply) -> T): T {
-        if (isDirect) try { return direct.send(out, read) } catch (e: NoWay) {
-            return other.send(out, read).also { failedAt = now() }   // only if that works; without any network neither is to blame
-        }
-        return other.send(out, read)
+        val wasDirect = isDirect
+        if (wasDirect) {
+            try { return direct.send(out, read) } catch (_: NoWay) { }
+        } else lookAgain()
+        // Only if Tailscale answers: without any network neither is to blame. And as soon as it does, because the state goes on for hours.
+        return other.send(out) { if (wasDirect) failedAt = now(); read(it) }
+    }
+
+    /** Whether the direct way works again. That can take 12 s, so nobody waits for it. */
+    private fun lookAgain() {
+        if (look?.isActive == true || now() - (failedAt ?: return) < AGAIN_MS) return
+        look = scope.launch { failedAt = if (direct.isThere()) null else now() }
     }
 
     override fun hangUp() {
-        failedAt = Long.MIN_VALUE / 2   // on another network it may work again
+        if (!isDirect) failedAt = Long.MIN_VALUE / 2   // on another network it may work again, so the next request looks at once
         direct.hangUp()
         other.hangUp()
     }
-    override suspend fun rest() { direct.rest(); other.rest() }
+    override suspend fun rest() { look?.cancel(); direct.rest(); other.rest() }
 
     private companion object { const val AGAIN_MS = 60_000L }
 }

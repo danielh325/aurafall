@@ -57,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -92,6 +93,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -284,10 +286,20 @@ private fun ConfirmCard(confirm: Confirm, lang: Lang, phone: Phone) {
             Text(Narrator.question(confirm, lang), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilledTonalButton({ phone.decide(confirm, false) }, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(stringResource(R.string.no), style = MaterialTheme.typography.titleMedium) }
-                Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }
+                Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 56.dp), enabled = isSeen(confirm)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }
             }
         }
     }
+}
+
+/** Not at once, or a finger on its way to something else would approve what nobody has read. */
+@Composable
+fun isSeen(confirm: Confirm): Boolean {
+    val seen by produceState<String?>(null, confirm.id) {
+        delay(700)
+        value = confirm.id
+    }
+    return seen == confirm.id
 }
 
 @Composable
