@@ -2,7 +2,6 @@ package local.aurafall.phone
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.exp
 
 enum class Greeting { HELLO, BYE }
 
@@ -11,41 +10,31 @@ enum class Greeting { HELLO, BYE }
 class GreetingLayers(bytes: ByteArray) {
     private val all = FloatArray(bytes.size / 4).also { ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(it) }
     private val inputs = (all.size - 3 * WIDTH - 3) / WIDTH - 1
-    private val last = all.copyOfRange(all.size - 3 * WIDTH - 3, all.size)
+    val last: FloatArray = all.copyOfRange(all.size - 3 * WIDTH - 3, all.size)
 
-    private fun hidden(features: FloatArray, into: FloatArray) {
+    fun hidden(features: FloatArray, into: FloatArray = FloatArray(WIDTH)): FloatArray {
         for (i in into.indices) {
             var sum = all[inputs * WIDTH + i]
             val row = i * inputs
             for (k in 0 until inputs) sum += features[k] * all[row + k]
             into[i] = sum.coerceAtLeast(0f)
         }
+        return into
     }
-
-    /** How likely it is each of the three, into [scores]. [hidden] is only room to count in. */
-    fun score(features: FloatArray, hidden: FloatArray, scores: FloatArray) {
-        hidden(features, hidden)
-        for (c in 0..2) {
-            var sum = last[3 * WIDTH + c]
-            for (i in 0 until WIDTH) sum += hidden[i] * last[c * WIDTH + i]
-            scores[c] = sum
-        }
-        val peak = scores.max()
-        var total = 0f
-        for (c in 0..2) { scores[c] = exp(scores[c] - peak); total += scores[c] }
-        for (c in 0..2) scores[c] /= total
-    }
-
     companion object { const val WIDTH = 48 }
 }
 
 /**
  * Two classifiers listen, and either is enough. The [first] knows the greeting said in one go, together with openWakeWord's own model of the name. The [second] has learned
- * from many more voices and accents, with pauses between the words and through a pocket, and settles which greeting it was.
+ * from many more voices and accents, with pauses between the words and through a pocket, and settles which greeting it was. [own] replaces its last layer once the user
+ * has taught it their voice, see [OwnVoice].
  */
-class GreetingModel(first: ByteArray, second: ByteArray) {
+class GreetingModel(first: ByteArray, second: ByteArray, own: FloatArray? = null) {
     private val first = GreetingLayers(first)
     private val second = GreetingLayers(second)
+    /** The last layer as it came with the app. */
+    val last get() = second.last
+    private val used = own ?: last
     private val hidden = FloatArray(GreetingLayers.WIDTH)
     private val scores = FloatArray(3)
 
@@ -61,11 +50,13 @@ class GreetingModel(first: ByteArray, second: ByteArray) {
         firstGoodbyes = 0
     }
 
+    fun hidden(features: FloatArray): FloatArray = second.hidden(features)
+
     /** [name] is how sure openWakeWord's model is that this was "Hey Jarvis". */
     fun classify(features: FloatArray, name: Float): Greeting? {
-        first.score(features, hidden, scores)
+        OwnVoice.score(first.last, first.hidden(features, hidden), scores)
         val (_, firstHi, firstBye) = scores
-        second.score(features, hidden, scores)
+        OwnVoice.score(used, second.hidden(features, hidden), scores)
         val (_, hi, bye) = scores
         // Two looks in a row, 80 ms apart: a single one is often a slip.
         hellos = if (hi > SURE_HELLO) hellos + 1 else 0
@@ -79,6 +70,8 @@ class GreetingModel(first: ByteArray, second: ByteArray) {
     }
 
     companion object {
+        /** Changes with the weights. */
+        const val VERSION = 2
         const val SURE_HELLO = 0.95f
         const val SURE_BYE = 0.85f
         const val IN_A_ROW = 2

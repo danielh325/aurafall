@@ -54,6 +54,8 @@ The build downloads and checks the [openWakeWord](https://github.com/dscripka/op
 
 Both read 16 successive 96-value embeddings and hold little-endian float32 weights and biases: a 48-unit ReLU layer, then three output scores (other speech, Hi/Hey, Bye), in output-major order. `GreetingTest` runs them on greetings and sound-alikes from voices neither was trained on.
 
+**If it often misses you,** teach it on its page: the sound wave button, then **Teach this phone “Hey Jarvis”**. You say the phrases twenty times, about two minutes. The phone fits only the last layer to your voice, and keeps it only if it then understands you at least as well on phrases it set aside, and doesn't wake more often at the examples of other speech in `assets/bank.bin` (made like the training sounds above). The recordings stay in memory and are gone afterwards; what remains is 147 numbers on this phone, left out of backups. **Forget my voice** removes them. This is separate from teaching the *Mac* whose voice it is.
+
 ## See the Mac's screen
 
 The screen button at the top shows the Mac's screen as it changes, about once a second. Pinch or tap twice to zoom, tap once to hide the buttons, and turn the phone for a larger picture. You can talk, stop and say yes there too.

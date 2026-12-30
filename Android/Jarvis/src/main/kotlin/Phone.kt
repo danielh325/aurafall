@@ -523,13 +523,33 @@ class Phone(private val context: Context) {
     suspend fun learnVoice(id: String): VoiceLearned = (mac ?: throw IOException("Not paired")).learnVoice(id)
     /** What came of the last training, to be shown for good. */
     val training = Training(context.getSharedPreferences("voice", Context.MODE_PRIVATE))
+    /** Teaching this phone how the user says its name. */
+    suspend fun lesson(onLevel: (Double) -> Unit): ShortArray? = sound.lesson(onLevel)
+    /** Learns from the recordings, each with what was said. False if that would make it wake up at more of what others say, or helps nothing; then all stays as it was. */
+    suspend fun learnVoice(sounds: List<Pair<ShortArray, Greeting>>): Boolean = withContext(Dispatchers.Default) {
+        val word = WakeWord.load(context) ?: return@withContext false   // one of its own, as the other may begin to listen again
+        val bank = OwnVoice.read(context.assets.open("bank.bin").use { it.readBytes() })
+        val weights = OwnVoice.teach(word.untaught, word.use { sounds.map { (sound, kind) -> it.learn(sound, kind) } }, bank) ?: return@withContext false
+        OwnVoice.save(context, weights)
+        reloadWord()
+        true
+    }
+    fun forgetVoice() { OwnVoice.forget(context); reloadWord() }
+    val knowsVoice get() = OwnVoice.isTaught(context)
+    @Synchronized private fun reloadWord() { word = null; triedWord = false; nudges.value++ }
     /** Begins to listen anew, after a tap. */
     private val nudges = MutableStateFlow(0)
     private var standby: Job? = null
     private var inLine: Job? = null
     /** When something was last said or done in this conversation. */
     @Volatile private var lastTalk = 0L
-    private val word by lazy { WakeWord.load(context) }
+    private var word: WakeWord? = null
+    private var triedWord = false
+    /** Loads for a moment, so not on the main thread. */
+    @Synchronized private fun word(): WakeWord? {
+        if (!triedWord) { word = WakeWord.load(context); triedWord = true }
+        return word
+    }
     private val ear = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aurafall:name").apply { setReferenceCounted(false) }
     private val isLocked get() = context.getSystemService(KeyguardManager::class.java).isDeviceLocked
 
@@ -585,7 +605,7 @@ class Phone(private val context: Context) {
     }
 
     private suspend fun listenOn() {
-        val word = if (canRecord) withContext(Dispatchers.Default) { word } else null
+        val word = if (canRecord) withContext(Dispatchers.Default) { word() } else null
         if (word == null) {
             listenForName(false)
             return tell(context.words(if (canRecord) R.string.name_impossible else R.string.allow_microphone))
