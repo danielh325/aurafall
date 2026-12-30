@@ -202,6 +202,26 @@ private func fits(_ template: String, _ said: String) -> [Int: String]? { Blanks
 // MARK: All of it together
 
 extension SharedAgentTests {
+    /// Its number stays good when the page scrolls, and then something else is where it was.
+    @MainActor @Test func aRoutineNotesWhatWasPressedAlsoAfterScrolling() throws {
+        let before = AXTree.seen
+        defer { AXTree.seen = before; AXTree.forgetListing() }
+        func list(_ things: (name: String, y: CGFloat, id: pid_t)...) -> AXTree.Found {
+            let all = things.map { (info: UIElementInfo(role: "AXButton", name: $0.name, value: "", frame: CGRect(x: 0, y: $0.y, width: 100, height: 20), enabled: true), element: AXUIElementCreateApplication($0.id)) }
+            return AXTree.Found(app: "Example", title: "Panel", items: all, truncated: false, all: all)
+        }
+        let map = ScreenMapping(displayBounds: CGRect(x: 0, y: 0, width: 200, height: 100), imageSize: CGSize(width: 200, height: 100)), first = list(("Archive", 0, 1), ("Delete", 40, 2))
+        let line = try #require(AXTree.screenshotText(first, mapping: map, reuse: false, sameImage: false)?.split(separator: "\n").first { $0.contains("Archive") })
+        let number = try #require(Int(line.drop { !$0.isNumber }.prefix { $0.isNumber }))
+        func noted() -> String? { RoutineTrace.nameOf("ui_press", ["index": number]) }
+        AXTree.seen = first
+        #expect(noted() == "Archive")
+        AXTree.seen = list(("Archive", -40, 1), ("Delete", 0, 2))
+        #expect(noted() == "Archive")
+        AXTree.seen = list(("Delete", 0, 2))
+        #expect(noted() == nil)   // then nothing is learned, rather than something wrong
+    }
+
     /// The pretend Mac, and an AI whose steps the test gives.
     @MainActor private final class SearchScene {
         let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared, routines = SavedRoutines.shared
