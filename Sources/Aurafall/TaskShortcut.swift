@@ -23,6 +23,8 @@ struct TaskShortcut: Codable, Equatable, Identifiable {
     var place: Place?
     var message: ScheduledTask.Message?
     var keepsAwake = true
+    /// The chat's page on a website, found the first time its message was sent. See `DirectMessage`.
+    var page: String?
 
     static let numbers = 10...99
     /// Right away still waits for a Mac that is free and unlocked, but not for long.
@@ -52,7 +54,7 @@ struct TaskShortcut: Codable, Equatable, Identifiable {
         case .condition(let text):
             task = ScheduledTask(id: 0, trigger: .condition(text), action: action, every: every, giveUp: now + span, place: place)
         }
-        (task.message, task.keepsAwake, task.language, task.shortcut, task.made) = (message, keepsAwake, language, id, now)
+        (task.message, task.keepsAwake, task.language, task.shortcut, task.page, task.made) = (message, keepsAwake, language, id, page, now)
         return task
     }
 

@@ -7,7 +7,7 @@ struct Routine {
     let source: String
 
     static let openers: Set<String> = ["open_app", "activate_app", "open_url", "browser_navigate", "window_action"]
-    private static let repeatable = openers.union(["press_keys", "type_text", "wait", "set_status", "menu_select", PressWhenShown.toolName])
+    private static let repeatable = openers.union(["press_keys", "type_text", "wait", "set_status", "menu_select", PressWhenShown.toolName, confirming])
     static let confirming = "confirm_action"
     /// Nothing about these is ever kept.
     private static let secret = #"\b(?:pass ?(?:word|code|phrase|key)s?|pin(?: code)?|cvv|otp|(?:security|verification|login|backup|2fa|one[- ]time) codes?|private key|seed phrase|api key)\b|密码|口令|验证码|校验码|私钥"#
@@ -27,7 +27,10 @@ struct Routine {
         guard Self.openers.contains(first) || QuickRoute.firstApp(in: source, appNamed: AppControl.installedName) != nil || !QuickRoute.openings(in: source, appNamed: AppControl.installedName).isEmpty else { return false }
         return steps.allSatisfy { step in
             let args = step["args"] as? [String: Any] ?? [:], tool = step["tool"] as? String
-            return Self.isHarmless(tool, args)
+            guard tool == Self.confirming else { return Self.isHarmless(tool, args) }
+            // Only messages. Paying, deleting and the like are looked at by Claude each time.
+            guard args["kind"] as? String == ConfirmKind.sending.rawValue, let inner = args["steps"] as? [[String: Any]], !inner.isEmpty, inner.count <= Tools.maxSteps else { return false }
+            return inner.allSatisfy { ["press_keys", "type_text", "wait", PressWhenShown.toolName].contains($0["tool"] as? String ?? "") && Self.isHarmless($0["tool"] as? String, $0["args"] as? [String: Any] ?? [:], isApproved: true) }
         }
     }
     /// It may have taken more than one go, so more than fit in one.

@@ -144,14 +144,19 @@ enum Tools {
         defer { end() }
         let named = RoutineTrace.named(name, args)
         var result = await attempt(name, args)
-        if name != "confirm_action" { RoutineTrace.did(name, named, isError: result.isError || result.isDoubtful) } else { RoutineTrace.spoil() }
+        if name != Routine.confirming { RoutineTrace.did(name, named, isError: result.isError || result.isDoubtful) }
         if name == "confirm_action" {
             Agent.shared.wasConfirmed = true
             if result.text == approved, let steps = args["steps"] as? [Any], !steps.isEmpty {
+                RoutineTrace.beginConfirmed()
+                // Whether a message can be sent the same way again needs no word from the AI: it can, if all of it was said.
+                var args = args
+                if args["again"] == nil, let written = args["steps"] as? [[String: Any]] { args["again"] = RoutineTrace.isAllSaid(in: Agent.shared.currentRequest, with: written.map(step)) }
                 result = await $isApproved.withValue(true) { await attempt("do_steps", args) }
+                RoutineTrace.endConfirmed(args, isError: result.isError)
                 await TaskScheduler.shared.sendingEnded(early: result.isError)
                 result.text = approved + ". " + result.text
-            }
+            } else { RoutineTrace.spoil() }
         }
         if result.isError { ReactionLog.shared.toolFailed() }
         return result

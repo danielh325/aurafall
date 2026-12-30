@@ -104,17 +104,47 @@ private func fits(_ template: String, _ said: String) -> [Int: String]? { Blanks
     #expect(store.all.map(\.phrase) == ["open my notes"])
 }
 
+@MainActor @Test func alikeMessagesBecomeOneRoutine() throws {
+    let store = try makeStore()
+    func did(_ name: String, _ text: String, _ phrase: String) { store.learn(Routine(request: phrase, steps: message(name, text), say: "Sent.")) }
+    did("Sam", "hello", "text Sam on Instagram hello")
+    #expect(store.all.count == 1 && store.replay("text Sam on Instagram hello")?.sends == true && store.replay("text Alex on Instagram hello") == nil)   // the same words work at once
+    store.learn(Routine(request: "search YouTube for Messi", steps: search("Messi"), say: "Here."))
+    did("Alex", "good night", "text Alex on Instagram good night")
+    #expect(store.all.count == 2 && store.all.last?.phrase == "text {1} on Instagram {2}" && store.all.last?.blanks == 2 && store.all.last?.fields["about"] == "Instagram")
+    let mum = try #require(store.replay("Text Mum on Instagram I'll call later"))
+    #expect(mum.source == "text Mum on Instagram I'll call later" && mum.say == "Sent." && mum.steps.count == 5 && !mum.isWhole("Text Mum on Instagram I'll call later"))
+    did("Kim", "yes", "tell Kim on Instagram yes")   // in other words
+    #expect(store.all.count == 2 && store.all.last?.others == ["tell {1} on Instagram {2}"] && store.replay("tell Sam on Instagram good morning") != nil)
+    did("Bo", "ok", "text Bo on Instagram ok")   // one more of the same
+    #expect(store.all.count == 2 && store.all.last?.others.count == 1)
+    #expect(store.replay("text Sam on Instagram I need it now") == nil && store.replay("text Sam on Instagram see you, please") == nil)   // does that belong to the message?
+    store.used("text Lee on Instagram hi")
+    #expect(store.all.last?.uses == 1 && store.all.last?.lastUsed != nil && store.source(of: "text Lee on Instagram hi") == nil)
+
+    // Its phrase can be changed, as long as the blanks stay.
+    let old = try #require(store.all.last)
+    #expect(store.problem("message {1} on Instagram", for: old) != nil && store.problem("insta {1} {2}", for: old) != nil && store.problem("{1} {2}", for: old) != nil)
+    #expect(store.rename(old, to: "insta {1} saying {2}") == nil)
+    #expect(store.replay("insta Sam saying hello")?.source == "text Sam on Instagram hello" && store.replay("text Sam on Instagram hello") == nil && store.meaning(of: "insta Sam saying hello")?.contains("text Sam on Instagram hello") == true)
+    #expect(store.rename(try #require(store.with("search youtube for messi")), to: "look for {1}") != nil)
+    // "No, that's wrong" takes all of it back.
+    store.forgetWording(Routine.words("insta Sam saying hello"))
+    #expect(store.all.map(\.phrase) == ["search YouTube for Messi"])
+}
+
 @MainActor @Test func riskyThingsAreNeverKept() throws {
     let store = try makeStore()
     func keeps(_ request: String, _ steps: [[String: Any]]) -> Bool { store.learn(Routine(request: request, steps: steps, say: "Done.")) }
     let notes = step("open_app", ["name": "Notes"])
-    #expect(keeps("In Notes, press New", [notes, step("press_when_shown", ["name": "New Note"])]))
+    #expect(keeps("In Notes, press New", [notes, step("press_when_shown", ["name": "New Note"])]) && keeps("text Sam on Instagram hello", message("Sam", "hello")))
     #expect(!keeps("In Notes, press Send", [notes, step("press_when_shown", ["name": "Send"])]) && !keeps("empty the bin", [step("open_app", ["name": "Finder"]), step("menu_select", ["path": ["Finder", "Empty Trash…"]])]))
     #expect(!keeps("write my password in Notes", [notes, step("type_text", ["text": "hunter2"])]) && !keeps("在备忘录里写验证码", [notes, step("type_text", ["text": "1234"])]))
-    #expect(!keeps("click there in Notes", [notes, step("click", ["x": 1, "y": 2])]) && !keeps("clean up", [step("open_app", ["name": "Terminal"]), step("type_text", ["text": "sudo rm -rf x"])]))
-    // What waits for a yes, a message too, is left to the AI each time.
-    #expect(!keeps("text Sam on Instagram hello", message("Sam", "hello")))
-    #expect(store.all.count == 1)
+    #expect(!keeps("reply to this", message("Sam", "ok")) && !keeps("click there in Notes", [notes, step("click", ["x": 1, "y": 2])]) && !keeps("clean up", [step("open_app", ["name": "Terminal"]), step("type_text", ["text": "sudo rm -rf x"])]))
+    for kind in ["money", "deleting", "closing", "other", ""] {
+        #expect(!keeps("do it in Notes", [notes, step("confirm_action", ["description": "x", "kind": kind, "steps": [step("press_keys", ["keys": "return"])]])]), "\(kind)")
+    }
+    #expect(store.all.count == 2)
 }
 
 @MainActor @Test func aThousandFitAndTheLeastUsefulGoes() throws {
@@ -144,6 +174,23 @@ private func fits(_ template: String, _ said: String) -> [Int: String]? { Blanks
     let hit = takes("search site31 for a very fast car", true), miss = takes("tell me something about the weather in the north", false)
     print("FINDS\t\(hit)\tnothing: \(miss)\tlearns: \(learning)\tuses: \(ContinuousClock().measure { store.used("sample number 1") })\tcompares: \(ContinuousClock().measure { for n in 1...1_000 { _ = Blanks.common(example("sample number \(n)", one(n)), example("other sample", one(3))) } })")
     #expect(hit < .milliseconds(8) && miss < .milliseconds(8))   // a test build is about ten times as slow
+}
+
+// MARK: The right chat
+
+@MainActor @Test func onlyTheHeadingOfTheOpenChatCounts() {
+    func thing(_ text: String, _ x: CGFloat, _ y: CGFloat, _ role: String = "AXStaticText") -> PressWhenShown.Thing { .init(info: UIElementInfo(role: role, name: "", value: text, frame: CGRect(x: x, y: y, width: 90, height: 20), enabled: true), id: "\(text)\(x)\(y)") }
+    let window = CGRect(x: 0, y: 0, width: 1440, height: 760), field = CGRect(x: 520, y: 700, width: 800, height: 40)
+    func right(_ things: [PressWhenShown.Thing], _ field: CGRect?) -> Bool { RoutineCheck.isHeading("Sam", in: .init(things: things, window: window, field: field)) }
+    let list = [thing("Sam", 160, 390), thing("Alex", 160, 460), thing("Sam", 140, 60, "AXTextField")]
+    #expect(right(list + [thing("Sam", 540, 95)], field) && right([thing("Sam Lee · Active now", 540, 95)], field))
+    #expect(!right(list, field) && !right(list + [thing("Alex", 540, 95)], field))                    // only in the list and in the search field
+    #expect(!right(list + [thing("Alex", 540, 95), thing("Sam", 560, 400)], field))                     // somebody wrote it in another chat
+    #expect(!right(list + [thing("Samantha", 540, 95)], field) && !right([thing("Sam", 540, 95)], nil) && !right([thing("Sam", 540, 95)], CGRect(x: 140, y: 60, width: 300, height: 30)))
+    #expect(!right([thing("Alex, Kim, Bo, Lee, Max, Tom, Ann and Sam are here", 540, 95)], field))
+    #expect(RoutineCheck.names(in: Array(message("Sam", "hi").dropLast()), sending: [step("type_text", ["text": "hi"])], for: "text Sam on Instagram hi") == ["Sam"])
+    #expect(RoutineCheck.names(in: Array(message("Sam", "hi").dropLast()) + [step("type_text", ["text": "hi"])], sending: [step("press_keys", ["keys": "return"])], for: "text Sam on Instagram hi") == ["Sam"])
+    #expect(RoutineCheck.opensOneChat([step("open_url", ["url": "https://www.instagram.com/direct/t/2141309"])]) && !RoutineCheck.opensOneChat(message("Sam", "hi")))
 }
 
 @MainActor @Test func aPlaceOnTheScreenIsKnownByItsName() {
@@ -249,4 +296,131 @@ extension SharedAgentTests {
         scene.session.submit("No, that's wrong")
         #expect(scene.routines.all.isEmpty)
     }
+
+    /// The pretend Mac with a chat website, and an AI whose steps the test gives.
+    @MainActor private final class ChatScene {
+        let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared, routines = SavedRoutines.shared
+        private let path = AppSettings.shared.claudePath, look = RoutineCheck.look, levels = AppSettings.shared.confirmLevels, claude: URL
+        var done: [String] = [], asked: [String] = [], heading = "", agrees = true, broken: String?, typed = ""
+        var heard: String { (try? String(contentsOfFile: claude.path + ".heard", encoding: .utf8)) ?? "" }
+        init() throws {
+            claude = try makeClaude("exec cat >> \"$0.heard\"")
+            (settings.claudePath, settings.speakReplies, session.phase, session.reply) = (claude.path, false, .idle, nil)
+            agent.interrupt(); Agent.clearHistory(); Routine.forgetAll()
+            Tools.standIn = { [unowned self] name, args in
+                if name == "front_app" { return ToolResult(text: "com.google.Chrome") }
+                if name == broken { return ToolResult(text: "It isn't there.", isError: true) }
+                if name == "confirm_action" { asked.append(args["description"] as? String ?? ""); return ToolResult(text: agrees ? "approved" : "cancelled — the user stopped this action.") }
+                if name == "type_text" { typed = args["text"] as? String ?? "" }
+                if name == "press_keys", !asked.isEmpty || heading.isEmpty { heading = heading.isEmpty ? typed : heading }
+                done.append("\(name) \((args["text"] ?? args["keys"] ?? args["name"] ?? args["url"]) as? String ?? "")")
+                return ToolResult(text: "ok")
+            }
+            RoutineCheck.look = { [unowned self] in
+                let info = UIElementInfo(role: "AXStaticText", name: "", value: heading, frame: CGRect(x: 540, y: 90, width: 90, height: 20), enabled: true)
+                return .init(things: [.init(info: info, id: "heading")], window: CGRect(x: 0, y: 0, width: 1440, height: 760), field: CGRect(x: 520, y: 700, width: 800, height: 40))
+            }
+        }
+        func end() {
+            agent.interrupt(); Agent.clearHistory(); Routine.forgetAll(); TeachRules.shared.replace(with: [])
+            (Tools.standIn, RoutineCheck.look, settings.claudePath, settings.speakReplies, settings.confirmLevels, session.phase, session.reply) = (nil, look, path, true, levels, .idle, nil)
+            for file in [claude.path, claude.path + ".heard"] { try? FileManager.default.removeItem(atPath: file) }
+        }
+        /// The AI does it: the way there, then what waits for a yes.
+        func learn(_ name: String, _ text: String, _ request: String, again: Bool? = nil) async {
+            fresh()
+            session.submit(request)
+            #expect(await AppControl.waitUntil(5) { self.agent.isAtWork })
+            agent.handle(["type": "assistant", "message": ["content": [["type": "tool_use", "id": "a", "name": "mcp__aurafall__do_steps"]]]])
+            _ = await Tools.call("do_steps", ["steps": Array(message(name, text).dropLast()), "say": ""])
+            _ = await Tools.call("screenshot", [:])
+            agent.handle(["type": "assistant", "message": ["content": [["type": "tool_use", "id": "b", "name": "mcp__aurafall__confirm_action"]]]])
+            _ = await Tools.call("confirm_action", (message(name, text)[4]["args"] as! [String: Any]).merging(["say": "Sent to \(name)."].merging(again.map { ["again": $0] } ?? [:]) { $1 }) { $1 })
+            agent.handle(["type": "assistant", "message": ["content": [["type": "text", "text": "ok"]]]])
+            agent.handle(["type": "result"])
+            session.phase = .idle
+        }
+        func fresh() { (done, asked, heading, typed) = ([], [], "", ""); session.phase = .idle }
+        func ask(_ text: String) async { fresh(); session.submit(text); #expect(await AppControl.waitUntil(5) { !self.session.isWorking || self.agent.isAtWork }) }
+    }
+
+    @MainActor @Test func aMessageIsLearnedOnceAndThenSentToOthers() async throws {
+        let scene = try ChatScene(); defer { scene.end() }
+        await scene.learn("Sam", "hello", "text Sam on Instagram hello")
+        #expect(scene.routines.all.count == 1 && scene.routines.all.first?.steps.count == 5)   // over three goes, one of them only a look
+        await scene.learn("Alex", "good night", "text Alex on Instagram good night")
+        #expect(scene.routines.all.map(\.phrase) == ["text {1} on Instagram {2}"])
+
+        let before = scene.heard
+        await scene.ask("text Mum on Instagram I'm on my way")
+        #expect(scene.done == ["open_url https://www.instagram.com/direct/inbox/", "press_when_shown Search", "type_text Mum", "press_keys return", "type_text I'm on my way", "press_keys return"])
+        #expect(scene.asked == ["text Mum on Instagram I'm on my way"] && scene.session.reply == "Sent to Mum." && scene.heard == before)   // asked as ever, and no AI
+        #expect(scene.session.preference == Session.savedRoutine && scene.routines.all.first?.uses == 1)
+
+        scene.agrees = false
+        await scene.ask("text Mum on Instagram see you")
+        #expect(scene.session.reply == "Okay, I didn't do it." && scene.done.count == 4 && scene.heard == before && scene.routines.all.count == 1)
+    }
+
+    @MainActor @Test func theWrongChatGoesToTheAIAndNothingIsSent() async throws {
+        let scene = try ChatScene(); defer { scene.end() }
+        await scene.learn("Sam", "hello", "text Sam on Instagram hello")
+        await scene.learn("Alex", "good night", "text Alex on Instagram good night")
+        scene.fresh(); scene.heading = "Samantha"
+        scene.session.submit("text Sam on Instagram I miss you")
+        #expect(await AppControl.waitUntil(5) { scene.heard.contains("isn't the heading of the open chat") })
+        #expect(scene.asked.isEmpty && !scene.done.contains { $0.contains("miss") } && scene.agent.isAtWork && RoutineTrace.isSpoiled)   // the AI goes on, and its half is not learned as the whole
+        #expect(scene.routines.all.first?.fields["failures"] == "1")
+        scene.agent.interrupt()
+
+        // Twice in a row and it is learned afresh.
+        scene.broken = "press_when_shown"
+        await scene.ask("text Kim on Instagram hi")
+        #expect(await AppControl.waitUntil(5) { scene.routines.all.isEmpty && scene.heard.contains("It isn't there.") })
+    }
+
+    @MainActor @Test func aMessageTheAIWroteIsNotLearned() async throws {
+        let scene = try ChatScene(); defer { scene.end() }
+        await scene.learn("Sam", "hello", "text Sam on Instagram hello", again: false)
+        #expect(scene.routines.all.isEmpty)
+        await scene.learn("Sam", "Happy birthday, dear Sam!", "text Sam on Instagram something nice")   // the AI wrote that
+        #expect(scene.routines.all.isEmpty)
+    }
+}
+
+/// The real Claude on a pretend Mac: twice with different words, and the third time without it. Opt-in: AURAFALL_E2E=1 swift test --filter e2eBlanks
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"), arguments: [
+    ["message the design channel on Slack the build is done", "message the marketing channel on Slack lunch is at noon", "message the general channel on Slack I will be ten minutes late"],
+    ["search Amazon for usb cables", "search Amazon for a warm winter jacket", "search Amazon for desk lamps"],
+    ["给我在 Slack 上给 design 频道发 测试完成了", "给我在 Slack 上给 random 频道发 大家辛苦了", "给我在 Slack 上给 general 频道发 我晚点到"],
+]) func e2eBlanks(_ asks: [String]) async throws {
+    let mac = PretendMac(), session = Session.shared, agent = Agent.shared, routines = SavedRoutines.shared, look = RoutineCheck.look
+    AppSettings.shared.speakReplies = false
+    Tools.standIn = { name, args in
+        await mac.run(name, args)
+    }
+    let front = RoutineTrace.front
+    RoutineTrace.front = { mac.front }
+    RoutineCheck.look = {
+        let info = UIElementInfo(role: "AXStaticText", name: "", value: mac.channel, frame: CGRect(x: 540, y: 90, width: 90, height: 20), enabled: true)
+        return .init(things: [.init(info: info, id: "heading")], window: CGRect(x: 0, y: 0, width: 1440, height: 760), field: CGRect(x: 520, y: 700, width: 800, height: 40))
+    }
+    defer { (Tools.standIn, RoutineCheck.look, RoutineTrace.front) = (nil, look, front); AppSettings.shared.speakReplies = true; agent.interrupt(); Agent.clearHistory(); Routine.forgetAll(); session.phase = .idle }
+    if MCPServer.shared.port == 0 { try MCPServer.shared.start() }
+    agent.interrupt(); Agent.clearHistory(); Routine.forgetAll()
+    agent.prewarm()
+    #expect(await AppControl.waitUntil(60) { !agent.warming })
+    var times: [Double] = []
+    for (i, ask) in asks.enumerated() {
+        let start = Date(), isKnown = Routine.replay(ask) != nil
+        session.submit(ask)
+        #expect(await AppControl.waitUntil(60) { !session.isWorking && !agent.isAtWork })
+        times.append(Date().timeIntervalSince(start))
+        _ = await AppControl.waitUntil(20) { !agent.isChecking }
+        try await Task.sleep(for: .seconds(0.3))
+        print("BLANKS\t\(i)\t\(isKnown ? "routine" : "AI")\t\(String(format: "%.2f", times[i])) s\t\(session.reply ?? "nil")\t\(routines.all.map(\.shown))\t\(RoutineTrace.steps.map { $0["tool"] as? String ?? "" }) spoiled \(RoutineTrace.isSpoiled)")
+        if let last = routines.all.last { print("STEPS\t\(last.fields["steps"] ?? "")") }
+        #expect(isKnown == (i == 2))
+    }
+    print("SENT\t\(mac.sent)\t\(mac.page)")
 }

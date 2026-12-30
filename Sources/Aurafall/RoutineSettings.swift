@@ -13,7 +13,7 @@ struct RoutineSettings: View {
             if let text = news?.text ?? routines.problem.map({ Interface.text($0) }) { Text(verbatim: text).font(.caption).foregroundStyle(news?.isGood == true ? AnyShapeStyle(.green) : AnyShapeStyle(.red)) }
         } header: { Text("Routines") } footer: {
             Hint("What \(AppName.current) has done once, it does again without the AI.",
-                 more: "Ask for the same with something else in it, such as another name, and that part becomes a { }. If a step doesn't work, the AI goes on from there. What you teach comes first. Never kept: messages it sends, what went wrong, what you said about something on the screen, passwords and codes, and anything risky. Routines are encrypted and stay on this Mac. An exported file isn't encrypted and can have names and messages in it.")
+                 more: "Ask for the same with something else in it, such as another name, and that part becomes a { }. If a step doesn't work, the AI goes on from there. What you teach comes first. Never kept: what went wrong, what you said about something on the screen, passwords and codes, and anything risky. Routines are encrypted and stay on this Mac. An exported file isn't encrypted and can have names and messages in it.")
         }
     }
 

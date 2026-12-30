@@ -309,10 +309,15 @@ final class Session: ObservableObject {
         Task {
             let steps = RoutineRun()
             await Tools.$turn.withValue(turn) {
-                await steps.run(routine.steps(besides: QuickRoute.openings(in: routine.source, appNamed: AppControl.installedName)))
+                await steps.run(routine.steps(besides: QuickRoute.openings(in: routine.source, appNamed: AppControl.installedName)), for: routine.source)
             }
             guard turn == agent.turn else { return }   // stopped meanwhile
             if steps.interrupted { phase = .idle; return }
+            if steps.declined {
+                finish(text, "Okay, I didn't do it.")
+                phase = .idle
+                return
+            }
             if steps.failed {
                 agent.note("ran the usual steps for the next request, but one failed:\n\(steps.log.joined(separator: "\n"))")
                 phase = .thinking
