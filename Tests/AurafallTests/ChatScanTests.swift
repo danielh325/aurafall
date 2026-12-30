@@ -322,6 +322,22 @@ private func folder() throws -> URL {
     guard case .chats(let none) = CodexRecords(home: old).read(open), none.isEmpty else { Issue.record("an old turn counted"); return }
 }
 
+@Test func makingAChatShorterIsNoAnswer() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), folder = home.appendingPathComponent("projects/one")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let now = Date(), records = ClaudeCodeRecords(home: home), stamp = now.addingTimeInterval(-2).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    let answer = #"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Built."}]}}"#
+    let compact = #"{"type":"system","subtype":"compact_boundary","timestamp":"\#(stamp)"}"#, summary = #"{"type":"user","message":{"content":"This session is being continued"}}"#
+    func write(_ lines: String...) throws { try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: folder.appendingPathComponent("a.jsonl")) }
+    try write(answer, compact, summary)
+    #expect(records.wasCompacted(near: now) && !records.wasCompacted(near: now.addingTimeInterval(60)) && !records.wasCompacted(near: now.addingTimeInterval(-60)))
+    try write(answer, compact, summary, answer)   // it became too long in the middle of the work, and then it answered
+    #expect(!records.wasCompacted(near: now))
+    try write(answer)
+    #expect(!records.wasCompacted(near: now))
+}
+
 @Test func programsAreTracedToTheirApp() {
     let tree = ProcessTree.now(), me = ProcessInfo.processInfo.processIdentifier
     #expect(tree.line(of: me).first == me && tree.line(of: me).count > 1 && tree.names[me]?.isEmpty == false)
@@ -350,7 +366,12 @@ extension SharedAgentTests {
             scan.hands.announce = { [unowned self] in told.append(($0.text, $1)) }
         }
         func end() { (settings.watchChats, settings.watchedChatApps) = before }
-        func see(_ source: ChatScan.Source, _ chats: SeenChat...) async { readings[source] = .chats(chats); await scan.step(); now += 10 }
+        /// With the second look that a finished chat waits for.
+        func see(_ source: ChatScan.Source, _ chats: SeenChat...) async {
+            await look(source, chats)
+            if chats.contains(where: { $0.state == .ended(.finished) }) { await look(source, chats) }
+        }
+        func look(_ source: ChatScan.Source, _ chats: [SeenChat]) async { readings[source] = .chats(chats); await scan.step(); now += 5 }
     }
 
     @MainActor @Test func allSwitchesAreOffAtFirst() async {
@@ -389,6 +410,26 @@ extension SharedAgentTests {
         await scene.see(.claudeCode, chat("旅行计划", .ended(.cancelled), key: "1", app: .terminal))
         #expect(scene.told.last?.text.contains("被停止") == true)
         #expect(scene.told.allSatisfy { $0.text.utf16.count <= AgentAlert.longest })
+    }
+
+    @MainActor @Test func aChatThatGoesOnByItselfHasNotFinished() async {
+        let scene = Scene(), running = chat("Rome", .running), over = chat("Rome", .ended(.finished))
+        defer { scene.end() }
+        // A message that waited in line, or a job in the background, starts it again.
+        for state in [running, over, running, running, over, running] { await scene.look(.orca, [state].map { var chat = $0; chat.app = .orca; return chat }) }
+        #expect(scene.told.isEmpty)
+        var last = over
+        last.app = .orca
+        await scene.look(.orca, [last])
+        #expect(scene.told.isEmpty)
+        await scene.look(.orca, [last])
+        #expect(scene.told.count == 1)
+        await scene.look(.orca, [last])
+        #expect(scene.told.count == 1)
+        // A question or a failure doesn't wait.
+        await scene.look(.claudeWindow, [running])
+        await scene.look(.claudeWindow, [chat("Rome", .ended(.failed))])
+        #expect(scene.told.count == 2)
     }
 
     @MainActor @Test func asksOnScreenAndRoutesLaterAlertsToThePhone() async {

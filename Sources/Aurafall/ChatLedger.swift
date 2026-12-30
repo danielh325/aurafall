@@ -47,6 +47,8 @@ struct SeenChat: Equatable {
     var wasOnScreen = false
     /// The app whose window shows it.
     var host: String?
+    /// When it asked last. A chat can go on working and ask again.
+    var askedAt: Date?
 }
 
 /// Remembers live chats, when they need input, and how they ended.
@@ -114,7 +116,7 @@ struct ChatLedger {
                     endings.append(Ending(chat: now, outcome: .unconfirmed))
                     continue
                 }
-                var asked = now.state != .running && entry.asked
+                var asked = now.state != .running && entry.asked && now.askedAt == entry.chat.askedAt
                 if case .needsInput(let attention) = now.state, !asked {
                     endings.append(Ending(chat: now, outcome: .needsInput(attention)))
                     asked = true
