@@ -240,19 +240,25 @@ final class Unlock: ObservableObject {
     /// Not in a sentence that says no, asks, or is about later, as nobody may be near the Mac. Whose voice it is gets checked all the same.
     nonisolated static func request(in said: String, anywhere: Bool) -> String? {
         if asks(said) { return said }
-        let said = anywhere ? said : QuickRoute.core(said.trimmingCharacters(in: .whitespacesAndNewlines))
         func has(_ pattern: String, _ text: Substring) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        var said = said
+        if !anywhere {
+            // A name may come first: "Jarvis, please unlock my Mac".
+            if let name = said.range(of: #"^\s*[^\s,]+,\s*"#, options: .regularExpression), !has(doubt, said[name]), !has(later, said[name]) { said.removeSubrange(name) }
+            said = QuickRoute.core(said.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
         guard let found = said.range(of: soundsLikeIt, options: [.regularExpression, .caseInsensitive]), anywhere || found.lowerBound == said.startIndex else { return nil }
         func ends(_ sentence: Character) -> Bool { ".!?".contains(sentence) }
         let before = said[..<found.lowerBound].split(omittingEmptySubsequences: false, whereSeparator: ends).last ?? "", after = said[found.upperBound...].prefix { !ends($0) }
         guard !has(doubt, before) else { return nil }
         let whole = "unlock my Mac" + said[found.upperBound...]
-        if asks(whole) { return whole }
+        // From a phone, "unlike my Mac, …" is something else.
+        if asks(whole), anywhere || said[found].lowercased().hasPrefix("unlock") || !has(#"\w"#, said[found.upperBound...]) { return whole }
         return anywhere && !has(doubt, after) && !has(later, after) ? "unlock my Mac" : nil
     }
-    private nonisolated static let soundsLikeIt = #"\bunlock\s+(?:(?:my|me|the|this|your|a)\s+)?(?:mac[\s-]?book(?:\s+(?:pro|air))?|computer|laptop|(?:lock\s+)?screen|it|yourself|mac[ks]?|max|maps?|mag|mate?|match|mark|mask|math|mike|mic|make|neck|back|bag)\b(?![’'-])"#
+    private nonisolated static let soundsLikeIt = #"\bun(?:lock|like|block|luck)(?:\s+(?:(?:my|me|the|this|your|a)\s+)?(?:mac[\s-]?book(?:\s+(?:pro|air))?|computer|laptop|(?:lock\s+)?screen|it|yourself|mac[ks]?|max|maps?|mags?|mate?|match|mark|mask|math|mike|mic|make|neck|back|bag)\b(?![’'-])|(?=\s*(?:[.,!?…]|$)))"#
     private nonisolated static let doubt = #"\b(?:not|never|cannot|no one|nobody|stop|how|why|what|when|who|where|which|whether|if|did|does|should|before|after|until|unless|once)\b|n[’']t\b"#
-    private nonisolated static let later = #"\b(?:in|at|later|tomorrow|tonight|yet|next)\b"#
+    private nonisolated static let later = #"\b(?:in|at|later|soon|tomorrow|tonight|yet|next)\b"#
 
     private nonisolated static func pattern(_ text: String) -> NSRegularExpression { try! NSRegularExpression(pattern: text, options: [.caseInsensitive, .dotMatchesLineSeparators]) }
     private nonisolated static let english = pattern(#"^unlock(?:\s+(?:(?:my|the|this)\s+)?(?:mac[\s-]?book(?:\s+(?:pro|air))?|mack?|computer|laptop|screen))?(?:,?\s+(?:up|again|now|please|for\s+me))*(?:(?:[.!?,;]++\s*(?:(?:and\s+then|and|then)\s+)?|\s+(?:and\s+then|and|then)\s+)(\S.*)|[\s.!?]*)$"#)

@@ -342,14 +342,17 @@ final class PretendLockScreen {
 /// A locked Mac can hardly be asked for anything else, so "unlock my back" is clear there.
 @Test func aLockedMacKnowsWhatWasMeant() {
     func understood(_ text: String, _ anywhere: Bool) -> String? { Unlock.request(in: text, anywhere: anywhere).flatMap(Unlock.rest) }
-    for (text, rest) in ["Unlock my back.": "", "unlock my Mac": "", "Please unlock my map": "", "Can you unlock my max for me?": "", "unlock it": "", "Unlock the lock screen": "", "unlock my mat and open Notes": "open Notes", "解锁我的电脑": ""] {
+    for (text, rest) in ["Unlock my back.": "", "unlock my Mac": "", "Please unlock my map": "", "Can you unlock my max for me?": "", "unlock it": "", "Unlock the lock screen": "", "unlock my mat and open Notes": "open Notes", "解锁我的电脑": "",
+                         "Unlike my MacBook.": "", "unblock my Mac": "", "unlock my mags": "", "Jarvis, unlock.": "", "Jarvis, unlike...": "", "Jarvis, can you unlock my Mac?": "", "Jarvis, please unlock my back": "", "Jarvis, unlock my Mac and open Notes": "open Notes"] {
         for anywhere in [true, false] { #expect(understood(text, anywhere) == rest, "\(text)") }
     }
     // At the Mac itself other words may come around it. A phone is also asked for other things.
     for text in ["Hello? Unlock my MacBook.", "I'm back, unlock it", "Unlock my Mac I'm back", "open Notes and unlock my Mac", "Stop. Unlock my Mac"] {
         #expect(understood(text, true) == "" && understood(text, false) == nil, "\(text)")
     }
-    let others = ["Don't unlock my back", "how do I unlock my back?", "I can't unlock my Mac", "When I get home, unlock my Mac", "unlock my Mac in an hour", "unlock my Mac when I'm back", "if that's me, unlock it", "unlock my phone", "unlock my iPhone",
+    #expect(understood("Unlike my Mac and open Notes", true) == "open Notes")
+    for text in ["Unlike my Mac, my phone is fast", "Unlike my Mac and my iPad, it's new", "Tomorrow, unlock my Mac", "Never, unlock my Mac", "I unlock my Mac every day", "Jarvis can unlock my Mac", "You know, Jarvis can unlock my Mac"] { #expect(understood(text, false) == nil, "\(text)") }
+    let others = ["It won't unlock.", "how do I unlock?", "unlucky", "I like my Mac", "Don't unlock my back", "how do I unlock my back?", "I can't unlock my Mac", "When I get home, unlock my Mac", "unlock my Mac in an hour", "unlock my Mac when I'm back", "if that's me, unlock it", "unlock my phone", "unlock my iPhone",
                   "unlock the door", "unlock this PDF", "unlock the note called Mac", "unlocked", "unlock my macro", "unlock Mac's potential", "Unlock my Macintosh emulator", "lock my Mac", "scroll down", "不要解锁我的电脑", ""]
     for text in others { for anywhere in [true, false] { #expect(Unlock.request(in: text, anywhere: anywhere) == nil, "\(text)") } }
 }

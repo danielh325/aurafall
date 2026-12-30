@@ -329,8 +329,10 @@ final class Voice {
                 guard !Task.isCancelled else { return }
                 guard let text else { continue }
                 if isLeaving(text, atPause: isPause) { return sayBye(text) }
-                guard let rest = Self.name.rest(of: text) else { continue }
-                if Self.isScreenLocked() {   // also if it only just was
+                let isLocked = Self.isScreenLocked()   // also if it only just was
+                // "Jarvis, unlock my Mac" is clear without a greeting too, but "Jarvis can unlock my Mac" is no request.
+                guard let rest = Self.name.rest(of: text) ?? (isLocked && Self.name.isIn(text) ? Unlock.request(in: text, anywhere: false) : nil) else { continue }
+                if isLocked {
                     let request = Unlock.request(in: rest, anywhere: true)
                     if who.isObeyed {
                         Session.shared.unlocker.wake()
