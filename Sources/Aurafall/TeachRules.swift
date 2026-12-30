@@ -1,6 +1,6 @@
 import Foundation
 
-/// A lasting preference: when something is the case, do this. Made in Settings › Teach, and always in this one form.
+/// A lasting preference: when something is the case, do this. Made in Settings › Teach or by voice, and always in this one form.
 struct TeachRule: Codable, Equatable, Identifiable {
     /// How to say things, or how to do them.
     enum Section: String, Codable, CaseIterable, Identifiable {
@@ -173,8 +173,11 @@ final class TeachRules: ObservableObject {
         }
         rule.changed = now
         set(all.filter { $0.id != rule.id } + [rule])
-        return rule
+        TeachMerge.shared.tidy(self)
+        return self.rule(TeachMerge.shared.standIn(for: rule.id)) ?? rule
     }
+    /// One that had become part of another.
+    func bringBack(_ rule: TeachRule) { if self.rule(rule.id) == nil { set(all + [rule]) } }
     func pause(_ id: UUID, _ isPaused: Bool) {
         follow(id, isPaused: isPaused)
         ReactionLog.shared.ruleChanged(id, isOff: isPaused)

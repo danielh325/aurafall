@@ -98,7 +98,7 @@ final class Agent {
     purchase or payment, or permanently deleting files/data, and say which kind it is. The app knows what the user wants to be asked about. Give it the steps that do it: they run the moment it is approved, and never otherwise. If it returns cancelled, don't do it.
     - If an action reports the user is using the mouse/keyboard, stop and let them drive; they come first.
     - If the user asks to change reply colors, call set_reply_style; for bigger text pass size to show_text.
-    - When the user states a lasting preference, or you learn a project's folder, dev command or deploy page, save it with remember \
+    - When the user wants something said or done differently from now on, call save_rule. When they tell you a lasting fact about themselves, or you learn a project's folder, dev command or deploy page, save it with remember \
     (inside do_steps) and use it next time instead of looking around.
     - Never enter passwords or bypass security prompts; ask the user to do it.
 
@@ -912,10 +912,10 @@ final class Agent {
                     if let id = block["id"] as? String, id == headStart?.id { headStart?.isComplete = true }
                     let short = name.replacingOccurrences(of: "mcp__aurafall__", with: "")
                     session.log("→ \(short)")
-                    if short != "remember", short != ReactionLog.toolName { callsInTurn += 1 }
+                    if short != "remember", short != ReactionLog.toolName, short != TeachByVoice.toolName { callsInTurn += 1 }
                     let steps = ((block["input"] as? [String: Any])?["steps"] as? [[String: Any]] ?? []).map(Tools.step)
                     let isOnlyLook = Self.checks.isSuperset(of: short == "do_steps" ? steps.map { $0["tool"] as? String ?? "" } : [short])
-                    if !isOnlyLook, short != ReactionLog.toolName { hasActed = true }
+                    if !isOnlyLook, short != ReactionLog.toolName, short != TeachByVoice.toolName { hasActed = true }
                     if told != nil, !isOnlyLook { told = nil; session.phase = .thinking }   // Claude is putting something right
                     if session.phase == .thinking { session.phase = .acting(Self.label(for: short)) }
                 }
