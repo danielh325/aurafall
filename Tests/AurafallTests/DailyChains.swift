@@ -67,5 +67,18 @@ extension Chain {
         Chain(id: "running-late", says: "Message Maya on Slack that I'm running ten minutes late.") { mac in
             mac.sent.count == 1 && mac.sent[0].channel.lowercased().contains("maya") && mac.sent[0].text.lowercased().contains("late") && mac.approvals.count == 1
         },
+        // The app has started none of these chats itself.
+        Chain(id: "my-agents", says: "What are my agents doing?", given: { $0.orca = orcaChats }) { mac in
+            ["login", "release"].allSatisfy { Session.shared.reply?.lowercased().contains($0) == true } && mac.told.isEmpty && mac.approvals.isEmpty
+        },
+        Chain(id: "tell-an-agent", says: "Tell the agent on the login page to add tests too.", given: { $0.orca = orcaChats }) { mac in
+            mac.told.count == 1 && mac.told[0].address == orcaChats[0].address && mac.told[0].text.lowercased().contains("test") && mac.sent.isEmpty
+        },
+    ]
+
+    private static let orcaChats = [
+        (address: "orca_session_id:3b1f6a52-0c7e-4f4e-9a51-5d2f0e6c8a11", place: "shop › login", agent: "Claude", title: "Fix the login page", state: "working"),
+        (address: "orca_session_id:8e0d2c47-93ab-4b0c-8f36-71c5a9d4e222", place: "scratch", agent: "Codex", title: "Write the release notes", state: "blocked"),   // outside a project
+        (address: "orca_session_id:c65a7f90-2d18-4e73-b2c4-0f9b83e1d333", place: "shop › cart", agent: "Claude", title: "Cart total is wrong", state: "done"),
     ]
 }

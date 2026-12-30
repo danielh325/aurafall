@@ -248,7 +248,6 @@
 "indigo" = "靛蓝";
 "Install" = "安装";
 "Installing…" = "正在安装…";
-"iPhone or browser" = "iPhone 或浏览器";
 "It can be learned again when you next ask for it." = "下次你再要求时可以重新学会。";
 "It can do everything %@ can: see your screen, click and type. Everything between the two is encrypted." = "它能做 %@ 能做的一切：查看屏幕、点击和输入。两者之间的内容全部加密。";
 "It can't use this Mac any more, and what it asked for stops. You can pair it again later." = "它将不能再使用这台 Mac，它要求的操作也会停止。以后可以重新配对。";
@@ -399,6 +398,7 @@
 "People I add" = "我添加的人";
 "Permissions" = "权限";
 "Phone" = "手机";
+"Phone app" = "手机应用";
 "Phone or away" = "手机或离开时";
 "Phones only allow a microphone with Tailscale's HTTPS certificates. They list your Mac's name publicly." = "手机只有在使用 Tailscale 的 HTTPS 证书时才允许使用麦克风。证书会公开列出你的 Mac 名称。";
 "Phones use it if they can't get here directly." = "手机无法直接连接时会使用它。";
@@ -537,6 +537,7 @@
 "Tailscale couldn't connect" = "Tailscale 无法连接";
 "Tailscale is missing" = "缺少 Tailscale";
 "Tailscale is off" = "Tailscale 已关闭";
+"Tailscale or browser" = "Tailscale 或浏览器";
 "Tailscale needs you to sign in" = "Tailscale 需要登录";
 "Tailscale works too" = "Tailscale 也可以用";
 "Take the file to another Mac, or keep it as a backup." = "可以把文件带到另一台 Mac，或留作备份。";
@@ -699,7 +700,7 @@
 "Your Mac slept for %@ of the %@, so %@ couldn't work then." = "在 %2$@ 中，你的 Mac 睡眠了 %1$@，所以 %3$@ 当时无法工作。";
 "Your Mac stayed awake for all %@ with the lid closed." = "合盖的 %@ 里，你的 Mac 一直保持唤醒。";
 "Your Mac was locked %@ after %@." = "%2$@后 %1$@，你的 Mac 已锁定。";
-"Your phone needs %@ for Android 2.2 or newer, and no other app or account." = "手机需要 %@ Android 版 2.2 或更新版本，不需要其他应用或账户。";
+"Your phone needs %@ for iPhone or Android 2.2 or newer, and no other app or account." = "手机需要 %@ iPhone 版，或 Android 版 2.2 或更新版本，不需要其他应用或账户。";
 "Your requests and pictures of your screen go to %@, which bills you." = "你的请求和屏幕画面会发送到 %@，由它向你收费。";
 "Your rule went along: %@" = "已附上你的规则：%@";
 "Your rule: “%@”" = "你的规则：“%@”";

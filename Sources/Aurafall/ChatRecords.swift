@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// What runs on this Mac and who started it.
 struct ProcessTree: Sendable {
@@ -76,6 +77,10 @@ struct ClaudeCodeRecords: Sendable {
 
     struct Session { let id: String, pid: pid_t, name: String, entry: String, status: String, since: Date }
 
+    /// Chats are looked at every few seconds, and an idle one's file stays as it is.
+    private struct Known { let file: URL, size: UInt64, changed: Date, ending: AgentAlert.Outcome }
+    private let known = OSAllocatedUnfairLock<[String: Known]>(uncheckedState: [:])
+
     func sessions() -> [Session]? {
         let folder = home.appendingPathComponent("sessions")
         guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return nil }
@@ -142,9 +147,23 @@ struct ClaudeCodeRecords: Sendable {
         return false
     }
 
-    /// From the end of what was said. Idle alone could also mean that the user stopped it.
     func ending(of session: String) -> AgentAlert.Outcome {
-        guard let file = transcript(for: session) else { return .unconfirmed }
+        let last = known.withLockUnchecked { $0[session] }
+        if let last, let now = Self.stamp(last.file), now == (last.size, last.changed) { return last.ending }
+        // The stamp comes first: what is written while reading counts as new next time.
+        guard let file = transcript(for: session), let (size, changed) = Self.stamp(file) else { return .unconfirmed }
+        let ending = ending(in: file)
+        known.withLockUnchecked { $0[session] = Known(file: file, size: size, changed: changed, ending: ending) }
+        return ending
+    }
+
+    private static func stamp(_ file: URL) -> (size: UInt64, changed: Date)? {
+        guard let now = try? FileManager.default.attributesOfItem(atPath: file.path), let size = now[.size] as? UInt64, let changed = now[.modificationDate] as? Date else { return nil }
+        return (size, changed)
+    }
+
+    /// From the end of what was said. Idle alone could also mean that the user stopped it.
+    private func ending(in file: URL) -> AgentAlert.Outcome {
         for limit in [200_000, 3_000_000] {
             guard let (lines, _) = LogTail.lines(of: file, last: limit) else { return .unconfirmed }
             for line in lines.reversed() where line.range(of: Data(#""message""#.utf8)) != nil {

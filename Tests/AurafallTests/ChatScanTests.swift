@@ -221,6 +221,9 @@ private func part(_ role: String, _ depth: Int, _ label: String = "", value: Str
     #expect(try seen("done", .cancelled).state == .ended(.cancelled) && seen("done").place == .orca("Jarvis main"))
     #expect(try JSONDecoder().decode(ChatReaders.OrcaAgent.self, from: Data(#"{"paneKey":"p","agent":"codex","state":"working"}"#.utf8)).seen { .finished }?.agent == "Codex")   // without a repository or an ID
     #expect(ChatReaders.agreed([]) == .finished && ChatReaders.agreed([.failed, .failed]) == .failed && ChatReaders.agreed([.finished, .cancelled]) == .unconfirmed)
+    // One chat outside a project once kept all of them from being listed.
+    let outside = json.replacing(#""repo":"Jarvis","#, with: ""), chat = try JSONDecoder().decode(OrcaChats.Chat.self, from: Data(outside.utf8))
+    #expect(chat.place == "main" && chat.address == "orca_session_id:010e8f17-02f9-4911-9edd-653f8f60547c")
 }
 
 // MARK: Records
@@ -268,6 +271,20 @@ private func folder() throws -> URL {
         #expect(read()["term"]?.state == .ended(outcome), "\(outcome)")
     }
     #expect(records.ending(of: "nobody") == .unconfirmed)
+
+    // Read again only once the file has changed.
+    let file = home.appendingPathComponent("projects/b/term.jsonl"), day = Date(timeIntervalSince1970: 1_798_397_583)
+    func write(_ line: String, at date: Date) throws { try say("term", [line]); try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path) }
+    let asLong = answer.replacingOccurrences(of: "end_turn", with: "max_tokens").replacingOccurrences(of: "Done.", with: "Don")
+    #expect(asLong.utf8.count == answer.utf8.count)
+    try write(answer, at: day)
+    #expect(records.ending(of: "term") == .finished)
+    try write(asLong, at: day)
+    #expect(records.ending(of: "term") == .finished)
+    try write(asLong, at: day + 1)
+    #expect(records.ending(of: "term") == .failed)
+    try FileManager.default.moveItem(at: file, to: home.appendingPathComponent("projects/a/term.jsonl"))
+    #expect(records.ending(of: "term") == .failed)
     guard case .closed = ClaudeCodeRecords(home: home.appendingPathComponent("none")).read(open) else { Issue.record("Claude Code isn't there"); return }
 }
 

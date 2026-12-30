@@ -1,0 +1,55 @@
+name: Tests
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch replaces the run in progress.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: xcode-27
+    timeout-minutes: 80
+    env:
+      # These use the Mac's voices, sound or saved phones and sometimes fail in a full run here, so they run by themselves.
+      APART: aChinesePhoneIsAnsweredInChinese|theMandarinVoiceCanBeChosen|aPhoneCanLeaveTheLanguageToTheMac|textGoesAwayOnceRead|hearsPeopleTalkOverAReplyButNotTheReply
+      # GitHub's Mac misreads "Save As…" in this test's picture every time.
+      PICTURE: tellsButtonsApartInAPicture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - name: Download packages, trying again if the network drops
+        run: for i in 1 2 3; do swift package resolve && exit 0; sleep 20; done; exit 1
+      - run: swift build --build-tests
+      - name: Most tests
+        timeout-minutes: 45
+        run: .github/run-mac-tests.sh swift test --skip-build --no-parallel --skip "$APART|$PICTURE"
+      - name: Tests that need the Mac to themselves
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: .github/run-mac-tests.sh swift test --skip-build --no-parallel --filter "$APART"
+      - name: Reading a button from a picture (may fail here)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 12
+        run: .github/run-mac-tests.sh swift test --skip-build --no-parallel --filter "$PICTURE"
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: Android/Jarvis
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./gradlew --no-daemon --console=plain --continue testDebugUnitTest assembleDebug

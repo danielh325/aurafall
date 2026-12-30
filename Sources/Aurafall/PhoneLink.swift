@@ -184,10 +184,10 @@ final class PhoneLink: ObservableObject {
         audio.discard(id)
         phones.remove(id)
         followers.remove(id)
+        alertClients.remove(id)
         knows[id] = nil
         lastWords[id] = nil
         (interruptions[id], talkedOver[id]) = (nil, nil)
-        alertClients.remove(id)
         if agentAlerts.removeValue(forKey: id) != nil { agentAlertsChanged() }
         server.drop(id)
         ScreenWatch.shared.end(id)
@@ -464,7 +464,8 @@ final class PhoneLink: ObservableObject {
     private func run(_ r: HTTPRequest, by phone: UUID, preview: PhoneAudio.Preview?) async -> PhoneAnswer {
         let id = r.headers["x-request-id"].flatMap(UUID.init)
         defer { preview?.text.cancel(); forgetOpened(for: id) }
-        let said: String, came = Date(), isByItself = r.headers["x-by-itself"] != nil
+        var said: String
+        let came = Date(), isByItself = r.headers["x-by-itself"] != nil
         let ended = r.headers["x-spoken-ago"].flatMap(Int.init).flatMap { (0...600_000).contains($0) ? came.addingTimeInterval(-Double($0) / 1000) : nil }
         var during: ClosedRange<Date>?   // when it was said, if the phone knows
         var language = language(of: r)
@@ -504,7 +505,9 @@ final class PhoneLink: ObservableObject {
                 if let why = await report(samples) { answer.merge(["like": Int((max(0, why.like) * 100).rounded()), "needed": Int((why.needed * 100).rounded()), "other": why.isOther]) { $1 } }
                 return .json(answer)
             }
-            if Unlock.asks(WakeName(AppSettings.shared.wakeName).rest(of: said) ?? said) {
+            let asked = Self.names.lazy.compactMap { [said] in $0.rest(of: said) }.first ?? said
+            if let request = session.unlocker.isLocked ? Unlock.request(in: asked, anywhere: false) : Unlock.asks(asked) ? asked : nil {
+                said = request
                 byOwner = await mayUnlock(samples)
                 guard session.stops == stopsBefore else { return .json(["status": "stopped", "heard": ""]) }   // said while this was being looked at
             }

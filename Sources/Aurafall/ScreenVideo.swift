@@ -68,8 +68,10 @@ actor ScreenVideo {
                 look = .sharp
             } else { continue }
             if encoder == nil || size != picture.size {   // another display; begins with a whole picture
-                size = picture.size
-                encoder = try ScreenEncoder(width: size.width, height: size.height)
+                let new = picture.size
+                size = new
+                // Starting one can take seconds and would hold up `watch`, so the phone would count as gone.
+                encoder = try await Task.detached(priority: .userInitiated) { try ScreenEncoder(width: new.width, height: new.height) }.value
                 last = 0
             }
             guard let encoder else { return }

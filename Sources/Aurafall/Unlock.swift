@@ -207,6 +207,8 @@ final class Unlock: ObservableObject {
     nonisolated static let done = "Your Mac is unlocked."
     nonisolated static let notSetUp = "I can't unlock your Mac yet. Save its password in Settings › My voice on your Mac first."
     nonisolated static let needsVoice = "I only unlock your Mac when I'm sure it's your voice. Say my name and “unlock my Mac” in one breath, and check that Settings › My voice isn't set to Everyone."
+    /// Only said aloud, at the Mac: it isn't true any more once somebody can read it.
+    nonisolated static let onlyUnlocks = "Your Mac is locked. Say my name and “unlock my Mac”."
     nonisolated static let newVoice = "Your recorded voice has changed, so I need your Mac's password once more. Type it in Settings › My voice on your Mac."
     nonisolated static let changed = "The saved password isn't right any more, so I removed it. Save the new one in Settings › My voice on your Mac."
     nonisolated static let unreadable = "macOS didn't let me read the saved password. On your Mac, click Try it in Settings › My voice and choose Always Allow. If your login keychain locks with the screen, turn that off in Keychain Access."
@@ -233,8 +235,33 @@ final class Unlock: ObservableObject {
     }
     nonisolated static func asks(_ text: String) -> Bool { rest(of: text) != nil }
 
+    /// The same for a locked Mac, put the way `rest(of:)` knows it. "Unlock my back" can only mean the Mac there.
+    /// `anywhere`: said at the Mac itself, which does nothing else while locked, so other words may come first. A phone is asked for all sorts of things.
+    /// Not in a sentence that says no, asks, or is about later, as nobody may be near the Mac. Whose voice it is gets checked all the same.
+    nonisolated static func request(in said: String, anywhere: Bool) -> String? {
+        if asks(said) { return said }
+        func has(_ pattern: String, _ text: Substring) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        var said = said
+        if !anywhere {
+            // A name may come first: "Jarvis, please unlock my Mac".
+            if let name = said.range(of: #"^\s*[^\s,]+,\s*"#, options: .regularExpression), !has(doubt, said[name]), !has(later, said[name]) { said.removeSubrange(name) }
+            said = QuickRoute.core(said.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        guard let found = said.range(of: soundsLikeIt, options: [.regularExpression, .caseInsensitive]), anywhere || found.lowerBound == said.startIndex else { return nil }
+        func ends(_ sentence: Character) -> Bool { ".!?".contains(sentence) }
+        let before = said[..<found.lowerBound].split(omittingEmptySubsequences: false, whereSeparator: ends).last ?? "", after = said[found.upperBound...].prefix { !ends($0) }
+        guard !has(doubt, before) else { return nil }
+        let whole = "unlock my Mac" + said[found.upperBound...]
+        // From a phone, "unlike my Mac, …" is something else.
+        if asks(whole), anywhere || said[found].lowercased().hasPrefix("unlock") || !has(#"\w"#, said[found.upperBound...]) { return whole }
+        return anywhere && !has(doubt, after) && !has(later, after) ? "unlock my Mac" : nil
+    }
+    private nonisolated static let soundsLikeIt = #"\bun(?:lock|like|block|luck)(?:\s+(?:(?:my|me|the|this|your|a)\s+)?(?:mac[\s-]?book(?:\s+(?:pro|air))?|computer|laptop|(?:lock\s+)?screen|it|yourself|mac[ks]?|max|maps?|mags?|mate?|match|mark|mask|math|mike|mic|make|neck|back|bag)\b(?![’'-])|(?=\s*(?:[.,!?…]|$)))"#
+    private nonisolated static let doubt = #"\b(?:not|never|cannot|no one|nobody|stop|how|why|what|when|who|where|which|whether|if|did|does|should|before|after|until|unless|once)\b|n[’']t\b"#
+    private nonisolated static let later = #"\b(?:in|at|later|soon|tomorrow|tonight|yet|next)\b"#
+
     private nonisolated static func pattern(_ text: String) -> NSRegularExpression { try! NSRegularExpression(pattern: text, options: [.caseInsensitive, .dotMatchesLineSeparators]) }
-    private nonisolated static let english = pattern(#"^unlock(?:\s+(?:(?:my|the|this)\s+)?(?:macbook(?:\s+(?:pro|air))?|mack?|computer|laptop|screen))?(?:,?\s+(?:up|again|now|please|for\s+me))*(?:(?:[.!?,;]++\s*(?:(?:and\s+then|and|then)\s+)?|\s+(?:and\s+then|and|then)\s+)(\S.*)|[\s.!?]*)$"#)
+    private nonisolated static let english = pattern(#"^unlock(?:\s+(?:(?:my|the|this)\s+)?(?:mac[\s-]?book(?:\s+(?:pro|air))?|mack?|computer|laptop|screen))?(?:,?\s+(?:up|again|now|please|for\s+me))*(?:(?:[.!?,;]++\s*(?:(?:and\s+then|and|then)\s+)?|\s+(?:and\s+then|and|then)\s+)(\S.*)|[\s.!?]*)$"#)
     private nonisolated static let chinese = pattern(#"^(?:请|麻烦)?你?(?:帮我)?(?:解锁(?:一下)?(?:我的|这台)?\s*(?:mac|电脑|屏幕)?|把?(?:我的|这台)?\s*(?:mac|电脑|屏幕)\s*解锁(?:一下)?)(?:(?:[，,；;。.！!]++\s*(?:然后|并且|并|再)?|\s*(?:然后|并且|并|再))\s*(\S.*)|[\s。.！!]*)$"#)
 }
 

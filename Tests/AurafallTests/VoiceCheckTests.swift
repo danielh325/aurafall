@@ -379,8 +379,22 @@ extension SharedAgentTests {
             #expect(await AppControl.waitUntil(5) { mac.locked == !opens } && mac.keys.isEmpty == !opens, "\(speaker) asks after a pause")
         }
 
-        // A loud fan is no reason to wait for the end of the request forever, nor to take somebody else for the owner.
+        // Other words may come first. And whoever wants something else, or was misunderstood, hears why nothing happens, but only the owner.
         scene.agent.interrupt()
+        let speaker = Speaker.shared
+        (settings.speakReplies, Speaker.volume) = (true, 0)
+        for (parts, isOwner, opens) in [([("Hey Jarvis. Hello? Unlock my MacBook", silence: 1.6)], true, true), ([("Hey Jarvis, scroll down", silence: 2.5)], true, false),
+                                        ([("Hey Jarvis", silence: 5.5)], true, false), ([("Hey Jarvis", silence: 6.5)], false, false)] {
+            speaker.stop()
+            session.phase = .idle
+            let mac = try await say(parts, by: isOwner ? owner : others[0])
+            #expect(await AppControl.waitUntil(isOwner ? 5 : 0) { speaker.isSpeaking } == isOwner, "\(parts[0].0), by the owner: \(isOwner)")
+            #expect(mac.locked == !opens && session.reply == (opens ? Unlock.done : nil))
+        }
+        speaker.stop()
+        (settings.speakReplies, Speaker.volume) = (false, 1)
+
+        // A loud fan is no reason to wait for the end of the request forever, nor to take somebody else for the owner.
         for (speaker, opens) in [(others[0], false), (owner, true)] {
             session.phase = .idle
             let mac = try await say(asks, by: speaker, fan: 0.3)
@@ -389,6 +403,8 @@ extension SharedAgentTests {
 
         // The bar is there without listening. "Bye Jarvis" puts it away all the same, but not on a locked Mac or when a stranger says it.
         for (speaker, isLocked, stays) in [(owner, true, true), (others[0], false, true), (owner, false, false)] {
+            voice.stop()   // or a late look at the owner's goodbye would close it in the next one's turn
+            voice.waitForName()
             (session.phase, session.isOpen) = (.idle, true)
             _ = try await say([("Bye Jarvis", silence: 1.2)], by: speaker, isLocked: isLocked)
             #expect(await AppControl.waitUntil(stays ? 0 : 5) { session.isOpen == stays && !session.micOn }, "\(speaker), locked: \(isLocked)")

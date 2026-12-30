@@ -11,13 +11,13 @@ final class OrcaChats {
         let orcaSessionId: UUID?
         let kind: String
         let agent: String
-        let workspace: String
-        let repo: String
+        let workspace: String?
+        let repo: String?   // none in a folder that isn't a project
         let title: String?
         let state: String
         var address: String { "orca_session_id:" + (orcaSessionId?.uuidString.lowercased() ?? "") }
         /// How to say where it is: "Jarvis main".
-        var place: String { Self.spokenPlace(repo: repo, workspace: workspace) }
+        var place: String { Self.spokenPlace(repo: repo ?? "", workspace: workspace ?? "") }
         static let longestPlace = 28
         static func spokenPlace(repo: String, workspace: String) -> String {
             let place = repo.isEmpty || workspace.localizedCaseInsensitiveContains(repo) ? workspace : "\(repo) \(workspace)"
