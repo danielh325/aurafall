@@ -100,6 +100,7 @@ struct GeneralSettings: View {
                 }
             }
             RoutineSettings()
+            TimingSettings()
             Section {
                 TextField("Path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
             } header: { Text("Claude Code") } footer: {

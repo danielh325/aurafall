@@ -859,6 +859,7 @@ final class Voice {
             SaidOnce.shared.did(heard, by: .mac, during: during)
             Agent.shared.opened = opened
             openedAt = nil
+            TimingLog.shared.spoke(until: during.upperBound)
             session.submit(heard, note: note, isSpokenHere: true, isCalled: isCalled)
             if session.micOn, !session.asksToStop(heard) { session.showHeard(heard) }   // not after "bye"
             Agent.shared.opened = next

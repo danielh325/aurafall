@@ -106,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Language.standard = AppSettings.shared.ownLanguage
         TeachMerge.shared.tidy()
         SavedRoutines.shared.tidy()
+        TimingLog.shared.tidy()
         AppSettings.shared.splitConfirmations()
         Agent.shared.prewarm()
         if Self.needsSetup { showOnboarding() } else { showBarOrChoice() }

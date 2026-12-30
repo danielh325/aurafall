@@ -30,6 +30,7 @@ final class PhoneSpeech {
                     try await reader(text) { part in
                         self.says += sentences.next(Double(part.count) / Double(Self.rate)).map { (self.sound.count + 2 * Int($0.at * Double(Self.rate)), $0.text) }
                         self.sound += Wave.bytes(part)
+                        self.script.soundBegins()
                         self.wake()
                     }
                 } catch {

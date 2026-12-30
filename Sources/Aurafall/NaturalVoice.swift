@@ -150,6 +150,7 @@ final class NaturalVoice: ObservableObject {
                 buffer.floatChannelData![0].update(from: part, count: part.count)
                 // Asking the engine anything in here would freeze the app when the reply is stopped: `player.stop()` waits for this, and this for the engine.
                 player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in signal.yield() }
+                script.soundBegins()
                 (scheduled, seconds) = (scheduled + 1, seconds + Double(part.count) / format.sampleRate)
             }
         }
