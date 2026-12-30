@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 final class ScreenWatch: ObservableObject {
     static let shared = ScreenWatch()
-    struct Picture { let tag: String, jpeg: Data }
+    struct Picture { let tag: String, jpeg: Data, taken: ContinuousClock.Instant }
 
     /// Seconds between two pictures, how long a phone waits for a change, and how soon somebody who stopped asking has left. (Tests wait less.)
     var every = 0.8, patience = 10.0, leavesAfter = 4.0
@@ -22,6 +22,10 @@ final class ScreenWatch: ObservableObject {
     /// Views that were ended here. The phone has to open a new one to go on.
     private var ended: Set<String> = []
     private var latest: (picture: Picture, at: Date)?
+    private var lastScroll = ContinuousClock.now - .seconds(60)
+    /// Seconds between two pictures just after a scroll, for so long.
+    private static let hurry = 0.12, hurries = Duration.seconds(1)
+    private var pace: Double { ContinuousClock.now - lastScroll < Self.hurries ? min(every, Self.hurry) : every }
     private var leaving: Task<Void, Never>?, awake: NSObjectProtocol?, sign: NSPanel?
 
     enum Outcome { case picture(Picture), unchanged, ended }
@@ -36,8 +40,10 @@ final class ScreenWatch: ObservableObject {
             do { picture = try await self.picture() }
             catch where ended.contains(view) { return .ended }
             if ended.contains(view) { return .ended }
+            if picture.taken < lastScroll { continue }   // somebody has scrolled meanwhile, so it is out of date
             if picture.tag != tag { return .picture(picture) }
-            try await Task.sleep(for: .seconds(every))
+            let seen = lastScroll, next = Date() + pace
+            while Date() < next, lastScroll == seen { try await Task.sleep(for: .seconds(min(pace, 0.03))) }
         } while Date() < end && !isGone()
         return ended.contains(view) ? .ended : .unchanged
     }
@@ -45,18 +51,19 @@ final class ScreenWatch: ObservableObject {
     /// Several phones share a picture, and nobody can make the Mac take more than one at a time.
     private var taking: Task<Picture, Error>?
     private func picture() async throws -> Picture {
-        if let latest, Date().timeIntervalSince(latest.at) < every * 0.9 { return latest.picture }
+        if let latest, latest.picture.taken >= lastScroll, Date().timeIntervalSince(latest.at) < pace * 0.9 { return latest.picture }
         if let taking { return try await taking.value }
         // Fan out the finished picture, including its tag. Only the originating
         // task may populate the cache, and only while its view is still live.
         let task = Task<Picture, Error> {
+            let taken = ContinuousClock.now
             let jpeg = try await take()
             try Task.checkCancellation()
             let tag = await Task.detached(priority: .utility) {
                 SHA256.hash(data: jpeg).prefix(12).map { String(format: "%02x", $0) }.joined()
             }.value
             try Task.checkCancellation()
-            return Picture(tag: tag, jpeg: jpeg)
+            return Picture(tag: tag, jpeg: jpeg, taken: taken)
         }
         taking = task
         defer { if taking == task { taking = nil } }
@@ -75,6 +82,12 @@ final class ScreenWatch: ObservableObject {
         watching[view] = nil
         if watching.isEmpty { leaving?.cancel(); leave() }
     }
+
+    /// Whether somebody at the Mac ended this view.
+    func hasEnded(_ view: String) -> Bool { ended.contains(view) }
+    /// A phone has just scrolled. Whoever gets pictures gets the next one at once, and none from before.
+    func scrolled() { lastScroll = .now }
+
     /// Where a video comes from. Tests replace it.
     var source: () -> any VideoSource = { ScreenSource() }
 

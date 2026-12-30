@@ -206,7 +206,7 @@ final class PhoneLink: ObservableObject {
     /// What can be asked for, and how large its body may be.
     private static let routes: [String: (method: String, limit: Int)] = [
         "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/wake": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
-        "/v1/audio": ("POST", 300_000), "/v1/overheard": ("POST", 300_000), "/v1/audio/whole": ("POST", 0), "/v1/called": ("POST", 0),
+        "/v1/audio": ("POST", 300_000), "/v1/overheard": ("POST", 300_000), "/v1/audio/whole": ("POST", 0), "/v1/called": ("POST", 0), "/v1/scroll": ("POST", 512),
         "/v1/agent-alert/ack": ("POST", 512),
         "/v1/voice": ("GET", 0), "/v1/voice/begin": ("POST", 512), "/v1/voice/sentence": ("POST", Wave.maxBytes), "/v1/voice/learn": ("POST", 0),
         "/v1/settings": ("GET", 0), "/v1/settings/change": ("POST", 64_000),
@@ -318,6 +318,7 @@ final class PhoneLink: ObservableObject {
         case "/v1/stop": Session.shared.submit("stop", from: phone.id); return .done
         case "/v1/screen": return if let view = r.headers["x-live"] { await watch(view, r, on: connection, phone) } else { await screen(for: phone.id) }
         case "/v1/screen/video": return await film(r.headers["x-live"] ?? "", on: connection, phone)
+        case "/v1/scroll": return await scroll(r, phone)
         case "/v1/unpair":
             connection.phone = nil   // so that this answer still gets through
             remove(phone.id)
@@ -698,6 +699,25 @@ final class PhoneLink: ObservableObject {
         ScreenWatch.shared.left(view)
         return nil
     }
+
+    /// Scrolls the active window for somebody who watches it: at once, without the AI. Never while a request is worked on, as what it is about to click would move away.
+    private func scroll(_ r: HTTPRequest, _ phone: PairedPhone) async -> PhoneAnswer {
+        guard let view = r.headers["x-live"], UUID(uuidString: view) != nil, let json = Self.object(r.body), (json["id"] as? Int).flatMap(UInt32.init(exactly:)) != nil,
+              let pixels = json["by"] as? Int, (-Self.furthestScroll...Self.furthestScroll).contains(pixels), pixels != 0 else { return .error(400, "That request isn't complete.") }
+        guard !Voice.isScreenLocked() else { return .error(503, "Your Mac is locked") }
+        guard !ScreenWatch.shared.hasEnded(view) else { return .error(409, "Somebody at your Mac ended this.") }
+        guard Session.shared.isFree else { return .error(409, "Your Mac is busy with a request. You can scroll once it's done.") }
+        guard !ComputerControl.shared.humanIsActive else { return .error(409, "Somebody is using your Mac right now.") }
+        do { try await scrollScreen(pixels) } catch ToolError.permission { return .error(503, "Aurafall isn't allowed to scroll yet. On your Mac, turn on Accessibility for it in System Settings.") } catch {
+            return .error(409, "There is no window to scroll on your Mac.")
+        }
+        ScreenWatch.shared.scrolled()
+        let way = phone.device.flatMap(direct.way(of:))
+        return .json(["way": way == .direct ? "direct" : way == .relay ? "relay" : "tailscale"])
+    }
+    private static let furthestScroll = 2_000
+    /// Tests replace it.
+    var scrollScreen: (Int) async throws -> Void = { try await ComputerControl.shared.scrollWatched($0) }
 
     private static func noPicture(_ error: Error) -> PhoneAnswer {
         if case ToolError.permission = error { return .error(503, "Aurafall isn't allowed to see the screen yet. On your Mac, turn on Screen Recording for it in System Settings.") }

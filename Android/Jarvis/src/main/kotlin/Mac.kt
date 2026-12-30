@@ -175,6 +175,11 @@ class Mac(private val route: Route, private val token: String? = null) {
             if (c.status == 204) null else Picture(c.header("ETag"), c.body.readBytes())
         }
 
+    /** Scrolls the Mac's active window by [pixels], down if positive, for whoever looks at [view]. Never sent twice: a page that moves long after the tap would only confuse.
+     * [id] is this phone's own number for it. Returns how the phone is connected. */
+    suspend fun scroll(view: String, id: Int, pixels: Int): String =
+        call("POST", "/v1/scroll", JSON, JSONObject().put("id", id).put("by", pixels).toString().toByteArray(), SCROLL_MS, headers = mapOf("X-Live" to view), isKept = true) { answer(it) { json -> json.getString("way") } }
+
     /** The Mac's settings once they differ from those tagged [after], or null if nothing changes for a while. An older Mac refuses with 404. */
     suspend fun settings(after: String?, lang: String): MacSettings? =
         call("GET", "/v1/settings", headers = listOfNotNull("X-Language" to lang, after?.let { "If-None-Match" to it }).toMap(), isKept = true) { c ->
@@ -272,6 +277,7 @@ class Mac(private val route: Route, private val token: String? = null) {
         private const val ANSWER_MS = 30_000L
         private const val MAX_PART = 1 shl 20
         private const val MAX_FRAME = 1 shl 23
+        private const val SCROLL_MS = 3_000L
         const val SPEECH_RATE = 24_000
         /** The Mac sends at least a comment every 15 s. */
         const val SILENCE_MS = 40_000L

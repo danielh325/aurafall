@@ -48,6 +48,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -109,6 +110,10 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
     var touchedAt by remember { mutableIntStateOf(0) }
     var showsControls by remember { mutableStateOf(true) }
     val pausedText = stringResource(R.string.still_watching)
+    val busyText = stringResource(R.string.scroll_later)
+    var trouble by remember { mutableStateOf<String?>(null) }
+    var troubles by remember { mutableIntStateOf(0) }
+    LaunchedEffect(troubles) { delay(NOTICE_MS); trouble = null }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     BackHandler(onBack = onBack)
     KeepPrivate(isOver)
@@ -174,12 +179,16 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (showsControls || !hasPicture) RoundGlass(glass, 48, R.drawable.ic_back, stringResource(R.string.back), onBack)
+                if (showsControls || !hasPicture) RoundGlass(glass, 48, R.drawable.ic_back, stringResource(R.string.back), onClick = onBack)
             }
             Column(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                 // A question that waits for a yes is always there, whatever is hidden.
-                ui.state?.confirm?.let { Question(glass, it, ui.state.lang, phone) }
-                if (showsControls || ui.isListening) Controls(glass, ui, phone, onTalk, Modifier.align(Alignment.End))
+                val confirm = ui.state?.confirm
+                if (confirm != null) Question(glass, confirm, ui.state.lang, phone)
+                else if (showsControls && hasPicture && !isOver) ScrollButtons(glass, isOn = ui.isConnected && ui.state?.isWorking != true, Modifier.align(Alignment.End).padding(end = 10.dp)) { pixels ->
+                    if (pixels == null) { trouble = busyText; troubles++ } else phone.scroll(pixels) { trouble = it; troubles++ }
+                }
+                if (showsControls || ui.isListening) Controls(glass, ui, phone, onTalk, Modifier.align(Alignment.End), trouble)
             }
         }
     }
@@ -187,7 +196,7 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
 
 /** Small and in the corner, as what the Mac shows in the middle matters more. */
 @Composable
-private fun Controls(glass: Glass, ui: Ui, phone: Phone, onTalk: () -> Unit, modifier: Modifier) = Row(modifier.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Controls(glass: Glass, ui: Ui, phone: Phone, onTalk: () -> Unit, modifier: Modifier, trouble: String?) = Row(modifier.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     val spoken by phone.language.collectAsState()
     val isAuto by phone.isLanguageAuto.collectAsState()
     val texts = LocalResources.current
@@ -198,7 +207,7 @@ private fun Controls(glass: Glass, ui: Ui, phone: Phone, onTalk: () -> Unit, mod
         notice = null
     }
     // While it works the text would cover what it does, and the button shows that already.
-    val text = notice ?: if (!ui.isConnected || ui.isRetrying) ui.status { texts.getString(it, BuildConfig.NAME) } else ""
+    val text = trouble ?: notice ?: if (!ui.isConnected || ui.isRetrying) ui.status { texts.getString(it, BuildConfig.NAME) } else ""
     if (text.isNotEmpty()) Text(text, Modifier.weight(1f, fill = false).widthIn(max = 300.dp).glass(glass, RoundedCornerShape(16.dp)).padding(12.dp, 6.dp),
         color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
     if (!isAuto) {
@@ -208,6 +217,13 @@ private fun Controls(glass: Glass, ui: Ui, phone: Phone, onTalk: () -> Unit, mod
         }
     }
     TalkButton(ui, phone, 40, onTalk, face = Modifier.glass(glass, CircleShape, color = if (ui.glows || ui.tapStops) MaterialTheme.colorScheme.primary else Color.Gray))
+}
+
+/** Up and down for the Mac's active window, just above the button that talks. Dimmed while the Mac works: then a tap gives null, as what the Mac is about to click would move away. */
+@Composable
+private fun ScrollButtons(glass: Glass, isOn: Boolean, modifier: Modifier, onScroll: (Int?) -> Unit) = Column(modifier.alpha(if (isOn) 1f else 0.4f), Arrangement.spacedBy(8.dp)) {
+    RoundGlass(glass, 48, R.drawable.ic_up, stringResource(R.string.scroll_up), tint = 0.7f) { onScroll(if (isOn) -SCROLL else null) }
+    RoundGlass(glass, 48, R.drawable.ic_down, stringResource(R.string.scroll_down), tint = 0.7f) { onScroll(if (isOn) SCROLL else null) }
 }
 
 /** What waits for a yes. Its buttons are solid, as they have to be read on anything. */
@@ -224,8 +240,8 @@ private fun Question(glass: Glass, confirm: Confirm, lang: Lang, phone: Phone) =
 }
 
 @Composable
-private fun RoundGlass(glass: Glass, size: Int, icon: Int, title: String, onClick: () -> Unit) =
-    Box(Modifier.size(size.dp).glass(glass, CircleShape).clickable(onClickLabel = title, role = Role.Button, onClick = onClick), Alignment.Center) {
+private fun RoundGlass(glass: Glass, size: Int, icon: Int, title: String, tint: Float = 0.45f, onClick: () -> Unit) =
+    Box(Modifier.size(size.dp).glass(glass, CircleShape, tint).clickable(onClickLabel = title, role = Role.Button, onClick = onClick), Alignment.Center) {
         Icon(painterResource(icon), title, Modifier.size((size * 0.46f).dp), tint = Color.White)
     }
 
@@ -300,3 +316,5 @@ private fun KeepPrivate(isOver: Boolean) {
 
 private const val UNTOUCHED_MS = 600_000L
 private const val NOTICE_MS = 7_000L
+/** What a tap moves the Mac's window by, in its pixels. */
+private const val SCROLL = 250
