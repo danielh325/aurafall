@@ -27,7 +27,7 @@ A page can also open the app with `jarvis://pair?host=<mac>.<tailnet>.ts.net&cod
 
 ## Good to know
 
-- **Without opening the app:** add the **Talk** control to Control Center or the Lock Screen, or choose it under **Settings › Action Button › Controls**. Two soft notes mean that it listens.
+- **Without opening the app:** add the **Talk** control to Control Center or the Lock Screen, or choose it under **Settings › Action Button › Controls**. Two soft notes mean that it listens. A yes only counts in the open app, because anybody can use Talk on a locked iPhone. A no works everywhere.
 - **Headphones:** iOS doesn't let an app start recording with their button, unlike Android. The Action button is the closest thing.
 - **Waiting for the reply:** iOS can suspend the app between recording and playback. Reopen it for delayed replies.
 - **Typed requests:** the reply is read out only if the iPhone isn't on silent. Lock the iPhone and it waits in the app instead.

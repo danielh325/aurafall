@@ -8,7 +8,7 @@
     "Automatic": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "自动"}}}},
     "Yes?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "我在。"}}}},
     "Say “Hi Jarvis”": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请说“Hi Jarvis”"}}}},
-    "Unlock your iPhone to approve.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请解锁 iPhone 以批准。"}}}},
+    "Open the app to say yes.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请先打开 App，再说“是”。"}}}},
     "The microphone stays on, even when locked. Anyone can say “Hi Jarvis” to start sending speech to your Mac. Say “Bye Jarvis” to return to standby or tap the waveform to turn it off.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "锁屏后麦克风也会保持开启。任何人都能说“Hi Jarvis”开始向 Mac 发送语音。说“Bye Jarvis”返回待机，或轻点波形关闭免提。"}}}},
     "Hands-free needs microphone access and on-device English speech recognition.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "免提需要麦克风权限和设备端英语语音识别。"}}}},
     "Enable Completion Alerts": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "开启完成提醒"}}}},

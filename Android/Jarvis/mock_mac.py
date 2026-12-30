@@ -255,7 +255,9 @@ class Mac(BaseHTTPRequestHandler):
                 else:
                     kind, heard = "text", json.loads(body)["text"]
                     if self.headers.get("X-Name-Ends"): kind += f", name until {self.headers['X-Name-Ends']} ms"
-                if self.headers.get("X-Locked"): kind += ", phone locked"
+                if self.headers.get("X-Locked"):
+                    kind += ", phone locked"
+                    if state["confirm"] and heard.lower().startswith("yes"): mock["status"] = mock["status"] or "locked"   # like Aurafall
                 status = mock["status"] or ("bye" if heard.lower().strip(" .!。！") in ("bye", "拜拜", "再见") else "stopped" if heard.lower().strip(" .!。！") in ("stop", "停", "停下", "停止", "停一下") else "accepted")
                 mock["status"] = None
                 answers[key] = {"status": status, "heard": heard}
