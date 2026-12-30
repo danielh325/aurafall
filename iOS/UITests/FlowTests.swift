@@ -74,6 +74,25 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.buttons["Type"].waitForExistence(timeout: 10))
     }
 
+    @MainActor func testAlertsArriveWhileTheAppIsClosed() async throws {
+        let app = try await open(["JARVIS_NEWS": "1"]), springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        app.buttons["More"].tap()
+        app.buttons["Enable Completion Alerts"].tap()
+        let allow = springboard.alerts.buttons.matching(NSPredicate(format: "label == %@", "Allow")).firstMatch
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        XCTAssert(app.staticTexts["Completion alerts are on."].waitForExistence(timeout: 10))
+        try await mock("alert", "The tests pass.")
+        XCUIDevice.shared.press(.home)
+        XCTAssert(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "The tests pass.")).firstMatch.waitForExistence(timeout: 20))
+        shoot("alert")
+        app.terminate()
+        app.launch()
+        let kept = app.staticTexts["The tests pass."]
+        XCTAssert(kept.waitForExistence(timeout: 10))
+        app.buttons["Clear Alerts"].tap()
+        XCTAssert(kept.waitForNonExistence(timeout: 5))
+    }
+
     @MainActor func testHelpAndRemoving() async throws {
         let app = try await open()
         app.buttons["More"].tap()
@@ -99,7 +118,7 @@ final class FlowTests: XCTestCase {
     }
 
     /// Opens the app, connected to the pretend Mac. Instead of the microphone it hears somebody talk for a second and a half.
-    @MainActor private func open() async throws -> XCUIApplication {
+    @MainActor private func open(_ environment: [String: String] = [:]) async throws -> XCUIApplication {
         do { try await mock("hear", "open chrome") } catch { throw XCTSkip("Start the pretend Mac first: python3 Android/Jarvis/mock_mac.py") }
         let file = FileManager.default.temporaryDirectory.appending(path: "voice.pcm")
         let voice = (0 ..< 24_000).map { i -> Int16 in
@@ -109,6 +128,7 @@ final class FlowTests: XCTestCase {
         try voice.withUnsafeBytes { try Data($0).write(to: file) }
         let app = XCUIApplication()
         app.launchEnvironment["JARVIS_HEARS"] = file.path
+        app.launchEnvironment.merge(environment) { $1 }
         app.launch()
         app.terminate()
         app.launch()   // the first time iOS may have been quicker, to update an old Live Activity, and then it would hear the real microphone

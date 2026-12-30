@@ -110,4 +110,14 @@ struct ConsentMigrationTests {
         let saved = try JSONEncoder().encode(paired)
         #expect(try JSONDecoder().decode(Paired.self, from: saved).aiConsentV2 == true)
     }
+
+    @Test func theReturnKeySendsFromAnywhereButPastedTextWaits() {
+        #expect(sentByReturn("Open Chrome", "Open Chrome\n") == "Open Chrome")
+        #expect(sentByReturn("Open Chrome", "Open\n Chrome") == "Open Chrome")
+        #expect(sentByReturn("open teh", "open the\n") == "open the")   // corrected in the same moment
+        #expect(sentByReturn("", "\n") == "")
+        for (old, new) in [("", "Open Chrome\n"), ("Fix this: ", "Fix this: no such file\n"), ("", "one\ntwo"), ("one\ntwo", "ones\ntwo"), ("one\ntwo", "onetwo"), ("Open", "Open C")] {
+            #expect(sentByReturn(old, new) == nil, "\(old) → \(new)")
+        }
+    }
 }

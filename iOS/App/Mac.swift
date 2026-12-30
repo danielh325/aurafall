@@ -205,6 +205,18 @@ final class Mac {
         }
     }
 
+    /// The alerts that wait on the Mac, for a short look while the app is closed. None if the Mac doesn't answer.
+    func news() async -> [CompletionAlert] {
+        let (states, found) = AsyncStream.makeStream(of: MacState.self)
+        let look = Task {
+            try? await events(onSign: {}, show: { found.yield($0) })
+            found.finish()
+        }
+        defer { look.cancel() }
+        for await state in states { return state.agentAlerts }
+        return []
+    }
+
     /// Ends every connection, because they may have died unnoticed.
     func hangUp() { retryDirectAt = 0; primary?.close(); wires.forEach { $0.session.invalidateAndCancel() } }
 

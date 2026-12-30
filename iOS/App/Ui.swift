@@ -4,7 +4,13 @@ import Foundation
 nonisolated struct Notice: Equatable {
     var text: String
     var unsent: Request?
-    var needsMicrophone = false
+    var needsSettings = false
+}
+
+/// How hands-free has worked since it was last turned on.
+nonisolated struct Tally: Codable, Equatable {
+    var seconds: TimeInterval = 0
+    var greetings = 0, unanswered = 0
 }
 
 /// Everything the screen, the Lock Screen and the Dynamic Island show.
@@ -63,4 +69,14 @@ nonisolated struct Ui: Equatable {
         let asks = state?.confirm != nil || state?.question != nil
         return .init(step: isListening ? .listening : asks && !isSending ? .asking : .working, status: publicStatus)
     }
+}
+
+/// What to send if the return key was pressed. It says Send, but in a field that grows it makes a new line where the cursor is, and iOS
+/// may correct the word before it in the same moment. Pasted text waits, because there may be more to say about it.
+nonisolated func sentByReturn(_ old: String, _ new: String) -> String? {
+    let same = zip(old, new).prefix { $0 == $1 }.count, word = new.dropFirst(same).prefix { !$0.isNewline }
+    let end = same + word.count, rest = new.dropFirst(end + 1), before = old.dropFirst(same)
+    guard end < new.count, before.hasSuffix(rest), !before.dropLast(rest.count).contains(where: \.isNewline),
+          word.isEmpty || !old.isEmpty && !word.contains(" ") else { return nil }
+    return String(new.prefix(end) + rest)
 }

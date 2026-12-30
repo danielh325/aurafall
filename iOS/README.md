@@ -35,7 +35,7 @@ A page can also open the app with `jarvis://pair?host=<mac>.<tailnet>.ts.net&cod
 - **Hands-free** uses on-device English speech recognition. Tap the waveform and allow access, then say “Hi Jarvis” or “Hey Jarvis”. Anyone nearby can wake it. Say “Bye Jarvis” to return to standby, or tap the waveform to stop the microphone. Two quiet minutes while idle also return it to standby. Bring the app to the foreground to approve. Restart hands-free after a call.
 - **Live voice** sends fragments while you speak. The Mac can prepare a transcript during a pause. A 600 ms pause sends the request unless you hold the button. If streaming fails, the same request can be sent as a complete recording.
 - **Screen viewing** uses HEVC video on direct connections and individual pictures on older connections. Close private windows before watching.
-- **Completion alerts** appear in the conversation. Use **More › Enable Completion Alerts** for a generic notification while the app is running in the background. If iOS suspends Jarvis, reopen it to receive queued alerts.
+- **Completion alerts** appear in the conversation until you clear them. Use **More › Enable Completion Alerts** to also get them as notifications with their full text. While Jarvis is closed, it looks for them whenever iOS allows it, which can take a while. If you swipe Jarvis away in the app switcher, it stops looking until you open it again.
 
 ## Work on it
 

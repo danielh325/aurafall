@@ -109,7 +109,7 @@ private struct Conversation: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Label(notice.text, systemImage: "info.circle.fill").font(.callout)
                     if let unsent = notice.unsent { Button("Send Again") { phone.sendAgain(unsent) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
-                    if notice.needsMicrophone { Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
+                    if notice.needsSettings { Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
                 }
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct HelpScreen: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(Phone.self) private var phone
 
     var body: some View {
         NavigationStack {
@@ -20,6 +21,15 @@ struct HelpScreen: View {
                 }
                 Section("If It Can’t Find Your Mac") {
                     Text("Keep your Mac awake with Aurafall open. If you paired through Tailscale, turn it on on both devices.")
+                }
+                if phone.tally.seconds > 0 {
+                    Section("How It Has Worked") {
+                        Text("Listened for \(Duration.seconds(phone.tally.seconds).formatted(.units(allowed: [.hours, .minutes], width: .wide))). “Hi Jarvis” heard: \(phone.tally.greetings). Not answered by your Mac: \(phone.tally.unanswered).")
+                    }
+                }
+                Section("Keep It Running") {
+                    Text("If you swipe Jarvis away in the app switcher, hands-free ends and no alerts arrive until you open it again. To get alerts while it’s closed, allow notifications and Background App Refresh in Settings. iOS decides when Jarvis may look for them, and Low Power Mode pauses that.")
+                    Link("Open Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
                 }
                 Section("Privacy Policy") {
                     Text(Root.disclosure)

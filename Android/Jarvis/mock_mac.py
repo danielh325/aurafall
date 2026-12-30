@@ -10,6 +10,7 @@ What it "hears" in a recording is set by the test, and so is trouble:
     curl -d 'lose'        localhost:47616/mock/lose      do the next request but lose the answer to it
     curl -d '3'           localhost:47616/mock/busy      answer 503 to the next 3 requests
     curl -d 'All done.'   localhost:47616/mock/later     a result that comes by itself, as from a background agent
+    curl -d 'Tests pass.' localhost:47616/mock/alert     a finished task that the app finds when it connects the next time
     curl -d 'yes'         localhost:47616/mock/removed   401 until paired again, as if the phone was removed on the Mac
     curl -d 'phone'       localhost:47616/mock/yes       leave it to the phone what a spoken yes means ('mac': the Mac decides, the default)
     curl -d '10'          localhost:47616/mock/patience  seconds a confirmation waits before it counts as no (120)
@@ -21,7 +22,7 @@ In Chinese: 发, 问, 慢, 安静. It answers in the language of X-Language, Eng
 "bye" and 拜拜 end a conversation. The last recording is kept in /tmp/jarvis-last-said.wav.
 Every request is printed as one line.
 """
-import io, json, math, queue, struct, threading, time, wave, zlib
+import io, json, math, queue, struct, threading, time, uuid, wave, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CODE, TOKEN = "Ab3dE6gH9k", "test-token"
@@ -190,6 +191,7 @@ class Mac(BaseHTTPRequestHandler):
         if self.path.startswith("/mock/"):
             key, value = self.path[6:], body.decode()
             if key == "later": change(phase="idle", reply=value, speech=f"s{state['seq']}")
+            elif key == "alert": state["agentAlerts"] = state.get("agentAlerts", []) + [{"id": str(uuid.uuid4()).upper(), "text": value, "lang": "en"}]
             else: mock[key] = time.time() + float(value) if key == "down" else int(value) if key == "busy" else value
             return self.answer(204)
         if self.is_down(): return
@@ -226,6 +228,7 @@ class Mac(BaseHTTPRequestHandler):
             if not state["confirm"] or state["confirm"]["id"] != asked["id"]: return self.answer(409, {"error": "That is no longer waiting."})
             decided.put(asked["approve"])
         if self.path == "/v1/stop": change(phase="idle", label="Ready", confirm=None, question=None, reply=None)
+        if self.path == "/v1/agent-alert/ack": change(agentAlerts=[a for a in state.get("agentAlerts", []) if a["id"] != json.loads(body)["id"]])
         self.answer(204)
 
     def say(self, body):

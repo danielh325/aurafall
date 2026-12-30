@@ -66,7 +66,7 @@ struct TalkBar: View {
             .glassEffectID("type", in: glass)
         }
         .frame(maxWidth: 640)
-        .onChange(of: draft) { if draft.last?.isNewline == true { send() } }   // the return key says Send, but makes a new line in a field that grows
+        .onChange(of: draft) { old, new in if let text = sentByReturn(old, new) { draft = text; send() } }
         .onChange(of: isFocused) { if !isFocused && draft.isBlank { endTyping() } }
     }
 

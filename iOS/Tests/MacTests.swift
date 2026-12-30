@@ -164,6 +164,19 @@ extension MacTests {
         #expect(server.requests.map(\.path) == ["/v1/called", "/v1/agent-alert/ack"])
     }
 
+    @Test(.timeLimit(.minutes(1))) func looksForNewsAndLetsGoAgain() async throws {
+        let server = try await Server { _, _ in
+            .raw("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: state\ndata: {\"seq\":1,\"phase\":\"idle\",\"agentAlerts\":[{\"id\":\"0F0E0D0C-0B0A-4908-8706-050403020100\",\"text\":\"The tests pass.\",\"lang\":\"en\"}]}\n\n")
+        }
+        #expect(await Mac(server.address).news().map(\.text) == ["The tests pass."])
+        let gone = try await Server { _, _ in .hangUp }, silent = try await Server { _, _ in .silence }
+        #expect(await Mac(gone.address).news().isEmpty)
+        let look = Task { await Mac(silent.address).news() }
+        while silent.requests.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        look.cancel()
+        #expect(await look.value.isEmpty)
+    }
+
     @Test func onlyAGreetingAtTheStartWakesJarvis() {
         #expect(Greeting("Hi Jarvis") == .hello)
         #expect(Greeting("Hey Jarvis, open Mail") == .continuation)

@@ -12,6 +12,7 @@ import SwiftUI
     var body: some Scene {
         WindowGroup { Root().environment(phone) }
             .onChange(of: scenePhase, initial: true) { phone.isInFront = scenePhase != .background }
+            .backgroundTask(.appRefresh(Phone.newsTask)) { await Phone.shared.refresh() }
     }
 }
 

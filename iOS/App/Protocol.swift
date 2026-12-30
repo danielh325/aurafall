@@ -16,7 +16,7 @@ nonisolated struct Confirm: Equatable {
     var what: String
 }
 
-nonisolated struct CompletionAlert: Equatable, Decodable, Identifiable {
+nonisolated struct CompletionAlert: Equatable, Codable, Identifiable {
     var id: UUID
     var text: String
     var lang: Lang

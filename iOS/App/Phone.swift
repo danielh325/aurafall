@@ -1,4 +1,5 @@
 import AVFAudio
+import BackgroundTasks
 import Network
 import UserNotifications
 import UIKit
@@ -37,14 +38,23 @@ nonisolated enum Watched {
     var requestLanguage: Lang { automatic && ui.state?.auto == true ? .auto : language }
     private var listeningLoop: Task<Void, Never>?
     private var lastInteraction = uptime()
-    private(set) var alerts: [CompletionAlert] = []
+    private(set) var alerts: [CompletionAlert] = saved("alerts") ?? [] { didSet { save(alerts, as: "alerts") } }
+    private(set) var tally: Tally = saved("tally") ?? Tally() { didSet { save(tally, as: "tally") } }
     private var notifying: Task<Void, Never>?
     private(set) var acceptedCount = 0
 
     /// Whether the app is open.
     var isInFront = false {
         didSet {
-            if isInFront && !oldValue { checkConnection(); deliverAlerts() }
+            if isInFront && !oldValue { readVault(); checkConnection(); deliverAlerts() }
+            if !isInFront && oldValue {
+                Task {
+                    await planRefresh()
+                    #if DEBUG
+                    if ProcessInfo.processInfo.environment["JARVIS_NEWS"] != nil { await refresh() }   // simulators have no background tasks
+                    #endif
+                }
+            }
             followUi()
         }
     }
@@ -71,11 +81,15 @@ nonisolated enum Watched {
     private var macProblem: String?
 
     private init() {
-        if let paired = Vault.load() {
-            if paired.aiConsentV2 == true { use(paired) } else { pending = paired }
-        }
+        readVault()
         sound.onLoss = { [weak self] in self?.loseSound() }
         Task { for await _ in NWPathMonitor() { hurry() } }
+    }
+
+    /// Not only at the start: between a restart of the iPhone and its first unlock, the Keychain can't be read yet.
+    private func readVault() {
+        guard mac == nil, pending == nil, let paired = Vault.load() else { return }
+        if paired.aiConsentV2 == true { use(paired) } else { pending = paired }
     }
 
     private func update(_ change: (inout Ui) -> Void) {
@@ -281,7 +295,7 @@ nonisolated enum Watched {
         guard let mac, uptime() - talkingEnded >= Self.samePress else { return }   // meant to end the recording that just ended
         switch AVAudioApplication.shared.recordPermission {
         case .granted: break
-        case .denied: return ui.notice = Notice(text: String(localized: "To talk to your Mac, allow the microphone in Settings."), needsMicrophone: true)
+        case .denied: return ui.notice = Notice(text: String(localized: "To talk to your Mac, allow the microphone in Settings."), needsSettings: true)
         default:
             Task {
                 await AVAudioApplication.requestRecordPermission()
@@ -373,7 +387,7 @@ nonisolated enum Watched {
             if request.confirm == nil || !narrator.isWaiting { narrator.sent() }
             guard let answer = try await answered(within: request.timeLeft(), { try await $0.say(request, within: $1) }) else {
                 narrator.giveUp()
-                if request.confirm != nil { return tell(String(localized: "Your answer didn’t reach your Mac, so it counts as no.")) }
+                if request.confirm != nil { return tell(String(localized: "I couldn’t tell whether your answer arrived. Look at your Mac.")) }
                 return tell(macProblem ?? String(localized: "That didn’t reach your Mac."), aloud: isAloud, unsent: request)
             }
             switch answer.status {
@@ -431,7 +445,7 @@ nonisolated enum Watched {
                 tries += 1
                 try await $0.confirm(confirm.id, approve, within: $1)
             }
-            if done == nil { tell(String(localized: "Your answer didn’t reach your Mac, so it counts as no.")) }
+            if done == nil { tell(String(localized: "I couldn’t tell whether your answer arrived. Look at your Mac.")) }
         } catch let no as Refused where no.status == 409 {
             if isOnlyAnswer && tries == 1 { tell(String(localized: "That was no longer waiting for an answer.")) }   // otherwise an earlier one got through
         }
@@ -584,6 +598,7 @@ extension Phone {
             }
             guard !Task.isCancelled, self.mac === mac else { return }
             ui.handsFree = true
+            tally = Tally()
             if let activity = ui.activity { island.appear(activity) }
             while !Task.isCancelled {
                 if ui.isSpeaking || ui.isSending || ui.isListening {
@@ -592,16 +607,17 @@ extension Phone {
                 }
                 if ui.state?.isWorking == true || ui.isWaiting { lastInteraction = uptime() }
                 if uptime() - lastInteraction >= 120 { ui.inConversation = false }
-                let turn = Task { await handsFreeTurn(mac) }
+                let turn = Task { await handsFreeTurn(mac) }, began = uptime()
                 talking = turn
                 await turn.value
+                tally.seconds += uptime() - began
             }
         }
     }
 
     private func unavailable() {
         endHandsFree()
-        ui.notice = Notice(text: String(localized: "Hands-free needs microphone access and on-device English speech recognition."), needsMicrophone: true)
+        ui.notice = Notice(text: String(localized: "Hands-free needs microphone access and on-device English speech recognition."), needsSettings: true)
     }
 
     func endHandsFree() {
@@ -642,7 +658,12 @@ extension Phone {
             request.handsFree = true
             request.locked = background || UIApplication.shared.applicationState != .active
             if greeting == .hello || greeting == .continuation {
-                if (try? await mac.called()) == true { ui.inConversation = false; return }
+                let isTaken = try? await mac.called()   // nil: the Mac didn't answer
+                if !Task.isCancelled {
+                    tally.greetings += 1
+                    if isTaken == nil { tally.unanswered += 1 }
+                }
+                if isTaken == true { ui.inConversation = false; return }
                 try Task.checkCancellation()
                 if greeting == .hello {
                     isAloud = true
@@ -662,7 +683,9 @@ extension Phone {
 
     func enableNotifications() {
         Task {
-            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+            let isAllowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) == true
+            ui.notice = isAllowed ? Notice(text: String(localized: "Completion alerts are on."))
+                : Notice(text: String(localized: "To get alerts, allow notifications in Settings."), needsSettings: true)
             deliverAlerts()
         }
     }
@@ -674,23 +697,56 @@ extension Phone {
               state.agentAlertsReady, !state.isWorking, !state.agentAlerts.isEmpty, let mac else { return }
         notifying = Task {
             defer { if !Task.isCancelled { notifying = nil } }
-            for alert in state.agentAlerts {
-                guard !Task.isCancelled, self.mac === mac else { return }
-                if !alerts.contains(where: { $0.id == alert.id }) {
-                    if !isInFront {
-                        let center = UNUserNotificationCenter.current()
-                        guard await center.notificationSettings().authorizationStatus == .authorized else { return }
-                        let content = UNMutableNotificationContent()
-                        content.body = String(localized: "A task or chat finished on your Mac.")
-                        do { try await center.add(.init(identifier: alert.id.uuidString, content: content, trigger: nil)) }
-                        catch { return }
-                    }
-                    guard !Task.isCancelled else { return }
-                    alerts = Array((alerts + [alert]).suffix(24))
-                    if isInFront && !sound.othersPlay { speak(Line(text: alert.text, lang: alert.lang), .discreet) }
-                }
-                do { try await mac.acknowledge(alert.id) } catch { return }
-            }
+            await deliver(state.agentAlerts, from: mac)
         }
     }
+
+    private func deliver(_ waiting: [CompletionAlert], from mac: Mac) async {
+        for alert in waiting {
+            guard !Task.isCancelled, self.mac === mac else { return }
+            if !alerts.contains(where: { $0.id == alert.id }) {
+                if !isInFront { guard await notify(alert) else { return } }
+                guard !Task.isCancelled else { return }
+                alerts = Array((alerts + [alert]).suffix(24))
+                if isInFront && !sound.othersPlay { speak(Line(text: alert.text, lang: alert.lang), .discreet) }
+            }
+            do { try await mac.acknowledge(alert.id) } catch { return }
+        }
+    }
+
+    private func notify(_ alert: CompletionAlert) async -> Bool {
+        let center = UNUserNotificationCenter.current(), content = UNMutableNotificationContent()
+        guard await center.notificationSettings().authorizationStatus == .authorized else { return false }
+        content.body = alert.text
+        do { try await center.add(.init(identifier: alert.id.uuidString, content: content, trigger: nil)) } catch { return false }
+        return true
+    }
+
+    static let newsTask = (Bundle.main.bundleIdentifier ?? "") + ".news"
+
+    /// Asks iOS to start the closed app for a look at what has finished. iOS decides when, and whether at all.
+    private func planRefresh() async {
+        guard mac != nil, await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.newsTask)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    /// The look itself. iOS allows half a minute for it.
+    func refresh() async {
+        readVault()
+        await planRefresh()
+        guard !isInFront, !ui.isBusy, !ui.handsFree, notifying == nil, let mac else { return }
+        checkConnection()
+        let look = Task { await deliver(mac.news(), from: mac) }
+        notifying = look
+        let limit = Task { try await Task.sleep(for: .seconds(20)); look.cancel() }
+        await withTaskCancellationHandler { await look.value } onCancel: { look.cancel() }
+        limit.cancel()
+        if notifying == look { notifying = nil }
+        deliverAlerts()   // the app may have been opened meanwhile
+    }
 }
+
+private func saved<T: Decodable>(_ key: String) -> T? { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+private func save(_ value: some Encodable, as key: String) { UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: key) }
