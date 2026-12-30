@@ -23,9 +23,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -36,6 +40,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.io.IOException
 
 /** Everything for "Hey Jarvis" in one place: the switch, what the phone still has to allow, and how well it has worked. [returns] changes whenever the user is back. */
 @Composable
@@ -44,6 +49,8 @@ fun NamePage(ui: Ui, phone: Phone, returns: Int, onName: (Boolean) -> Unit, onBa
     val listens by phone.listensForName.collectAsState()
     val hasBar = remember(returns) { Settings.canDrawOverlays(context) }
     val brand = Brand.of(Build.MANUFACTURER)
+    var reads by rememberSaveable { mutableStateOf(false) }
+    if (reads) return VoicePage(phone) { reads = false }
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -63,6 +70,18 @@ fun NamePage(ui: Ui, phone: Phone, returns: Int, onName: (Boolean) -> Unit, onBa
             Body(stringResource(if (hasBar) R.string.bar_on else R.string.bar_off))
             if (!hasBar) OpenButton(stringResource(R.string.bar_allow)) {
                 context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", context.packageName, null)))
+            }
+            if (phone.canRecord) {
+                Topic(stringResource(R.string.voice_title))
+                // The Mac knows best: it may have been trained before this was kept here, or been told to forget it.
+                var trained by remember { mutableStateOf(phone.training.last) }
+                LaunchedEffect(returns, ui.isConnected) {
+                    val known = try { phone.voiceState()?.isKnown } catch (_: IOException) { null } catch (_: Refused) { null } ?: return@LaunchedEffect
+                    phone.training.isKnown(known)
+                    trained = phone.training.last
+                }
+                trained?.let { TrainedLine(it) } ?: Body(stringResource(R.string.voice_why))
+                OpenButton(stringResource(if (trained == null) R.string.voice_begin else R.string.voice_again)) { reads = true }
             }
             Topic(stringResource(R.string.name_background))
             Body(stringResource(R.string.name_background_text))
