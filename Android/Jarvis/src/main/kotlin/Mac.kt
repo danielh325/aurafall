@@ -21,7 +21,7 @@ class NotReady(val why: String?) : IOException(why ?: "${BuildConfig.NAME} isn't
 class Picture(val tag: String?, val file: ByteArray)
 
 /** The phone recorded this without a button: where the name ends in it, in ms, if it was said. */
-class ByItself(val nameEnds: Int?)
+class ByItself(val nameEnds: Int?, /** Said right after its name, so it is surely meant for the Mac. */ val isCalled: Boolean = false)
 
 /** Which device answers a locally detected greeting. */
 enum class Call { PHONE, MAC }
@@ -219,7 +219,8 @@ class Mac(private val route: Route, private val token: String? = null) {
             request?.byItself?.nameEnds?.let { "X-Name-Ends" to "$it" }, if (request?.isLocked == true) "X-Locked" to "1" else null,
             request?.byItself?.let { "X-By-Itself" to "1" },
             request?.takeIf { it.isPhoneLocked }?.let { "X-Phone-Locked" to "1" },
-            request?.let { "X-Knows" to "countdown" },   // it shows a step that goes ahead by itself
+            request?.takeIf { it.isSpoken && it.byItself?.isCalled != false }?.let { "X-Called" to "1" },   // with the button too. The Mac then says "one moment" if it takes long.
+            request?.let { "X-Knows" to "aside, countdown" },   // it tells that from a reply, and shows a step that goes ahead by itself
             request?.let { "X-Parts" to "1" },   // this app plays a reply as it is made
             if (method == "POST") "X-Aurafall" to "1" else null)
         val late = { request?.let { mapOf("X-Spoken-Ago" to "${it.ago()}") } ?: emptyMap() }

@@ -66,6 +66,9 @@ final class Voice {
     private var isForName = false             // the microphone was opened to wait for its name
     private var farWords = 0                  // how much of the live text was said by others in the room
     private var ear = OwnWords()              // whose the current request is
+    /// When the button or its name opened the microphone, until something was said. Only that is certain to be meant for it: later it may just overhear a conversation.
+    private var openedAt: Date?
+    private static let calledFor: TimeInterval = 15
     private var othersGoOnAt = Date.distantPast   // when a request last ended while others were talking
 
     /// Remain quiet during dictation, including the pause before the final words are submitted.
@@ -90,6 +93,7 @@ final class Voice {
         do {
             try openMicrophone()
             session.micOn = true
+            openedAt = Date()
         } catch {
             session.reply = "Couldn't start the microphone: \((error as? ToolError)?.message ?? error.localizedDescription)"
         }
@@ -459,6 +463,7 @@ final class Voice {
         let greets = rest.isEmpty && Speaker.shared.answersToItsName
         session.isWordEnough = greets
         session.micOn = true
+        openedAt = Date()
         Microphone.letMacSleep(false)   // the microphone stays the one opened for its name
         (wasGreeted, holdsHi) = (false, false)
         if greets { greeting = Task { await greet(after: nameEnded) } }
@@ -811,7 +816,8 @@ final class Voice {
             // if the isolated recording could not be transcribed.
             if text == nil && !ear.isCut { text = await finished?.finish().map(HeardNames.correct) } else { finished?.cancel() }
         }
-        let heard = withoutName(text ?? (ear.isCut ? "" : live)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = text ?? (ear.isCut ? "" : live), isCalled = Self.name.rest(of: raw) != nil || Self.name.rest(ofChinese: raw) != nil || openedAt.map { during.lowerBound.timeIntervalSince($0) < Self.calledFor } == true
+        let heard = withoutName(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         guard session.micOn else { listening.cancel(); return }
         if Self.isScreenLocked(), !session.asksToStop(heard) { listening.cancel(); return stop() }   // locked while they were talking
         if ear.isOwner || !VoiceCheck.shared.isOn || session.input == withName { session.input = "" }   // what others say never got there
@@ -832,7 +838,8 @@ final class Voice {
             }
             SaidOnce.shared.did(heard, by: .mac, during: during)
             Agent.shared.opened = opened
-            session.submit(heard, note: note, isSpokenHere: true)
+            openedAt = nil
+            session.submit(heard, note: note, isSpokenHere: true, isCalled: isCalled)
             if session.micOn, !session.asksToStop(heard) { session.showHeard(heard) }   // not after "bye"
             Agent.shared.opened = next
         }

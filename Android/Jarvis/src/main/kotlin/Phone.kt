@@ -345,6 +345,8 @@ class Phone(private val context: Context) {
             // Then only what was just asked for is said, not what comes of a task scheduled earlier.
             if (!(new.isUnasked && sound.isQuiet) && (isExpected || sound.mayInterrupt && SystemClock.elapsedRealtime() > isOverUntil)) speak(it, since = if (isExpected) askedAt else SystemClock.elapsedRealtime())
         }
+        // One after the other, so a reply that comes right after it waits until this has been said.
+        narrator.meanwhile(new)?.let(::speak)
         if (narrator.beginsCountdown(new)) sound.buzz()
         lastReply?.let { if (it.speech != null && it.speech == new.speech && new.reply != null) lastReply = it.copy(text = new.reply) }   // it may begin before it is written
         update { copy(canRepeat = lastReply != null && lastReply?.text == new.reply && new.confirm == null) }
@@ -545,6 +547,7 @@ class Phone(private val context: Context) {
     private fun wakeUp(): Boolean {
         val isOn = !sound.isInCall && sound.hold { scope.launch { if (state.value.isActive) { voice.cancelChildren(); fallAsleep(); nudges.value++ } } }
         lastTalk = SystemClock.elapsedRealtime()
+        calledAt = lastTalk
         update { if (isOn) copy(isActive = true, notice = null, unsent = null) else copy(notice = context.getString(R.string.sound_busy)) }
         return isOn
     }
@@ -660,7 +663,7 @@ class Phone(private val context: Context) {
 
     /** One after the other: whoever goes on talking wants the first thing done as well. */
     private fun sendInLine(said: Sound.Said, live: LiveAudio) {
-        val request = live.finish(said.pcm, state.value.state?.confirm, ByItself(said.nameEnds), said.at, isLocked)
+        val request = live.finish(said.pcm, state.value.state?.confirm, ByItself(said.nameEnds, isCalled(said)), said.at, isLocked)
         val before = inLine
         inLine = scope.launch {
             before?.join()
@@ -668,6 +671,10 @@ class Phone(private val context: Context) {
             outgoing?.join()
         }
     }
+
+    /** When its name or the bar began the conversation, until something was said. Later it may only overhear them. */
+    private var calledAt = 0L
+    private fun isCalled(said: Sound.Said): Boolean = (said.nameEnds != null || calledAt > 0 && SystemClock.elapsedRealtime() - calledAt < CALLED_FOR_MS).also { calledAt = 0 }
 
     private var isOverUntil = 0L
 
@@ -989,6 +996,7 @@ class Phone(private val context: Context) {
         const val OVER_MS = 20_000L
         /** After this long without a word the conversation is over. */
         const val QUIET_MS = 120_000L
+        const val CALLED_FOR_MS = 20_000L   // as long as somebody takes to begin and to finish a sentence
         const val BUSY_MS = 3_000L
         const val BY_ITSELF_LIMIT_MS = 20_000L
         val WORKING = setOf("thinking", "acting")

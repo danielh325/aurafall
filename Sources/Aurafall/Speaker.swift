@@ -58,7 +58,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     /// Says something short while the user waits for the reply, which then follows it. False if this isn't the moment.
     func fillIn(_ text: String, in language: Language) -> Bool {
-        guard maySpeak, !QuietHours.isNow(), !isSpeaking, PhoneLink.shared.origin == nil else { return false }
+        if PhoneLink.shared.origin != nil { return PhoneLink.shared.fillIn(text) }
+        guard maySpeak, !QuietHours.isNow(), !isSpeaking else { return false }
         let words = Script(text)
         read(words, in: language)
         filler = words

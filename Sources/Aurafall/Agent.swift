@@ -156,7 +156,7 @@ final class Agent {
         dropCheck()
         turnStart = Date()
         requestFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        (request, callsInTurn, routine, given, isFinished, wasConfirmed) = (text, 0, nil, nil, false, false)
+        (request, callsInTurn, hasActed, routine, given, isFinished, wasConfirmed) = (text, 0, false, nil, nil, false, false)
         Tools.lastTyped?.isLeft = true   // from now on it only counts if its window is in front
         // Mid-turn, a new capture could remap the coordinates Claude is already using, so only look when idle.
         let look = !turnActive
@@ -238,6 +238,8 @@ final class Agent {
     /// Things Claude may do during that check without it meaning that something went wrong.
     private static let checks: Set<String> = ["remember", "screenshot", "wait", "ui_tree", "browser_read", "browser_tabs", "list_windows"]
     private var request = "", callsInTurn = 0
+    /// Claude has begun to do something for the current request, and not only looked.
+    private(set) var hasActed = false
     private var routine: Routine?
     private var requestFront: String?
 
@@ -902,7 +904,9 @@ final class Agent {
                     session.log("→ \(short)")
                     if short != "remember", short != ReactionLog.toolName { callsInTurn += 1 }
                     let steps = ((block["input"] as? [String: Any])?["steps"] as? [[String: Any]] ?? []).map(Tools.step)
-                    if told != nil, !Self.checks.isSuperset(of: short == "do_steps" ? steps.map { $0["tool"] as? String ?? "" } : [short]) { told = nil; session.phase = .thinking }   // Claude is putting something right
+                    let isOnlyLook = Self.checks.isSuperset(of: short == "do_steps" ? steps.map { $0["tool"] as? String ?? "" } : [short])
+                    if !isOnlyLook, short != ReactionLog.toolName { hasActed = true }
+                    if told != nil, !isOnlyLook { told = nil; session.phase = .thinking }   // Claude is putting something right
                     if session.phase == .thinking { session.phase = .acting(Self.label(for: short)) }
                 }
             }

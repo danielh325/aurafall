@@ -23,7 +23,7 @@ final class PhoneLink: ObservableObject {
         didSet {
             if origin != oldValue { heard = nil }
             streams.indices.forEach { streams[$0].last = nil }   // a new request is news even if it ends just like the last one
-            (reply, isUnasked) = (nil, false)
+            (aside, reply, isUnasked) = (nil, nil, false)
         }
     }
     /// The language of the phone that asked last; English for requests made at the Mac.
@@ -418,7 +418,7 @@ final class PhoneLink: ObservableObject {
             if isAuto(r) { language = LanguageGuess.typed(text, last: language) }
         default: return .error(415, "Only speech or text can be sent.")
         }
-        let trimmed = said.trimmingCharacters(in: .whitespacesAndNewlines), text = Self.names.lazy.compactMap { $0.rest(of: trimmed) }.first ?? trimmed
+        let trimmed = said.trimmingCharacters(in: .whitespacesAndNewlines), unnamed = Self.names.lazy.compactMap { $0.rest(of: trimmed) }.first, text = unnamed ?? trimmed
         knows[phone] = Set((r.headers["x-knows"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         if r.headers["x-parts"] != nil { followers.insert(phone) } else { followers.remove(phone) }
         guard !text.isEmpty else { return .json(["status": "nothing", "heard": ""]) }
@@ -449,7 +449,8 @@ final class PhoneLink: ObservableObject {
         if await settlesConfirm(text, from: phone, isLate: isLate) { return .json(["status": "accepted", "heard": text]) }
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
         session.isPhoneLocked = r.headers["x-locked"] != nil || r.headers["x-phone-locked"] != nil
-        session.submit(text, from: phone, note: note, byOwner: byOwner)
+        spokenBy = r.headers["content-type"]?.hasPrefix("audio/") == true ? phone : nil
+        session.submit(text, from: phone, note: note, byOwner: byOwner, isCalled: unnamed != nil || r.headers["x-called"] != nil)
         heard = text
         update()
         return .json(["status": isStop ? "stopped" : Voice.isGoodbye(text) ? "bye" : "accepted", "heard": text])
@@ -600,8 +601,25 @@ final class PhoneLink: ObservableObject {
         return speech
     }
 
-    /// What each phone's app can do, from `X-Knows`: `countdown`, showing a step that goes ahead by itself.
+    /// Said while the phone still waits for its reply, such as "Just one moment." Its app must not take that for the answer, so it comes separately.
+    private var aside: (id: String, text: String, speech: String?)?
+    /// What each phone's app can do, from `X-Knows`: `aside`, and `countdown` for a step that goes ahead by itself.
     private var knows: [UUID: Set<String>] = [:]
+    /// The phone whose last request was spoken. Whoever types looks at it, and wants no phrase that only fills the wait.
+    private var spokenBy: UUID?
+    /// Whether the phone that is waiting wants to hear that the Mac is still at it.
+    var mayFillIn: Bool { origin.map { $0 == spokenBy && knows[$0]?.contains("aside") == true } ?? false }
+
+    /// Whatever is said about a request goes to where it came from, also this. False if it can't be said now.
+    func fillIn(_ text: String) -> Bool {
+        guard mayFillIn, reply == nil, let phone = origin, isListening(phone), !QuietHours.isNow() else { return false }   // nobody asked for that
+        let speech = read(text, to: phone)
+        speech?.script.end()
+        aside = (UUID().uuidString, text, speech?.id)
+        update()
+        return true
+    }
+
     /// Its app is connected, and shows how long is left.
     func showsCountdown(_ phone: UUID) -> Bool { knows[phone]?.contains("countdown") == true && isListening(phone) }
 
@@ -742,6 +760,7 @@ final class PhoneLink: ObservableObject {
         if let moved = handedOver[phone] { state["macListens"] = moved }
         // The phone goes by its own clock, so it is quiet too when it can't reach the Mac.
         if let quiet = QuietHours.chosen { state["quiet"] = ["from": quiet.from, "to": quiet.to] }
+        if isMine, reply == nil, let aside { state["aside"] = ["id": aside.id, "text": aside.text, "lang": Language.of(aside.text, expecting: own).rawValue, "speech": aside.speech ?? NSNull()] as [String: Any] }
         if isMine, isUnasked { state["unasked"] = true }
         if !QuietHours.isNow(), let alerts = agentAlerts[phone], !alerts.isEmpty {
             state["agentAlerts"] = alerts.map { $0.json(AgentJobs.shared.ongoing(for: phone)) }

@@ -70,6 +70,14 @@ class Narrator {
         return Line(confirm?.let { ask(it, state.lang) } ?: text.orEmpty(), speech, lang)
     }
 
+    private var saidAside: String? = null
+    /** What the Mac says meanwhile. The reply is still to come, so nothing else here changes. */
+    fun meanwhile(state: MacState): Line? {
+        val aside = state.aside?.takeIf { waiting && it.id != saidAside } ?: return null
+        saidAside = aside.id
+        return Line(aside.text, aside.speech, aside.lang)
+    }
+
     private var shownCountdown: String? = null
     /** True once for each step that goes ahead by itself. */
     fun beginsCountdown(state: MacState): Boolean {
