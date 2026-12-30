@@ -178,8 +178,8 @@ import Testing
         }
     }
 
-    @Test func saysIfTheMacIsTooOld() async throws {
-        let server = try await Server { _, _ in .reply(404, "") }
+    @Test(.timeLimit(.minutes(1))) func saysIfTheMacIsTooOld() async throws {
+        let server = try await Server { _, _ in .reply(404, #"{"error":"Not found."}"#) }
         let controls = Controls(Mac(server.address, token: "secret"), language: "en", owner: { nil })
         await controls.follow()
         #expect(controls.isTooOld && !controls.canChange)
