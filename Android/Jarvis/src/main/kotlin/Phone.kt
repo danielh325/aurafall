@@ -958,25 +958,43 @@ class Phone(private val context: Context) {
         speak(line)
     }
 
+    // MARK: Scrolling what is watched
+
+    private val livePrefs = context.getSharedPreferences("live-screen", Context.MODE_PRIVATE)
+    /** How far one tap scrolls: only on this phone. */
+    val scrollSize = MutableStateFlow(LiveSize.of(livePrefs.getString("scrollSize", null)))
+    fun scrollBy(size: LiveSize) { scrollSize.value = size; livePrefs.edit().putString("scrollSize", size.name).apply() }
+
     private var viewed: String? = null
-    private var scrolls = 0
+    private val scrolls = ScrollTimes(SystemClock::elapsedRealtime)
+    private var way = ""
 
     /** One tap: the Mac's active window moves by [pixels], without a word or the AI. [onTrouble] hears why it doesn't. */
     fun scroll(pixels: Int, onTrouble: (String) -> Unit) {
-        val id = ++scrolls
+        val id = scrolls.tap()
         val target = mac ?: return
         val view = viewed ?: return
         scope.launch {
             val why = try {
-                target.scroll(view, id, pixels)
+                way = target.scroll(view, id, pixels)
                 return@launch
             } catch (e: Refused) {
                 if (e.status == 401) return@launch forget(context.words(R.string.removed))
                 if (e.status == 404) context.words(R.string.scroll_old_mac) else e.message.orEmpty()
             } catch (e: NotReady) { e.why ?: context.words(R.string.mac_not_open, BuildConfig.NAME) } catch (_: IOException) { context.words(R.string.status_no_connection) }
+            scrolls.failed(id)
             onTrouble(why)
         }
     }
+
+    /** The first picture that shows the scroll [id] is on the phone's screen now. */
+    fun sawScroll(id: Int, isVideo: Boolean) {
+        val time = scrolls.seen(id) ?: return
+        Log.i(TAG, "Scroll $id was seen after $time ms, ${if (isVideo) "video" else "pictures"}, $way")
+    }
+
+    /** The live screen was closed. */
+    fun stoppedWatching(isVideo: Boolean) { scrolls.summary()?.let { diary.note(Diary.Kind.SCROLL, "$it, ${if (isVideo) "video" else "pictures"}, $way") } }
 
     /** Pictures of the Mac's screen for as long as somebody collects them, and why there is none at the moment. */
     fun watch(): Flow<Watched> = flow {
@@ -1005,7 +1023,7 @@ class Phone(private val context: Context) {
     val films get() = mac?.isDirect == true
 
     /** Shows the Mac's screen on [player] until it is over for good; [onChange] hears why there is nothing at the moment, null once there is. */
-    suspend fun film(player: Player, onChange: (Watched?) -> Unit) {
+    suspend fun film(player: Player, onScroll: (Int) -> Unit, onChange: (Watched?) -> Unit) {
         val view = UUID.randomUUID().toString().also { viewed = it }
         val pause = pauser()
         while (true) {
@@ -1017,6 +1035,7 @@ class Phone(private val context: Context) {
                 val why = mac.film(view) { frame, shown ->
                     player.show(frame) {
                         shown()
+                        frame.scroll?.let(onScroll)
                         if (!isShown) { isShown = true; Log.i(TAG, "The Mac's screen after ${SystemClock.elapsedRealtime() - began} ms"); scope.launch { onChange(null) } }
                     }
                 }

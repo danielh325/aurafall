@@ -16,7 +16,7 @@ class Diary(private val file: File, private val now: () -> Long = System::curren
     enum class Kind(val text: Int) {
         ON(R.string.diary_on), OFF(R.string.diary_off), HEARD(R.string.diary_heard), NEARLY(R.string.diary_nearly), MAC(R.string.diary_mac), SENT(R.string.diary_sent),
         BLOCKED(R.string.diary_blocked), FREE(R.string.diary_free), BUSY(R.string.diary_busy), OVER(R.string.diary_over), NOT_OVER(R.string.diary_not_over),
-        CHECKED(R.string.diary_checked), TRAINED(R.string.diary_trained)
+        SCROLL(R.string.diary_scroll), CHECKED(R.string.diary_checked), TRAINED(R.string.diary_trained)
     }
     class Entry(val at: Long, val kind: Kind, val detail: String)
 

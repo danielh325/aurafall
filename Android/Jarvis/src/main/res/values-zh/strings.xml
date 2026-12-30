@@ -244,4 +244,10 @@
     <string name="scroll_down">向下滚动</string>
     <string name="scroll_later">Mac 处理完后才能滚动。</string>
     <string name="scroll_old_mac">需要先更新 Mac 上的应用才能滚动。</string>
+    <string name="scroll_size">滚动距离</string>
+    <string name="size_small">小</string>
+    <string name="size_medium">中</string>
+    <string name="size_large">大</string>
+    <string name="diary_scroll">实时画面滚动</string>
+    <string name="live_screen">实时画面</string>
 </resources>

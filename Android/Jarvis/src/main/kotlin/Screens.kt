@@ -220,12 +220,34 @@ private fun ChooseAppLanguage(phone: Phone, onDone: () -> Unit) {
     )
 }
 
+/** How the live screen is on this phone. */
+@Composable
+private fun ChooseLive(phone: Phone, onDone: () -> Unit) {
+    val scrolls by phone.scrollSize.collectAsState()
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(stringResource(R.string.live_screen)) },
+        text = { Column { Sizes(stringResource(R.string.scroll_size), scrolls, phone::scrollBy) } },
+        confirmButton = { TextButton(onDone) { Text(stringResource(R.string.lessons_close)) } },
+    )
+}
+
+@Composable
+private fun Sizes(title: String, chosen: LiveSize, onChoose: (LiveSize) -> Unit) = Column(Modifier.selectableGroup()) {
+    Text(title, style = MaterialTheme.typography.titleMedium)
+    for (size in LiveSize.entries) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(size == chosen, role = Role.RadioButton) { onChoose(size) }, verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(size == chosen, null)
+        Text(stringResource(size.title), Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
 @Composable
 private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onSettings: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
     var showsMenu by remember { mutableStateOf(false) }
     var asksHeadset by remember { mutableStateOf(false) }
     var asksToRemove by remember { mutableStateOf(false) }
     var asksForLanguage by remember { mutableStateOf(false) }
+    var asksForLive by remember { mutableStateOf(false) }
     var asksForAppLanguage by remember { mutableStateOf(false) }
     val listens by phone.listensForName.collectAsState()
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -247,6 +269,7 @@ private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onSettings: () -> U
             DropdownMenu(showsMenu, { showsMenu = false }) {
                 if (ui.state?.isClever == true) DropdownMenuItem({ Text(stringResource(R.string.language)) }, { showsMenu = false; asksForLanguage = true })
                 DropdownMenuItem({ Text(stringResource(R.string.app_language)) }, { showsMenu = false; asksForAppLanguage = true })
+                DropdownMenuItem({ Text(stringResource(R.string.live_screen)) }, { showsMenu = false; asksForLive = true })
                 DropdownMenuItem({ Text(stringResource(R.string.mac_settings)) }, { showsMenu = false; onSettings() })
                 DropdownMenuItem({ Text(stringResource(R.string.help)) }, { showsMenu = false; onHelp() })
                 DropdownMenuItem({ Text(stringResource(R.string.name_title)) }, { showsMenu = false; onName() })
@@ -260,6 +283,7 @@ private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onSettings: () -> U
         }
     }
     if (asksForLanguage) ChooseLanguage(phone) { asksForLanguage = false }
+    if (asksForLive) ChooseLive(phone) { asksForLive = false }
     if (asksForAppLanguage) ChooseAppLanguage(phone) { asksForAppLanguage = false }
     if (asksHeadset) AlertDialog(
         onDismissRequest = { asksHeadset = false },
