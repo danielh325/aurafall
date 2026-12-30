@@ -128,8 +128,8 @@ enum PowerTools {
             return ToolResult(text: try AXTree.tree(app: app, mapping: try await mapping(), maxNodes: limit))
         case "ui_press":
             guard let index = Tools.int(a["index"]) else { throw ToolError.invalid("Missing 'index'") }
-            if let center = try AXTree.press(index) { try await ComputerControl.shared.click(at: center) }
-            PressWhenShown.last?.point = AXTree.center(index)
+            if let center = try await AXTree.press(index) { try await ComputerControl.shared.click(at: center) }
+            PressWhenShown.last?.point = AXTree.used
             return try await Tools.actionResult("Pressed #\(index).")
         case PressWhenShown.toolName:
             let name = try Tools.string(a, "name")
@@ -138,7 +138,7 @@ enum PowerTools {
         case "ui_set_value":
             guard let index = Tools.int(a["index"]) else { throw ToolError.invalid("Missing 'index'") }
             session.phase = .acting("Typing")
-            try AXTree.setValue(index, a["text"] as? String ?? "")
+            try await AXTree.setValue(index, a["text"] as? String ?? "")
             return try await Tools.actionResult("Set #\(index) and verified the value.", verified: true)
         default:
             throw ToolError.invalid("Unknown tool \(name)")

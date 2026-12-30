@@ -152,6 +152,19 @@ private func fakeInfo(_ n: FakeNode, _ layer: String?) -> UIElementInfo {
     #expect(UIElementCheck.changed(then, now) == "moved or resized")
 }
 
+/// A page scrolls to whatever is used on it, and then the rest of the list has moved by the same distance.
+@Test func whatScrolledAlongIsStillTheSame() {
+    let then = UIElementInfo(role: "AXRadioButton", name: "Yes", value: "0", frame: CGRect(x: 10, y: 900, width: 40, height: 20), enabled: true)
+    func changed(_ y: CGFloat, _ width: CGFloat = 40, by scrolled: CGFloat) -> String? {
+        var now = then
+        now.frame = CGRect(x: 10, y: y, width: width, height: 20)
+        return UIElementCheck.changed(then, now, scrolled: CGVector(dx: 0, dy: scrolled))
+    }
+    #expect(changed(600.6, by: -300) == nil && changed(900, by: -300) == nil)   // the second is outside of what scrolls
+    #expect(changed(690, by: -300) == "moved or resized")   // the "Yes" of the next question
+    #expect(changed(600, 60, by: -300) == "moved or resized" && changed(600, by: 0) == "moved or resized")
+}
+
 @Test func elementTextDedupesAndTrims() {
     let s = UIElementInfo.clean(["OK", "OK", nil, String(repeating: "v", count: 200)])
     #expect(s.hasPrefix("OK — vvv"))

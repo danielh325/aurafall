@@ -151,7 +151,7 @@ struct Typist {
         return isSameNumber(entry, value, in: box) || TypedText.state(of: entry, before: "", after: value) == .arrived
     }
     /// Chrome tells what is in a field for numbers only as a number, so 12.5 for "12.50".
-    private static func isSameNumber(_ entry: String, _ value: String, in box: TypingBox) -> Bool {
+    static func isSameNumber(_ entry: String, _ value: String, in box: TypingBox) -> Bool {
         guard box.role == "AXIncrementor", let value = Double(value) else { return false }
         return [".", ""].contains { comma in
             Double(entry.trimmingCharacters(in: .whitespacesAndNewlines).replacing(",", with: comma)).map { abs($0 - value) <= abs(value) * 1e-6 } == true
@@ -553,13 +553,31 @@ enum TypedText {
         let want = core(typed), hasLetters = typed.contains { $0.isLetter || $0.isNumber }
         func flat(_ text: String) -> String { hasLetters ? text.filter { $0.isLetter || $0.isNumber }.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil) : text.filter { !$0.isWhitespace } }
         let old = flat(before), new = flat(after)
-        if count(of: want, in: new) > count(of: want, in: old) { return .arrived }
+        if count(of: want, in: new) > count(of: want, in: old), !isOtherNumber(typed, after) { return .arrived }
         if before == after { return new.contains(want) ? .other : .nothing }   // typed over the very same text, perhaps
         guard let added = added(from: old, to: new), !added.isEmpty else { return .other }
         // As it stands there, so no space or comma is typed twice.
         if let raw = Self.added(from: before, to: after).map(plain), !raw.isEmpty, plain(typed).hasPrefix(raw), raw.count < typed.count { return .missing(String(typed.dropFirst(raw.count))) }
         if want.hasPrefix(added) { return rest(of: typed, after: added.count, hasLetters: hasLetters).map(State.missing) ?? .other }
         return isPart(added, of: want) ? .gaps : .other
+    }
+
+    /// Whether a page has only written it its own way, such as "(555) 123-4567", perhaps with a country code in front.
+    static func isSame(_ typed: String, _ shown: String) -> Bool {
+        let want = core(typed), have = core(shown)
+        return have.hasSuffix(want) && have.count - want.count <= (want.count > 6 ? 3 : 0) && !isOtherNumber(typed, shown)
+    }
+
+    /// Some pages make 1250 of "12.50", and others 12.50 of "1250". All the digits are there, but it is another number.
+    private static func isOtherNumber(_ typed: String, _ shown: String) -> Bool {
+        guard let typed = decimals(typed), let shown = decimals(shown) else { return false }
+        return typed != shown
+    }
+    /// What comes after the point, if the text has one number and no more.
+    private static func decimals(_ text: String) -> Double? {
+        guard text.range(of: #"^\D*\d{1,3}([.,'’\s]?\d{3})*([.,]\d{1,2})?\D*$"#, options: .regularExpression) != nil else { return nil }
+        let part = text.range(of: #"[.,]\d{1,2}(?=\D*$)"#, options: .regularExpression).map { text[$0].dropFirst() }
+        return Double("0.\(part ?? "0")")
     }
 
     /// Whether the box seems to have made something of its own from it: names that became bubbles at the comma, so that only the last one is still text, or ":tada:" that became a picture.

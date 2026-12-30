@@ -75,6 +75,9 @@ enum AX {
         inspect(el, layer: layer, descend: false).0
     }
 
+    /// Chrome has every number of a date as a field of its own in it, but it is filled in as a whole.
+    private static let dates: Set<String> = ["AXDateField", "AXTimeField"]
+
     /// Fetch the subrole and children alongside geometry. Only fetch a value
     /// separately after ruling out password fields and unlisted containers.
     static func inspect(_ el: AXUIElement, layer: String?, descend: Bool) -> (UIElementInfo, String?, [AXUIElement]) {
@@ -89,7 +92,7 @@ enum AX {
             if readValue {
                 let details = attrs(el, [kAXValueAttribute, kAXChildrenAttribute])
                 value = details[0] as? String ?? (details[0] as? NSNumber)?.stringValue ?? ""
-                kids = details[1] as? [AXUIElement] ?? []
+                kids = dates.contains(role) ? [] : details[1] as? [AXUIElement] ?? []
             } else { kids = children(el) }
         } else if readValue {
             value = string(el, kAXValueAttribute) ?? ""
@@ -217,6 +220,8 @@ enum AXTree {
     /// What was in the front window when Claude last looked.
     static var seen: Found?
     static func center(_ index: Int) -> CGPoint? { book[index]?.info.frame?.center }
+    /// Where the control used last was then.
+    private(set) static var used: CGPoint?
 
     static func screenshotText(_ found: Found?, mapping: ScreenMapping, reuse: Bool, sameImage: Bool) -> String? {
         guard let found, !found.items.isEmpty else {
@@ -267,10 +272,44 @@ enum AXTree {
         AXUIElementSetMessagingTimeout(entry.element, 0.5)
         let now = AX.string(entry.element, kAXRoleAttribute) == nil ? nil : AX.info(entry.element)
         if mayHaveMoved, let now { entry.info.frame = now.frame }
-        if let why = UIElementCheck.changed(entry.info, now) {
+        if let why = UIElementCheck.changed(entry.info, now, scrolled: scrolled(besides: entry.element)) {
             throw ToolError.invalid("stale_target: #\(index) \(entry.info.role) \"\(entry.info.name)\" \(why) since it was listed. Call ui_tree again and use the new index.")
         }
+        entry.info.frame = now?.frame
         return entry
+    }
+
+    /// How far the page has scrolled since it was listed: it does that for whatever gets the cursor, and everything else on it moves along.
+    private static func scrolled(besides element: AXUIElement) -> CGVector {
+        guard let cursor = AX.element(AX.app(AX.pid(element), timeout: 0.25), kAXFocusedUIElementAttribute), !CFEqual(cursor, element),
+              let then = book.last(where: { CFEqual($0, cursor) })?.frame, let now = AX.frame(cursor) else { return .zero }
+        return CGVector(dx: now.minX - then.minX, dy: now.minY - then.minY)
+    }
+
+    /// The same for something about to be used. Some pages glide to their new place, so it gets a moment.
+    private static func settled(_ index: Int) async throws -> (info: UIElementInfo, element: AXUIElement) {
+        let end = Date() + 0.5
+        while true {
+            do {
+                let entry = try checked(index)
+                used = entry.info.frame?.center
+                return entry
+            } catch {
+                guard Date() < end, let element = book[index]?.element, let before = AX.frame(element) else { throw error }
+                try await Task.sleep(for: .milliseconds(50))
+                guard AX.frame(element) != before else { throw error }
+            }
+        }
+    }
+
+    /// Browsers do what they are told a moment later.
+    private static func comes(within seconds: TimeInterval, _ isSo: () -> Bool) async throws -> Bool {
+        let end = Date() + seconds
+        while !isSo() {
+            guard Date() < end else { return false }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return true
     }
 
     /// What a user would call the thing at this point of the front window: the control rather than the picture or word in it.
@@ -284,39 +323,101 @@ enum AXTree {
 
     /// Presses via AX (walking up to 4 parents for one that supports AXPress); returns the element's center in
     /// global points when nothing can be pressed, so the caller can click it instead.
-    static func press(_ index: Int) throws -> CGPoint? {
+    static func press(_ index: Int) async throws -> CGPoint? {
         try AX.ensureTrusted()
-        let entry = try checked(index)
-        var candidate: AXUIElement? = entry.element
+        return try await press(index, settled(index).element)
+    }
+
+    private static func press(_ index: Int, _ element: AXUIElement) async throws -> CGPoint? {
+        var candidate: AXUIElement? = element
         for _ in 0...4 {
             guard let el = candidate else { break }
             if AX.actions(el).contains(kAXPressAction), AX.press(el) { return nil }
             candidate = AX.parent(el)
         }
-        guard let f = entry.info.frame else { throw ToolError.failed("Element #\(index) cannot be pressed and has no frame") }
-        return CGPoint(x: f.midX, y: f.midY)
+        let around = AX.surroundings(of: element)
+        func canBeSeen() -> Bool { AX.visibleFrame(element, in: around) != nil }
+        if !canBeSeen() {   // a click would land on whatever is there instead
+            AXUIElementPerformAction(element, "AXScrollToVisible" as CFString)
+            guard try await comes(within: 0.5, canBeSeen) else { throw ToolError.failed("Element #\(index) is out of view. Scroll to it first.") }
+        }
+        // While a page is still gliding to its new place, a click would land beside it. What pulses never stands still, but can be hit.
+        let end = Date() + 1.5
+        var place = AX.frame(element), before: CGRect?
+        repeat {
+            before = place
+            try await Task.sleep(for: .milliseconds(50))
+            place = AX.frame(element)
+        } while place != before && Date() < end
+        guard let place, let before else { throw ToolError.failed("Element #\(index) cannot be pressed and has no frame") }
+        guard before.contains(place.center) else { throw ToolError.failed("Element #\(index) keeps moving. Take a look first.") }
+        used = place.center
+        return place.center
     }
 
     /// The same for something just found that Claude hasn't been shown. A click is what puts the cursor in a field.
-    static func press(_ info: UIElementInfo, _ element: AXUIElement) throws -> CGPoint? {
-        ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(info.role) ? info.frame?.center : try press(book.add([(info, element)]))
+    static func press(_ info: UIElementInfo, _ element: AXUIElement) async throws -> CGPoint? {
+        boxes.contains(info.role) ? info.frame?.center : try await press(book.add([(info, element)]))
     }
 
     /// Focuses the field, sets its value, and reads it back to verify.
-    static func setValue(_ index: Int, _ text: String) throws {
+    static func setValue(_ index: Int, _ text: String) async throws {
         try AX.ensureTrusted()
-        let (info, el) = try checked(index)
-        if info.role == "AXSecureTextField" { throw ToolError.invalid("\(AppName.current) never types into password fields; ask the user.") }
-        AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        let (info, el) = try await settled(index)
+        try await focus(el)
+        if isRichText(el) { return try await write(text, into: el, index) }
+        let before = AX.string(el, kAXValueAttribute) ?? ""
         let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFString)
         guard err == .success else {
             throw ToolError.failed("Element #\(index) does not accept a value (AX error \(err.rawValue)). Click it and use type_text instead.")
         }
-        let readBack = AX.string(el, kAXValueAttribute) ?? ""
-        guard readBack == text else {
-            throw ToolError.failed("Set #\(index) but it now reads \"\(UIElementInfo.trim(readBack))\". Click it, select all and use type_text instead.")
+        // Some pages write an entry their own way, such as "(555) 123-4567". What was there before doesn't count as that.
+        func hasTaken() -> Bool {
+            let now = AX.string(el, kAXValueAttribute) ?? ""
+            return now == text || (info.role == "AXIncrementor" ? Typist.isSameNumber(text, now, in: TypingBox(role: info.role)) : now != before && TypedText.isSame(text, now))
         }
+        guard try await comes(within: 1, hasTaken) else {
+            throw ToolError.failed("Set #\(index) but it now reads \"\(UIElementInfo.trim(AX.string(el, kAXValueAttribute) ?? ""))\". Click it, select all and use type_text instead.")
+        }
+        // Without text it may have looked like any other box.
+        guard isRichText(el) else { return }
+        AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, before as CFString)
+        _ = try await comes(within: 0.5) { AX.string(el, kAXValueAttribute) ?? "" == before }
+        try await write(text, into: el, index)
     }
+
+    /// Without the cursor, pages ignore what is put into a field.
+    private static func focus(_ el: AXUIElement) async throws {
+        // A page says it only in the second one.
+        guard ![AX.string(el, kAXRoleAttribute), AX.string(el, kAXSubroleAttribute)].contains("AXSecureTextField") else {
+            throw ToolError.invalid("\(AppName.current) never types into password fields; ask the user.")
+        }
+        AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        _ = try await comes(within: 0.3) { AX.attr(el, kAXFocusedAttribute) as? Bool == true }
+    }
+
+    /// Chrome puts a value into rich text without telling the page, which then knows nothing of it. Only such boxes have parts there.
+    private static func isRichText(_ el: AXUIElement) -> Bool {
+        chromiumBundleIDs.contains(NSRunningApplication(processIdentifier: AX.pid(el))?.bundleIdentifier ?? "") && !AX.children(el).isEmpty
+    }
+
+    /// With real keys, as the page hears of those. The cursor is there already.
+    private static func write(_ text: String, into el: AXUIElement, _ index: Int) async throws {
+        let box = await Typist.look()
+        // A tab leads on to the next field, and a line break may send it all.
+        guard box.kind == .text, box.field == .init(element: el), !text.isEmpty, !text.contains(where: { $0 == "\t" || $0.isNewline }) else {
+            throw ToolError.failed("#\(index) can't be filled in like this. Click it and use type_text instead.")
+        }
+        if let value = box.value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+            if value == text { return }
+            try ComputerControl.shared.press("cmd+a")
+        }
+        let (outcome, fields) = try await Typist().fill(text)
+        guard outcome != .doubtful else { throw ToolError.failed("#\(index) may not have taken \"\(text)\". \(fields)") }
+    }
+
+    /// The last is a field for numbers in Chrome.
+    private static let boxes: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXIncrementor"]
 
     static func menuSelect(app: NSRunningApplication, path: [String]) throws {
         try AX.ensureTrusted()

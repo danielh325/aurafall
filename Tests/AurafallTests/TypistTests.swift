@@ -184,6 +184,13 @@ extension SharedAgentTests {
     #expect(TypedText.added(from: "ab", to: "aXb") == "X" && TypedText.added(from: "ab", to: "cd") == nil)
 }
 
+@Test func anotherNumberIsNotTheSameEntry() {
+    for (typed, shown) in [("5551234567", "(555) 123-4567"), ("5551234567", "+1 555 123 4567"), ("1430", "14:30"), ("12.50", "$12.50"), ("1250", "1,250"), ("ada lovelace", "Ada Lovelace")] { #expect(TypedText.isSame(typed, shown), "\(typed) as \(shown)") }
+    // Some pages count in cents.
+    for (typed, shown) in [("12.50", "1250"), ("12.50", "1,250"), ("1250", "12.50"), ("5", "15"), ("Sam", "Dear Sam"), ("Hello", "")] { #expect(!TypedText.isSame(typed, shown), "\(typed) as \(shown)") }
+    #expect(TypedText.state(of: "12.50", before: "", after: "1250") == .other && TypedText.state(of: "1250", before: "", after: "$1,250.00") == .arrived)
+}
+
 @Test func whatABoxTurnsIntoSomethingElseIsKnown() {
     for (typed, shown) in [("Anna, Ben", "Ben"), ("a@example.com; b@example.com", "b@example.com"), ("Well done :tada:", "Well done 🎉"), (":+1: thanks", "👍 thanks")] { #expect(TypedText.isConverted(typed, to: shown), "\(typed)") }
     for (typed, shown) in [("Hello, Sam", "Hello"), ("Hello, Sam", ""), ("at 10:30: lunch", "at 10"), ("Dear Sam", "Dear")] { #expect(!TypedText.isConverted(typed, to: shown), "\(typed)") }
