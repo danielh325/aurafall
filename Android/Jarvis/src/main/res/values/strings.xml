@@ -209,4 +209,23 @@
     <string name="settings_unanswered">Your Mac didn\'t answer. Look here again to see whether it was changed.</string>
     <string name="settings_choose">Choose</string>
     <string name="settings_save">Save</string>
+    <string name="how_far">From a few steps away</string>
+    <string name="how_normal">The way you usually say it</string>
+    <string name="how_pause">With a short pause between the words</string>
+    <string name="how_quick">Quickly</string>
+    <string name="how_quiet">Quietly</string>
+    <string name="how_tired">Slowly, as if you were tired</string>
+    <string name="lessons_again">Try again</string>
+    <string name="lessons_begin">Begin</string>
+    <string name="lessons_close">Done</string>
+    <string name="lessons_done">Done. From now on this phone listens for the way you say it.</string>
+    <string name="lessons_forget">Forget my voice</string>
+    <string name="lessons_known">This phone knows how you say it.</string>
+    <string name="lessons_learning">Learning…</string>
+    <string name="lessons_no_better">That didn\'t make it better, so everything stays as it was. Try again in a quieter place.</string>
+    <string name="lessons_repeat">Teach it again</string>
+    <string name="lessons_step">%1$d of %2$d</string>
+    <string name="lessons_text">You\'ll see what to say and how. Hold the phone as you usually do, or put it where it usually lies. Say each phrase once, then wait for the next.\n\nThe recordings stay on this phone and are deleted as soon as it has learned from them.</string>
+    <string name="lessons_title">Teach this phone “Hey Jarvis”</string>
+    <string name="lessons_why">If it often misses you, say “Hey Jarvis”, “Hi Jarvis” and “Bye Jarvis”, 20 times in all. That takes about two minutes.</string>
 </resources>

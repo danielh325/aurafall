@@ -293,13 +293,17 @@ class Sound(private val context: Context) {
     private suspend fun Read.fill(frame: ShortArray): Boolean = invoke(frame) == frame.size
     private fun bytes(samples: ShortArray, count: Int) = ByteArray(count * 2) { i -> (samples[i / 2].toInt() shr if (i % 2 == 0) 0 else 8).toByte() }
 
-    /** A sentence read aloud, for the Mac to learn the voice from. Null if nobody said anything. */
-    suspend fun sentence(onLevel: (Double) -> Unit): ByteArray? = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) { withContext(listener) { withMicrophone(null) { read ->
+    /** One phrase for [WakeWord.learn], with the pause that somebody may leave in it. Null if nobody said anything. */
+    suspend fun lesson(onLevel: (Double) -> Unit): ShortArray? = lesson(LESSON_PAUSE_MS, LESSON_MS, onLevel)
+    /** A sentence read aloud, for the Mac to learn the voice from. */
+    suspend fun sentence(onLevel: (Double) -> Unit): ByteArray? = lesson(SENTENCE_PAUSE_MS, SENTENCE_MS, onLevel, READS_FIRST_MS)?.let { bytes(it, it.size) }
+
+    private suspend fun lesson(pause: Int, longest: Int, onLevel: (Double) -> Unit, begins: Int = EndOfSpeech.NOTHING_MS): ShortArray? = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) { withContext(listener) { withMicrophone(null) { read ->
         val frame = ShortArray(FRAME_SAMPLES)
-        val end = EndOfSpeech(nothingAfter = READS_FIRST_MS, pause = SENTENCE_PAUSE_MS)
+        val end = EndOfSpeech(nothingAfter = begins, pause = pause)
         val all = ArrayList<ShortArray>()
         var verdict = EndOfSpeech.Verdict.LISTENING
-        while (verdict == EndOfSpeech.Verdict.LISTENING && all.size * FRAME_MS < SENTENCE_MS) {
+        while (verdict == EndOfSpeech.Verdict.LISTENING && all.size * FRAME_MS < longest) {
             ensureActive()
             if (!read.fill(frame)) throw SoundBusy()
             all += frame.copyOf()
@@ -308,7 +312,7 @@ class Sound(private val context: Context) {
             verdict = end.hear(level)
         }
         if (!end.heardSpeech) return@withMicrophone null
-        bytes(ShortArray(all.size * FRAME_SAMPLES) { all[it / FRAME_SAMPLES][it % FRAME_SAMPLES] }, all.size * FRAME_SAMPLES)
+        ShortArray(all.size * FRAME_SAMPLES) { all[it / FRAME_SAMPLES][it % FRAME_SAMPLES] }
     } } }
 
     /** The caller vibrates when the Mac accepts the request. */
@@ -645,6 +649,8 @@ class Sound(private val context: Context) {
         const val SHORT_MS = EndOfSpeech.PAUSE_MS
         /** As long as it takes to say "bye … Jarvis" with a pause in it, and to notice it. */
         const val GREETING_MS = 2_600
+        const val LESSON_PAUSE_MS = 1_000
+        const val LESSON_MS = 8_000
         /** People breathe in the middle of a long sentence, and many read it to themselves first. */
         const val SENTENCE_PAUSE_MS = 900
         const val READS_FIRST_MS = 12_000

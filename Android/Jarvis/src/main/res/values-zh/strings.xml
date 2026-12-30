@@ -202,4 +202,23 @@
     <string name="settings_unanswered">Mac 没有回应。请再看一下这里，确认是否已修改。</string>
     <string name="settings_choose">请选择</string>
     <string name="settings_save">保存</string>
+    <string name="how_far">离手机几步远</string>
+    <string name="how_normal">像平时那样说</string>
+    <string name="how_pause">两个词之间稍微停一下</string>
+    <string name="how_quick">说快一点</string>
+    <string name="how_quiet">小声说</string>
+    <string name="how_tired">慢慢说，像有点累那样</string>
+    <string name="lessons_again">再试一次</string>
+    <string name="lessons_begin">开始</string>
+    <string name="lessons_close">完成</string>
+    <string name="lessons_done">完成了。从现在起，手机会按你的说法来听。</string>
+    <string name="lessons_forget">忘记我的声音</string>
+    <string name="lessons_known">这部手机已经熟悉你的说法。</string>
+    <string name="lessons_learning">正在学习…</string>
+    <string name="lessons_no_better">这次没有变得更好，所以一切保持原样。请换个安静的地方再试一次。</string>
+    <string name="lessons_repeat">重新学习</string>
+    <string name="lessons_step">第 %1$d 句，共 %2$d 句</string>
+    <string name="lessons_text">屏幕会提示说什么、怎么说。请像平时一样拿着手机，或把它放在平时的位置。每句说一遍，然后等下一句。\n\n录音只留在这部手机上，学完立即删除。</string>
+    <string name="lessons_title">让手机熟悉“Hey Jarvis”</string>
+    <string name="lessons_why">如果它常常没听到你，请把“Hey Jarvis”、“Hi Jarvis”和“Bye Jarvis”一共说 20 遍，大约两分钟。</string>
 </resources>
