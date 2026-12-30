@@ -5,6 +5,8 @@ import Testing
 
 private func step(_ tool: String, _ args: [String: Any] = [:]) -> [String: Any] { ["tool": tool, "args": args] }
 private var opensNotes: [[String: Any]] { [step("open_app", ["name": "Notes"])] }
+private var opensPlan: [[String: Any]] { [step("open_app", ["name": "Calendar"])] }   // others, or it would be the same routine in other words
+private func sample(_ n: Int) -> [[String: Any]] { opensNotes + [step("type_text", ["text": String(repeating: "x", count: n)])] }   // nothing that was said, or they would become one with a blank
 
 /// A store of its own, and the settings behind it.
 @MainActor private func makeStore(_ entries: [[String: String]] = []) throws -> (SavedRoutines, UserDefaults) {
@@ -28,24 +30,26 @@ private var opensNotes: [[String: Any]] { [step("open_app", ["name": "Notes"])] 
     #expect(SavedRoutines(defaults: defaults).all == store.all)
 }
 
-@MainActor @Test func theOneNotUsedForLongestMakesRoom() throws {
-    let limit = SavedRoutines.limit, (store, defaults) = try makeStore((1...limit).map { ["words": "show sample \($0)", "phrase": "Show sample \($0)", "steps": #"[{"tool":"open_app","args":{"name":"Notes"}}]"#, "say": "Here."] })
+/// How room is made once there are a thousand is in `aThousandFitAndTheLeastUsefulGoes`.
+@MainActor @Test func eachRequestHasOnePlace() throws {
+    let (store, defaults) = try makeStore()
+    for n in 1...40 { store.learn(Routine(request: "Show sample \(n)", steps: sample(n), say: "Here.")) }
     store.used("show sample 1")
-    store.learn(Routine(request: "show sample 5", steps: opensNotes, say: "Again."))   // takes no further place
-    #expect(store.all.count == limit && store.all.last?.phrase == "Show sample 5" && store.all.last?.fields["say"] == "Again.")
+    store.learn(Routine(request: "show sample 5", steps: sample(5), say: "Again."))   // takes no further place
+    #expect(store.all.count == 40 && store.all.last?.phrase == "Show sample 5" && store.all.last?.fields["say"] == "Again.")
     store.learn(Routine(request: "delete it", steps: [step("type_text", ["text": "rm -rf"])], say: "No."))   // not eligible, so nothing goes
-    #expect(store.all.count == limit && store.with("show sample 2") != nil)
+    #expect(store.all.count == 40 && store.with("show sample 2") != nil)
     _ = store.replay("show sample 2")   // only looked up, not done
     #expect(store.rename(try #require(store.with("show sample 2")), to: "Sample two") == nil)
-    store.learn(Routine(request: "Show sample \(limit + 1)", steps: opensNotes, say: "Here."))
-    #expect(store.all.count == limit && Set(store.all.map(\.words)).count == limit && stored(defaults).count == limit)
-    #expect(store.with("sample two") == nil && store.with("show sample 1") != nil && store.with("show sample \(limit + 1)") != nil)
+    store.learn(Routine(request: "Show sample 41", steps: sample(41), say: "Here."))
+    #expect(store.all.count == 41 && Set(store.all.map(\.words)).count == 41 && stored(defaults).count == 41)
+    #expect(store.with("sample two") != nil && store.with("show sample 1") != nil && store.with("show sample 41") != nil)
 }
 
 @MainActor @Test func aPhraseCanBeChanged() throws {
     let (store, defaults) = try makeStore()
     store.learn(Routine(request: "Open my notes", steps: opensNotes, say: "Here."))
-    store.learn(Routine(request: "Show the plan", steps: opensNotes, say: "Here."))
+    store.learn(Routine(request: "Show the plan", steps: opensPlan, say: "Here."))
     let notes = store.all[0]
     #expect(store.rename(notes, to: "  ,, please ") != nil && store.rename(notes, to: "show the PLAN!") != nil && store.rename(notes, to: "open that again") != nil)
     #expect(store.all[0] == notes)
@@ -72,7 +76,7 @@ private var opensNotes: [[String: Any]] { [step("open_app", ["name": "Notes"])] 
 @MainActor @Test func newStepsReplaceOnlyTheRoutineTheyWereMadeFor() throws {
     let (store, _) = try makeStore()
     store.learn(Routine(request: "Open my notes", steps: opensNotes, say: "Here."))
-    store.learn(Routine(request: "Show the plan", steps: opensNotes, say: "Here."))
+    store.learn(Routine(request: "Show the plan", steps: opensPlan, say: "Here."))
     let notes = store.all[0], new = Routine(request: "Open Safari for me", steps: [step("open_app", ["name": "Safari"])], say: "New.")
     #expect(store.replace(notes, with: Routine(request: "x", steps: [step("click")], say: ""), front: nil) != nil && store.all[0] == notes)
     #expect(store.replace(notes, with: new, front: nil) == nil)
@@ -242,7 +246,10 @@ extension SharedAgentTests {
         Tools.standIn = { name, _ in ToolResult(text: name == "open_app" ? "gone" : "ok", isError: name == "open_app") }
         scene.session.submit("Morning setup")
         #expect(await AppControl.waitUntil(5) { scene.heard.contains("By this the user means: Open my notes") })
-        #expect(scene.routines.with("morning setup") == nil && scene.routines.all.count == 1)
+        #expect(scene.routines.with("morning setup")?.fields["failures"] == "1" && scene.routines.all.count == 2)   // it can happen once
+        scene.agent.interrupt(); scene.session.phase = .idle
+        scene.session.submit("Morning setup")
+        #expect(await AppControl.waitUntil(5) { scene.routines.with("morning setup") == nil } && scene.routines.all.count == 1)
     }
 }
 
@@ -265,10 +272,16 @@ extension SharedAgentTests {
         content.cacheDisplay(in: content.bounds, to: picture)
         try #require(picture.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: ProcessInfo.processInfo.environment["AURAFALL_DRAW"]!).appendingPathComponent(name + ".png"))
     }
-    try draw("routines", NSSize(width: 500, height: 520), Form { Section("Memory") { RoutineList(routines: store, isOpen: true) } }.settingsPage("General"))
-    try draw("routines-dark", NSSize(width: 500, height: 520), dark: true, Form { Section("Memory") { RoutineList(routines: store, isOpen: true) } }.settingsPage("General"))
+    func opens(_ words: String, _ url: String) { store.learn(Routine(request: words, steps: [step("open_url", ["url": url])], say: "Here.")) }
+    for (name, text) in [("Sam", "hello"), ("Alex", "good night")] {
+        store.learn(Routine(request: "text \(name) on Instagram \(text)", steps: [step("open_url", ["url": "https://www.instagram.com/direct/inbox/"]), step("press_when_shown", ["name": "Search"]), step("type_text", ["text": name]), step("press_keys", ["keys": "return"]), step("confirm_action", ["description": "x", "kind": "sending", "steps": [step("type_text", ["text": text]), step("press_keys", ["keys": "return"])]])], say: "Sent."))
+    }
+    for _ in 0..<12 { store.used("text Kim on Instagram hi there") }
+    for n in ["news", "weather", "sports", "music", "films", "recipes", "maps", "trains", "stocks"] { opens("show me the \(n) page of mine", "https://\(n).example.com/") }
+    try draw("routines", NSSize(width: 600, height: 900), Form { RoutineSettings(routines: store); RoutineList(routines: store, isOpen: true, opened: ["text {1} on instagram {2}"]) }.settingsPage("General"))
+    try draw("routines-dark", NSSize(width: 600, height: 900), dark: true, Form { Section("Routines") { RoutineList(routines: store, isOpen: true, opened: ["text {1} on instagram {2}"]) } }.settingsPage("General"))
     try draw("routines-empty", NSSize(width: 500, height: 200), Form { Section("Memory") { RoutineList(routines: empty, isOpen: true) } }.settingsPage("General"))
-    try draw("routines-memory", NSSize(width: 500, height: 200), Form { RoutineSettings(routines: store) }.settingsPage("General"))
+    try draw("routines-memory", NSSize(width: 500, height: 200), Form { RoutineSettings(routines: store); RoutineSettings(routines: store) }.settingsPage("General"))
     try draw("routines-edit", NSSize(width: 460, height: 290), PhraseEditor(saved: store.all[1], routines: store))
     try draw("routines-relearn", NSSize(width: 460, height: 290), RelearnSheet(saved: store.all[1]))
 }
