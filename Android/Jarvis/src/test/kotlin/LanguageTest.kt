@@ -44,6 +44,11 @@ class LanguageTest {
         listOf("en", "de", "", null).forEach { assertEquals(Lang.EN, Lang.of(it)) }
     }
 
+    @Test fun `each language is offered in its own words`() {
+        assertEquals(listOf("中文", "English"), Lang.entries.map { it.ownName })
+        for (lang in Lang.entries) assertEquals(lang, Lang.of(lang.locale))
+    }
+
     @Test fun `tells which voice a sentence needs`() {
         listOf("已停止。", "打开 Chrome", "OK，好了").forEach { assertEquals(it, Lang.ZH, Lang.written(it)) }
         listOf("Stopped.", "“Café” — done…", "", "12:30").forEach { assertEquals(it, Lang.EN, Lang.written(it)) }

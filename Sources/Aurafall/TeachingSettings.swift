@@ -32,13 +32,13 @@ struct TeachingSettings: View {
                         .disabled(teaching.isLearning || teaching.lessons.count < Teaching.enoughLessons)
                     if teaching.isLearning { ProgressView().controlSize(.small); Text("Asking Claude…").foregroundStyle(.secondary) }
                 }
-                if let problem = teaching.problem { Text(problem).foregroundStyle(.red) }
+                if let problem = teaching.problem { Text(Interface.text(problem)).foregroundStyle(.red) }
             } header: { Text("How it reports back") } footer: {
                 Hint("Pick the answers you'd like to hear, about five minutes.", more: "You get \(Situation.all.count) short situations and can also answer in your own words. \(Teaching.enoughLessons) are enough to learn from. After any reply you can also say “too long” or “next time also tell me how long it took”. Claude itself isn't changed: your answers are added to its instructions and sent to Claude with your requests.")
             }
             if !settings.reportGuide.isEmpty {
                 Section {
-                    if let fit = teaching.fit { LabeledContent("Picks your answer", value: "\(fit.after) of \(fit.of) times, before \(fit.before)") }
+                    if let fit = teaching.fit { LabeledContent("Picks your answer", value: tr("\(fit.after) of \(fit.of) times, before \(fit.before)")) }
                     TextEditor(text: $settings.reportGuide).font(.system(size: 12)).scrollContentBackground(.hidden).frame(height: 110).accessibilityLabel("What it learned")
                 } header: { Text("What it learned") } footer: { Hint("You can edit this. Counts from the next request on.") }
             }
@@ -81,8 +81,8 @@ private struct PracticeCard: View {
                 Text("\(teaching.lessons.count + 1) of \(Situation.all.count)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text("You: “\(situation.request)”").font(.title3.weight(.semibold))
-                Text(situation.facts).foregroundStyle(.secondary)
+                Text("You: “\(Interface.text(situation.request))”").font(.title3.weight(.semibold))
+                Text(Interface.text(situation.facts)).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
             Text("What would you like to hear?").font(.headline)
@@ -90,7 +90,7 @@ private struct PracticeCard: View {
                 Button { teaching.answer(situation, situation.choices[i]) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text("\(i + 1)").font(.caption.weight(.bold)).foregroundStyle(Brand.coral)
-                        Text(situation.choices[i].isEmpty ? "Nothing, I can see it" : situation.choices[i])
+                        Text(situation.choices[i].isEmpty ? tr("Nothing, I can see it") : Interface.text(situation.choices[i]))
                             .italic(situation.choices[i].isEmpty)
                             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)

@@ -7,7 +7,7 @@ final class SetupWindow: NSWindow {
         self.init(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         titlebarAppearsTransparent = true
         isReleasedWhenClosed = false
-        contentView = NSHostingView(rootView: view.environmentObject(AppSettings.shared))
+        contentView = NSHostingView(rootView: view.environmentObject(AppSettings.shared).inOwnLanguage())
         center()
     }
 
@@ -138,7 +138,7 @@ struct AIChoiceView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !hasEngine { install(for: chosen) }
-                if let problem = engine.problem { Text(problem).font(.caption).foregroundStyle(.red) }
+                if let problem = engine.problem { Text(Interface.text(problem)).font(.caption).foregroundStyle(.red) }
             }
             HStack {
                 Button("Not now", action: onDone).controlSize(.large)
@@ -178,7 +178,7 @@ struct AIChoiceView: View {
                 Image(systemName: chosen == provider ? "checkmark.circle.fill" : "circle").font(.title2).foregroundStyle(chosen == provider ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 VStack(alignment: .leading) {
                     Text(provider.rawValue).font(.headline)
-                    Text(provider.needs).font(.caption).foregroundStyle(.secondary)
+                    Text(Interface.text(provider.needs)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -208,7 +208,7 @@ struct AIChoiceView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading) {
                 Text("One more thing: Claude Code").font(.headline)
-                Text(provider == .claude ? "The free program \(AppName.current) runs on." : "The free program \(AppName.current) runs on. You need no Claude account for \(provider == .other ? "this" : provider.rawValue).")
+                Text(provider == .claude ? "The free program \(AppName.current) runs on." : "The free program \(AppName.current) runs on. You need no Claude account for \(provider == .other ? tr("this") : provider.rawValue).")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()

@@ -69,7 +69,7 @@ class TalkService : Service() {
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, getString(R.string.channel), NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) })   // quieter ones aren't on the lock screen
+            NotificationChannel(CHANNEL, words(R.string.channel), NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) })   // quieter ones aren't on the lock screen
         scope.launch {
             combine(phone.ui, phone.language, phone.isLanguageAuto, phone.listensForName) { ui, _, _, _ -> (ui.isListening || ui.isSpeaking) to shown(ui) }.distinctUntilChanged().collect { (isSounding, _) ->
                 showState(isSounding)
@@ -99,7 +99,7 @@ class TalkService : Service() {
             })
             // shortcut: if Android 10 or 11 closes the app, it has to be opened again; setMediaButtonReceiver if someone still needs it
             if (Build.VERSION.SDK_INT >= 31) setMediaButtonBroadcastReceiver(ComponentName(this@TalkService, HeadsetButton::class.java))
-            setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, getString(R.string.app_name)).build())
+            setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, words(R.string.app_name)).build())
             isActive = true
         }
         showState(false)
@@ -118,7 +118,7 @@ class TalkService : Service() {
             LANGUAGE -> phone.speak(phone.language.value.next)
             OFF -> stopSelf()
             TALK -> { if (isOn || turnOn()) phone.press() }
-            WAKE -> if (turnOn()) phone.tell(getString(R.string.press_again))
+            WAKE -> if (turnOn()) phone.tell(words(R.string.press_again))
             else -> if (turnOn()) phone.claimHeadsetButton()
         }
         return START_NOT_STICKY   // restarted from the background it would have no microphone
@@ -169,30 +169,30 @@ class TalkService : Service() {
     }
 
     private data class Shown(val status: String, val isListening: Boolean, val canStop: Boolean, val isAuto: Boolean, val lang: Lang, val listensForName: Boolean)
-    private fun shown(ui: Ui) = Shown(ui.publicStatus { getString(it, BuildConfig.NAME) }, ui.isListening, ui.canStop, phone.isLanguageAuto.value, phone.language.value, phone.listensForName.value)
+    private fun shown(ui: Ui) = Shown(ui.publicStatus { words(it, BuildConfig.NAME) }, ui.isListening, ui.canStop, phone.isLanguageAuto.value, phone.language.value, phone.listensForName.value)
 
     /** Also shown on the lock screen. */
     private fun notification(shown: Shown): Notification = Notification.Builder(this, CHANNEL)
         .setSmallIcon(R.drawable.ic_mark)
         .setColor(getColor(R.color.ember))
         .setContentTitle(shown.status.ifEmpty { BuildConfig.NAME })
-        .setContentText(getString(if (shown.listensForName) R.string.hint_name else if (session == null) R.string.hint_stay else if (shown.isListening) R.string.hint_finish else R.string.hint_talk))
+        .setContentText(words(if (shown.listensForName) R.string.hint_name else if (session == null) R.string.hint_stay else if (shown.isListening) R.string.hint_finish else R.string.hint_talk))
         .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         .apply {
-            val off = action(R.drawable.ic_off, getString(R.string.turn_off), OFF)
-            val stop = action(R.drawable.ic_stop, getString(R.string.stop), STOP)
+            val off = action(R.drawable.ic_off, words(R.string.turn_off), OFF)
+            val stop = action(R.drawable.ic_stop, words(R.string.stop), STOP)
             if (session == null) {   // nobody can talk to the Mac from here
                 if (shown.canStop) addAction(stop)
-                if (shown.listensForName) addAction(action(R.drawable.ic_name, getString(R.string.name_off), NAME_OFF))   // a microphone that is on has to be easy to turn off
+                if (shown.listensForName) addAction(action(R.drawable.ic_name, words(R.string.name_off), NAME_OFF))   // a microphone that is on has to be easy to turn off
                 addAction(off)
                 return@apply
             }
-            addAction(action(R.drawable.ic_mic, getString(R.string.talk), TALK))
+            addAction(action(R.drawable.ic_mic, words(R.string.talk), TALK))
             addAction(when {   // there is only room for three
                 shown.canStop -> stop
-                shown.listensForName -> action(R.drawable.ic_name, getString(R.string.name_off), NAME_OFF)
+                shown.listensForName -> action(R.drawable.ic_name, words(R.string.name_off), NAME_OFF)
                 shown.isAuto -> off
-                else -> action(R.drawable.ic_mic, getString(shown.lang.next.speak), LANGUAGE)
+                else -> action(R.drawable.ic_mic, words(shown.lang.next.speak), LANGUAGE)
             })
             if (!shown.isAuto || shown.canStop || shown.listensForName) addAction(off)
         }

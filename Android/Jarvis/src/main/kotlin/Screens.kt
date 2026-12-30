@@ -1,5 +1,7 @@
 package local.aurafall.phone
 
+import android.os.Build
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.animateContentSize
@@ -190,6 +192,36 @@ private fun ChooseLanguage(phone: Phone, onDone: () -> Unit) {
     )
 }
 
+/** The language of the app: the phone's, or one of its own. What is spoken is another choice. */
+@Composable
+private fun ChooseAppLanguage(phone: Phone, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val chosen = remember { AppLanguage.chosen(context) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(stringResource(R.string.app_language)) },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                for (lang in listOf(null) + Lang.entries) {
+                    val isChosen = lang == chosen
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(isChosen, role = Role.RadioButton) {
+                        onDone()
+                        if (!isChosen) {
+                            phone.useLanguage(lang)
+                            if (Build.VERSION.SDK_INT < 33) (context as? Activity)?.recreate()
+                        }
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(isChosen, null)
+                        Text(lang?.ownName ?: stringResource(R.string.same_as_phone), Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                Text(stringResource(R.string.app_language_text), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+        confirmButton = { TextButton(onDone) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
 @Composable
 private fun StopButton(ui: Ui, onStop: () -> Unit) = Box(Modifier.size(56.dp)) {
     if (ui.canStop) FilledTonalIconButton(onStop, Modifier.size(56.dp)) {
@@ -203,6 +235,7 @@ private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onHelp: () -> Unit,
     var asksHeadset by remember { mutableStateOf(false) }
     var asksToRemove by remember { mutableStateOf(false) }
     var asksForLanguage by remember { mutableStateOf(false) }
+    var asksForAppLanguage by remember { mutableStateOf(false) }
     val listens by phone.listensForName.collectAsState()
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(36.dp))
@@ -222,6 +255,7 @@ private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onHelp: () -> Unit,
             IconButton({ showsMenu = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more)) }
             DropdownMenu(showsMenu, { showsMenu = false }) {
                 if (ui.state?.isClever == true) DropdownMenuItem({ Text(stringResource(R.string.language)) }, { showsMenu = false; asksForLanguage = true })
+                DropdownMenuItem({ Text(stringResource(R.string.app_language)) }, { showsMenu = false; asksForAppLanguage = true })
                 DropdownMenuItem({ Text(stringResource(R.string.help)) }, { showsMenu = false; onHelp() })
                 DropdownMenuItem({ Text(stringResource(R.string.name_title)) }, { showsMenu = false; onName() })
                 val stays = phone.staysConnected
@@ -234,6 +268,7 @@ private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onHelp: () -> Unit,
         }
     }
     if (asksForLanguage) ChooseLanguage(phone) { asksForLanguage = false }
+    if (asksForAppLanguage) ChooseAppLanguage(phone) { asksForAppLanguage = false }
     if (asksHeadset) AlertDialog(
         onDismissRequest = { asksHeadset = false },
         text = { Text(stringResource(R.string.headset_notice)) },

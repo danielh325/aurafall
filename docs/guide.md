@@ -118,6 +118,8 @@ The two find each other with [iroh](https://www.iroh.computer), and everything b
 
 Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked. **Stay awake** sees to that while you're out, and your voice can [unlock it](#unlocking-by-voice).
 
+**Language of the app:** English, Chinese or the same as this Mac, in **Settings › General › Language**. The Android app has its own choice under **⋮ › App language**. It is for the texts you see, and for what is said where nothing tells which language you want, such as an alert. What you speak is separate: you are answered in the language you ask in.
+
 **Chinese:** Jarvis can detect Mandarin and English automatically. With **Understand Chinese** enabled in **Settings › General** or **› Phone**, the Mac uses Apple’s speech model for Mandarin, both for its own microphone and for your phone, and answers in Simplified Chinese. At the Mac, the words appear in the bar when you pause, not while you speak. Aurafall asks for this when you set it up, and downloads what it needs by itself.
 
 **A copy of your own:** `AURAFALL_APP_NAME="Jarvis" AURAFALL_BUNDLE_ID="local.jarvis.app" ./scripts/bundle.sh` builds one under another name. Don't run both at once: they share the shortcut, Esc Esc and the phone connection.

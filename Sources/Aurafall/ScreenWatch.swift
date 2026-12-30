@@ -121,7 +121,7 @@ final class ScreenWatch: ObservableObject {
             let p = NSPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
             (p.level, p.isOpaque, p.backgroundColor, p.hasShadow, p.isReleasedWhenClosed) = (.statusBar, false, .clear, true, false)
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            p.contentView = NSHostingView(rootView: WatchSign())
+            p.contentView = NSHostingView(rootView: WatchSign().inOwnLanguage())
             return p
         }()
         sign = panel

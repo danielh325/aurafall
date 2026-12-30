@@ -10,8 +10,8 @@ struct ReactionSettings: View {
     var body: some View {
         Section {
             Toggle("Learn from my reactions", isOn: $settings.logReactions).onChange(of: settings.logReactions) { log.applySetting() }
-            if let problem = log.problem { Text(problem).foregroundStyle(.red) }
-            if let troubles = log.troubles { LabeledContent("Corrected, stopped or repeated", value: "\(troubles) of 100 requests") }
+            if let problem = log.problem { Text(Interface.text(problem)).foregroundStyle(.red) }
+            if let troubles = log.troubles { LabeledContent("Corrected, stopped or repeated", value: tr("\(troubles) of 100 requests")) }
             if !log.entries.isEmpty || !log.lessons.isEmpty || log.problem != nil {
                 Button("Forget all feedback", role: .destructive) { isDeleting = true }
                     .confirmationDialog("Forget all your feedback and what was learned from it?", isPresented: $isDeleting) {
@@ -50,7 +50,7 @@ struct ReactionSettings: View {
                 Hint("You have told it how long replies should be, so it follows that.")
             } else if settings.learnReplyLength {
                 ForEach(ReplyLength.Situation.allCases, id: \.self) { situation in
-                    LabeledContent(situation == .task ? "After doing something" : "Answers to questions", value: Self.describe(situation))
+                    LabeledContent(situation == .task ? tr("After doing something") : tr("Answers to questions"), value: Self.describe(situation))
                 }
                 Button("Start again") { ReplyLength.shared.startAgain() }.help("Forget what it learned about length. Your feedback stays in the list below")
             }
@@ -62,34 +62,34 @@ struct ReactionSettings: View {
 
     static func describe(_ situation: ReplyLength.Situation) -> String {
         let learner = ReplyLength.shared, count = learner.reactions(situation)
-        let name = switch learner.preferred(situation) { case .short: "Short"; case .normal: "As usual"; case .detailed: "Fuller" }
+        let name = switch learner.preferred(situation) { case .short: tr("Short"); case .normal: tr("As usual"); case .detailed: tr("Fuller") }
         let result: String? = switch learner.comparison(situation) {
-        case .tooEarly(let learned, let before): "too early to tell if it's better: \(learned) of \(ReplyLength.enough[.learned]!) replies, \(before) of \(ReplyLength.enough[.before]!) the old way"
-        case .better: "you complain less than before"
-        case .worse: "no better than before"
-        case .noDifference: "no clear difference yet"
+        case .tooEarly(let learned, let before): tr("too early to tell if it's better: \(learned) of \(ReplyLength.enough[.learned]!) replies, \(before) of \(ReplyLength.enough[.before]!) the old way")
+        case .better: tr("you complain less than before")
+        case .worse: tr("no better than before")
+        case .noDifference: tr("no clear difference yet")
         case nil: nil
         }
-        return ([name, count == 1 ? "1 reaction" : "\(count) reactions"] + [result].compactMap { $0 }).joined(separator: " · ")
+        return ([name, count == 1 ? tr("1 reaction") : tr("\(count) reactions")] + [result].compactMap { $0 }).joined(separator: " · ")
     }
 
     private func card(_ entry: ReactionLog.Entry) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text([entry.time.formatted(date: .abbreviated, time: .shortened), entry.from == "phone" ? "phone" : "Mac"].joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                Text([entry.time.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: settings.ownLanguage.locale)), entry.from == "phone" ? tr("phone") : "Mac"].joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button { log.delete(entry.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Delete this and what was learned from it").accessibilityLabel("Delete this feedback")
             }
-            line("You asked", "“\(entry.request)”")
-            if !entry.apps.isEmpty { line("\(AppName.current) did", "Opened \(Self.unique(entry.apps).joined(separator: ", "))") }
+            line(tr("You asked"), "“\(entry.request)”")
+            if !entry.apps.isEmpty { line(tr("\(AppName.current) did"), tr("Opened \(Self.unique(entry.apps).joined(separator: ", "))")) }
             ForEach(entry.said.indices, id: \.self) { n in
                 let said = entry.said[n]
-                line("You said", "“\(said.words)”")
-                line("Learned", Self.learned(said, log.lesson(said), teachesLength: log.teachesLength(said)), isStrong: said.isValid && said.isUndone != true)
+                line(tr("You said"), "“\(said.words)”")
+                line(tr("Learned"), Interface.text(Self.learned(said, log.lesson(said), teachesLength: log.teachesLength(said))), isStrong: said.isValid && said.isUndone != true)
                 HStack(spacing: 14) {
                     Spacer()
-                    if Self.canUndo(said, log.lesson(said)) { Button(said.isUndone == true ? "Remember it" : "Undo") { log.remember(entry.id, n, said.isUndone == true) }.help("Whether to remember this for next time") }
-                    Button(said.isRight == false ? "It was right" : "Wrong?") { log.judge(entry.id, n, isRight: said.isRight == false) }.help("That isn't what you meant, so it won't count")
+                    if Self.canUndo(said, log.lesson(said)) { Button(said.isUndone == true ? tr("Remember it") : tr("Undo")) { log.remember(entry.id, n, said.isUndone == true) }.help("Whether to remember this for next time") }
+                    Button(said.isRight == false ? tr("It was right") : tr("Wrong?")) { log.judge(entry.id, n, isRight: said.isRight == false) }.help("That isn't what you meant, so it won't count")
                 }
                 .buttonStyle(.borderless).font(.callout)
             }

@@ -19,7 +19,13 @@ strip -Sx "$APP/Contents/MacOS/Aurafall"   # 8 MB of names; to read a crash repo
 
 ICONSET="$STAGE/Aurafall.iconset" && mkdir -p "$ICONSET"
 cp Assets/Logo.png "$APP/Contents/Resources/Logo.png"
-cp -R Phone Assets/*.mlmodelc "$APP/Contents/Resources/"
+cp -R Phone Assets/*.mlmodelc Assets/*.lproj "$APP/Contents/Resources/"
+cat > "$APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" <<STRINGS
+"NSMicrophoneUsageDescription" = "$NAME 会在你说出请求时聆听；如果你打开了唤醒功能，也会聆听它的名字。";
+"NSSpeechRecognitionUsageDescription" = "$NAME 在这台 Mac 上把你的语音变成请求。";
+"NSAppleEventsUsageDescription" = "$NAME 会在你要求时操作浏览器的标签页和网页。";
+"NSScreenCaptureUsageDescription" = "$NAME 需要看到屏幕才能进行操作。";
+STRINGS
 cp Assets/README.md Assets/VoiceCheck-LICENSE.txt "$APP/Contents/Resources/"
 cp Assets/Logo.png "$ICONSET/base.png"
 for s in 16 32 128 256 512; do
@@ -35,6 +41,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleExecutable</key><string>Aurafall</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

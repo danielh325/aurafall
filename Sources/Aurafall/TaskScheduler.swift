@@ -512,8 +512,8 @@ final class TaskScheduler: ObservableObject {
 
     var language: Language {
         let phone = PhoneLink.shared
-        guard phone.origin == nil, let latest = Session.shared.transcript.last(where: { $0.hasPrefix("You: ") }) else { return phone.language }
-        return LanguageGuess.typed(String(latest.dropFirst(5)), last: .en)
+        guard phone.origin == nil, let latest = Session.shared.transcript.last(where: { $0.hasPrefix("You: ") }) else { return phone.origin == nil ? .standard : phone.language }
+        return LanguageGuess.typed(String(latest.dropFirst(5)), last: .standard)
     }
 
     private func read(_ a: [String: Any], over old: ScheduledTask? = nil) throws -> ScheduledTask {

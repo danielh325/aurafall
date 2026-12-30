@@ -17,8 +17,8 @@ struct BackupSettings: View {
         Section {
             ForEach(SettingsFile.Part.allCases) { part in
                 Toggle(isOn: Binding { parts.contains(part) } set: { on in if on { parts.insert(part) } else { parts.remove(part) } }) {
-                    Text(part.rawValue)
-                    Text(part.detail)
+                    Text(Interface.text(part.rawValue))
+                    Text(Interface.text(part.detail))
                 }
             }
             if parts.contains(.notes) { Text("The file isn't encrypted, so anyone who gets it can read your notes.").font(.caption).foregroundStyle(Brand.ember) }
@@ -32,7 +32,7 @@ struct BackupSettings: View {
                 Button("Import…", action: choose)
                 if importing.undo != nil {
                     Spacer()
-                    Button("Undo import") { attempt("Your earlier settings are back.") { try importing.undo?() } }
+                    Button("Undo import") { attempt(tr("Your earlier settings are back.")) { try importing.undo?() } }
                 }
             }
             if let news { Text(news.text).font(.caption).foregroundStyle(news.isGood ? AnyShapeStyle(.green) : AnyShapeStyle(.red)) }
@@ -42,7 +42,7 @@ struct BackupSettings: View {
         .sheet(item: $found) { found in
             ImportPreview(name: found.name, contents: found.contents) { isWanted in
                 self.found = nil
-                if isWanted { attempt("Imported. You can undo it until you quit \(AppName.current).") { try importing.make(found.contents) } }
+                if isWanted { attempt(tr("Imported. You can undo it until you quit \(AppName.current).")) { try importing.make(found.contents) } }
             }
         }
     }
@@ -51,7 +51,7 @@ struct BackupSettings: View {
         let panel = NSSavePanel()
         (panel.nameFieldStringValue, panel.allowedContentTypes) = (SettingsFile.name(), [.json])
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        attempt("Saved as \(url.lastPathComponent).") { try SettingsFile.export(parts).write(to: url, options: .atomic) }
+        attempt(tr("Saved as \(url.lastPathComponent).")) { try SettingsFile.export(parts).write(to: url, options: .atomic) }
     }
 
     private func choose() {
@@ -65,7 +65,7 @@ struct BackupSettings: View {
         do {
             try work()
             news = done.map { ($0, true) }
-        } catch { news = ((error as? ToolError)?.message ?? error.localizedDescription, false) }
+        } catch { news = (Interface.text((error as? ToolError)?.message ?? error.localizedDescription), false) }
     }
 }
 
@@ -81,9 +81,9 @@ struct ImportPreview: View {
                 Section(contents.changes.isEmpty ? "Nothing to change" : "This will change") {
                     if contents.changes.isEmpty { Text("Everything usable in \(name) is already set on this Mac.") }
                     ForEach(values, id: \.title) { change in
-                        LabeledContent { Text(verbatim: "\(change.old) → \(change.new)").multilineTextAlignment(.trailing) } label: {
-                            Text(change.title)
-                            if let note = change.note { Text(note).foregroundStyle(Brand.ember) }
+                        LabeledContent { Text(verbatim: "\(Interface.text(change.old)) → \(Interface.text(change.new))").multilineTextAlignment(.trailing) } label: {
+                            Text(Interface.text(change.title))
+                            if let note = change.note { Text(Interface.text(note)).foregroundStyle(Brand.ember) }
                         }
                     }
                     if values.isEmpty, !texts.isEmpty { Text("Only the text below.") }
@@ -93,7 +93,7 @@ struct ImportPreview: View {
                         Text("This replaces what is there now and becomes part of Claude's instructions. Only import it if you know who wrote it.").font(.caption).foregroundStyle(Brand.ember)
                     }
                     ForEach(texts, id: \.title) { change in
-                        Section(change.title + (change.old.isEmpty ? "" : " (replaces yours)")) {
+                        Section(Interface.text(change.title) + (change.old.isEmpty ? "" : tr(" (replaces yours)"))) {
                             Text(verbatim: change.new).font(.system(size: 12)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }

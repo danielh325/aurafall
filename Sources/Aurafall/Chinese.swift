@@ -22,11 +22,14 @@ enum Language: String, Codable {
     /// What Claude is told with a request in this language.
     var noteForClaude: String? { isChinese ? Chinese.noteForClaude : nil }
 
+    /// Where nothing tells, such as for a number or an alert: the language the user chose for the app. Kept here, as this is asked from everywhere.
+    nonisolated(unsafe) static var standard = Language.en
+
     /// What `text` is really written in. App names stay as they are in Chinese and a Chinese name can be part of an English sentence, so it helps to know what to expect.
     static func of(_ text: String, expecting expected: Language? = nil) -> Language {
         let han = text.unicodeScalars.count { $0.properties.isIdeographic }, words = text.matches(of: #/[A-Za-z][A-Za-z'’]*/#).map(\.output)
-        let expected = expected ?? (looksChinese(text) ? .zh : .en)
-        if han == 0 { return words.isEmpty ? expected : .en }
+        let given = expected, expected = expected ?? (looksChinese(text) ? .zh : .en)
+        if han == 0 { return words.isEmpty ? given ?? standard : .en }
         return expected.isChinese ? words.count { $0.first!.isLowercase } > han ? .en : expected : han > 2 * words.count ? .zh : .en
     }
 
@@ -84,7 +87,7 @@ enum Chinese {
 
     // MARK: Aurafall's own words on a phone
 
-    static let beginnings = ["Opening ": "正在打开 ", "Claude stopped: ": "Claude 已停止："]
+    static let beginnings = ["Opening ": "正在打开 ", "Opened ": "已打开 ", "Claude stopped: ": "Claude 已停止："]
     static let sentences = [
         "The alert has no number.": "这条提醒缺少编号。",
         "Hands-free listening has been removed. Update Jarvis on your phone and press Talk.": "已移除免按键唤醒。请更新手机上的 Jarvis，然后按讲话按钮。",
@@ -125,6 +128,7 @@ enum Chinese {
         "macOS didn't let Aurafall keep the Mac awake.": "macOS 不允许 Aurafall 让 Mac 保持唤醒。",
         "Part of the phone app is missing. Install Aurafall again on your Mac.": "手机页面缺少文件。请在 Mac 上重新安装 Aurafall。",
         // About how it tells things
+        "Done.": "好了。", "Clicked.": "已点击。", "Typed it.": "已输入。", "Sent to Sentient.": "已发送给 Sentient。",
         "You're welcome.": "不客气。", "Okay, forgotten.": "好的，已经忘掉了。",
         "Got it.": "知道了。", "Got it. I'm still waiting for a yes or a no.": "知道了。我还在等你回答“可以”或“取消”。",
         "This phone isn't paired with this Mac any more.": "这部手机已不再与这台 Mac 配对。",
