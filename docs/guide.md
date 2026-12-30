@@ -35,9 +35,9 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 
 | To do this | Do this |
 |---|---|
-| Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd>. While nothing is going on, the bar is only a small pill. Rest the mouse on it, click it or use the shortcut to open it. It grows with what you say or type |
+| Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd>. While nothing is going on, the bar is only a small pill. Rest the mouse on it, click it or use the shortcut to open it. It grows with what you say or type. While it listens or works, it folds to the logo with what it is doing below; click the logo to open it again |
 | Move the bar | Open it and drag it to the left, middle or right. In the middle, the pill sits in the menu bar beside the camera, so it covers no window |
-| Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic. While it listens, the bar glows orange. A short sound tells you when it starts and stops, unless it says hi instead; **Settings › General › Voice** turns that off |
+| Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic. While it listens, the bar is orange. A short sound tells you when it starts and stops, unless it says hi instead; **Settings › General › Voice** turns that off |
 | Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. It says hi and bye back, so you know it heard you. Off at first; switch it on and pick a name in **Settings › General › Voice**. It can also [hear you from further away](#hearing-you-from-further-away) |
 | Keep the Mac awake | Say "keep my Mac awake for two hours", or pick a time in **Settings › Stay awake** and click **Start**. The time that is left counts down in the bar. The screen stays on, so it doesn't lock by itself either |
 | Leave it running while you're out | Say "turn on away mode", then close the lid. That is **Stay awake** with both of its switches on: **Keep running when I close the lid** and **Black screen when I start**. The screen goes black at once, and you have 10 seconds to close the lid. A test for your own MacBook is in the same place. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |

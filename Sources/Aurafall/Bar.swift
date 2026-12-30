@@ -34,11 +34,11 @@ private final class BarCanvas: NSView {
 @MainActor
 final class BarController {
     static let shared = BarController()
-    /// The cards under the bar that have buttons. The window is wider, so that the glow has room.
+    /// The cards under the bar that have buttons. The window is wider, so that the shadow has room.
     static let width: CGFloat = 220
     static let size = CGSize(width: width + 40, height: 300)
     /// The bar is this wide with nothing in it, and grows with what is said or typed.
-    static let widths: ClosedRange<CGFloat> = 130...340
+    static let widths: ClosedRange<CGFloat> = 250...340
     private var panel: KeyablePanel?
     private var previousApp: NSRunningApplication?
     private var measured = BarMeasure(size: BarController.size, isResting: false)
@@ -287,7 +287,7 @@ struct BarView: View {
     @State private var seenEnd: Away.Ended?   // kept here, as the sign itself goes away with the open bar
     @State private var onPill: Task<Void, Never>?
 
-    /// Around the bar and around the pill, for the glow.
+    /// Around the bar and around the pill, for the shadow.
     static let margin: CGFloat = 20, pillMargin: CGFloat = 4
 
     var body: some View {
@@ -341,11 +341,10 @@ struct BarView: View {
 
     private var open: some View {
         VStack(alignment: side.horizontal, spacing: 7) {
-            GlassEffectContainer(spacing: 6) {
-                bar
-            }
+            // Not in a container when folded: its glass would cover the logo.
+            Group { if isCompact { compact } else { GlassEffectContainer(spacing: 6) { bar } } }
             .overlay(alignment: .topLeading) {
-                if hovering {
+                if hovering, !isCompact {
                     Button { BarController.shared.hide() } label: {
                         Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 15, height: 15)
                     }
@@ -357,7 +356,7 @@ struct BarView: View {
                 }
             }
             .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
-            statusLabel
+            if !isCompact, canReopen || !["Ready", "Listening"].contains(session.statusLabel) { statusLabel }
             AwaySign(seen: $seenEnd)
             if !agents.jobs.isEmpty { AgentChips(agents: agents) }
             if case .confirming(let what) = session.phase {
@@ -370,7 +369,7 @@ struct BarView: View {
         }
         .onHover { isInside in
             session.isPointerOnBar = isInside
-            if isInside { BarController.shared.pointerArrived() }
+            if isInside, !isCompact { BarController.shared.pointerArrived() }
         }
         .padding(.vertical, 14).padding(.horizontal, Self.margin)
         .onDisappear { hovering = false }
@@ -378,6 +377,7 @@ struct BarView: View {
         .animation(.spring(duration: 0.35), value: agents.jobs)
         .animation(.spring(duration: 0.35), value: session.visibleReply)
         .animation(.spring(duration: 0.25), value: barWidth)
+        .animation(.spring(duration: 0.3), value: isCompact)
     }
 
     private var isAsking: Bool { if case .asking = session.phase { true } else { false } }
@@ -387,18 +387,32 @@ struct BarView: View {
         return TextBox.width(for: reply.plainText, size: session.replySize, weight: isAsking ? .semibold : .regular, in: 20...(BarController.widths.upperBound - around)) + around
     }
 
-    private static let padding: CGFloat = 11
+    /// Listening or at work: the bar has its color then.
+    private var isActive: Bool { session.micOn || session.isWorking || session.startedEarly }
+
+    /// While it listens or works and nobody is at it, it is only the logo over what it is doing.
+    static func isCompact(_ session: Session, _ rest: BarRest) -> Bool {
+        (session.micOn || session.isWorking || session.startedEarly) && session.input.isEmpty && !rest.hasKeyboard && !rest.isPointerNear
+    }
+    private var isCompact: Bool { Self.isCompact(session, rest) }
+
+    private static let button: CGFloat = 26, gap: CGFloat = 6
     private var barWidth: CGFloat {
-        let around = 2 * Self.padding, range = BarController.widths
-        return TextBox.width(for: session.input.isEmpty ? placeholder : session.input, size: 12, in: (range.lowerBound - around)...(range.upperBound - around)) + around
+        let round = CGFloat(2 + (session.input.isEmpty ? 0 : 1) + (isActive ? 1 : 0))   // the logo, the microphone, send and stop
+        let around = round * (Self.button + Self.gap) + 2 * Self.gap, range = BarController.widths
+        return TextBox.width(for: session.input.isEmpty ? placeholder : session.input, size: 14, in: (range.lowerBound - around)...(range.upperBound - around), oneLineUpTo: range.upperBound - around) + around
     }
 
     private var bar: some View {
-        VStack(spacing: 4) {
-            TextField(placeholder, text: $session.input, axis: .vertical)
+        HStack(alignment: .bottom, spacing: Self.gap) {
+            LogoMark(size: 18, animating: session.isWorking || session.startedEarly)
+                .frame(width: Self.button, height: Self.button)
+                .background(isActive ? .white : .clear, in: .circle)   // orange on orange can't be seen
+            TextField(placeholder, text: $session.input, prompt: Text(placeholder).foregroundStyle(isActive ? Color.white.opacity(0.9) : .primary.opacity(0.85)), axis: .vertical)   // .secondary can't be read over a dark window
                 .lineLimit(1...8)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.system(size: 14, weight: isActive ? .medium : .regular))
+                .foregroundStyle(isActive ? Color.white : .primary)
                 .focused($inputFocused)
                 .onSubmit {
                     session.submit()
@@ -408,51 +422,69 @@ struct BarView: View {
                     if !session.input.isEmpty { session.input = ""; return .handled }
                     return session.isWorking ? .ignored : { session.stop(); return .handled }()
                 }
-            HStack(spacing: 6) {
-                LogoMark(size: 15, animating: session.isWorking || session.startedEarly)
-                Spacer(minLength: 0)
-                Button { Voice.shared.toggle() } label: {
-                    Image(systemName: session.micOn ? "waveform" : "mic.fill")
-                        .symbolEffect(.variableColor.iterative, isActive: session.micOn)
-                        .font(.system(size: 11))
-                        .foregroundStyle(session.micOn ? Brand.coral : .secondary)
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("d", modifiers: .command)
-                .help(session.micOn ? "Stop listening (⌘D)" : "Speak (⌘D)")
-                if !session.input.isEmpty {
-                    Button { session.submit() } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 15)).foregroundStyle(Brand.coral)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if session.isWorking { stopButton }
+                .frame(minHeight: Self.button)
+            Button { Voice.shared.toggle() } label: {
+                Image(systemName: session.micOn ? "waveform" : "mic")
+                    .symbolEffect(.variableColor.iterative, isActive: session.micOn)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(isActive ? Color.white : .primary)
+                    .frame(width: Self.button, height: Self.button)
+                    .contentShape(.circle)
             }
-            .frame(height: 22)
+            .buttonStyle(.plain)
+            .keyboardShortcut("d", modifiers: .command)
+            .help(session.micOn ? "Stop listening (⌘D)" : "Speak (⌘D)")
+            .accessibilityLabel(session.micOn ? "Stop listening" : "Speak")
+            if !session.input.isEmpty {
+                RoundButton(symbol: "arrow.up", name: "Send", size: Self.button, isOnColor: isActive) { session.submit() }
+            }
+            if isActive { stopButton(size: Self.button, isOnColor: true) }
         }
-        .padding(.horizontal, Self.padding).padding(.top, 10).padding(.bottom, 6)
+        .padding(Self.gap)
         .frame(width: barWidth)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.corner))
-        .overlay { if session.micOn { ListeningGlow(corner: Self.corner).transition(.opacity) } }
-        .animation(.easeOut(duration: 0.25), value: session.micOn)
+        // Not as the glass's tint: that turns grey as soon as another window has the keyboard.
+        .background(isActive ? Brand.ember.opacity(0.9) : .clear, in: .rect(cornerRadius: Self.button / 2 + Self.gap))
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.button / 2 + Self.gap))
+        .animation(.easeOut(duration: 0.25), value: isActive)
     }
-    private static let corner: CGFloat = 18
 
-    private var stopButton: some View {
-        Button { session.stop() } label: {
-            Image(systemName: "stop.fill").font(.system(size: 9, weight: .semibold)).frame(width: 22, height: 22)
+    /// The logo opens the whole bar. The mouse alone doesn't, or the stop button would move away from under it.
+    private var compact: some View {
+        let text = session.heardText ?? session.statusLabel
+        return VStack(spacing: -7) {
+            Button { BarController.shared.show() } label: {
+                LogoMark(size: 50, animating: session.isWorking || session.startedEarly).contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .help("Open \(AppName.current) (\(settings.shortcut.rawValue))")
+            .accessibilityLabel("Open \(AppName.current)")
+            .zIndex(1)
+            HStack(alignment: .bottom, spacing: Self.gap) {
+                Text(text)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(8)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: TextBox.width(for: text, size: 12, weight: .medium, in: 20...(BarController.widths.upperBound - 42), oneLineUpTo: 200), alignment: .leading)
+                    .frame(minHeight: 18)
+                stopButton(size: 18, isOnColor: false)
+            }
+            .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 6)
+            .glassEffect(.regular, in: .rect(cornerRadius: 15))
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.tint(.red.opacity(0.35)).interactive(), in: .circle)
-        .help("Stop (Esc Esc)")
+    }
+
+    private func stopButton(size: CGFloat, isOnColor: Bool) -> some View {
+        RoundButton(symbol: "stop.fill", name: session.isWorking ? "Stop" : "Stop listening", hint: session.isWorking ? "Esc Esc" : nil, size: size, isOnColor: isOnColor) {
+            if session.isWorking || !session.micOn { session.stop() } else { Voice.shared.toggle() }
+        }
         .transition(.scale.combined(with: .opacity))
     }
 
+    private var canReopen: Bool { session.replyIsRead && session.reply?.isEmpty == false }
+
     /// Also brings back the last reply once it has gone.
     private var statusLabel: some View {
-        let canReopen = session.replyIsRead && session.reply?.isEmpty == false
-        return HStack(spacing: 5) {
+        HStack(spacing: 5) {
             if session.isWorking { ProgressView().controlSize(.mini) }
             Text(session.statusLabel)
             if canReopen { Image(systemName: "text.bubble").accessibilityLabel("Show the last reply") }
@@ -470,24 +502,29 @@ struct BarView: View {
     private var placeholder: String {
         if case .asking = session.phase { return "Your answer…" }
         if let heard = session.heardText { return heard }
-        return session.isWorking ? "Change it…" : "Ask \(AppName.current)…"
+        return session.isWorking ? "Change it…" : session.micOn ? "Talk or type" : "Ask \(AppName.current)…"
     }
 }
 
-/// Orange light around the bar for as long as it listens. It breathes, unless the user wants less motion.
-struct ListeningGlow: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let corner: CGFloat
+/// White on the bar's color, or the other way round where there is none.
+private struct RoundButton: View {
+    let symbol: String, name: String
+    var hint: String?
+    let size: CGFloat, isOnColor: Bool
+    let action: () -> Void
 
     var body: some View {
-        let edge = RoundedRectangle(cornerRadius: corner)
-        ZStack {
-            edge.stroke(.orange, lineWidth: 4).blur(radius: 3)
-            edge.stroke(.orange, lineWidth: 1.5)
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.42, weight: .bold))
+                .foregroundStyle(isOnColor ? Brand.ember : .white)
+                .frame(width: size, height: size)
+                .background(isOnColor ? .white : Brand.ember, in: .circle)
+                .contentShape(Rectangle().inset(by: -5))   // easier to hit than it looks
         }
-        .phaseAnimator(reduceMotion ? [1] : [1, 0.65]) { $0.opacity($1) } animation: { _ in .easeInOut(duration: 0.9) }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .buttonStyle(.plain)
+        .help(hint.map { "\(name) (\($0))" } ?? name)
+        .accessibilityLabel(name)
     }
 }
 
