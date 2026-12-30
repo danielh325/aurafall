@@ -82,34 +82,77 @@ struct TryReplies: View {
     }
 }
 
-/// Which rules would go along with a request, found by the same code that does it.
+/// What would happen, worked out by the same code that does it, on a browser that is only pretended.
 @MainActor
 enum ActionPreview {
-    static func steps(for request: String) -> [String] {
-        let rules = TeachRules.shared.matches(.act, request).filter(\.isAbout).prefix(TeachRules.mostRules).map(\.rule)
-        guard !rules.isEmpty else { return [tr("No rule is about this, so it is done as usual.")] }
-        return [tr("Your AI gets along with it: ") + rules.map { "“\($0.text)”" }.joined(separator: " "), tr("It decides how to follow that. This preview can't show it."), tr("Before anything is sent it asks as set in Confirmations.")]
+    enum State: String, CaseIterable, Identifiable {
+        case otherWindow = "One is open in another window", none = "None is open", several = "Several are open, in two windows", blocked = "The tabs can't be checked"
+        var id: Self { self }
+    }
+
+    /// The page a request is about, if it names a site.
+    static func page(for request: String) -> URL? {
+        guard let name = RuleKey.sites(request).max(by: { $0.count < $1.count }) else { return nil }
+        if name == "instagram", RuleKey.topics(request).contains("message") { return URL(string: "https://www.instagram.com/direct/inbox/") }
+        return URL(string: RuleKey.known[name] ?? "https://\(name)")
+    }
+
+    static func steps(for request: String, _ state: State) -> [String] {
+        let rules = TeachRules.shared, others = rules.matches(.act, request).filter(\.isAbout).map(\.rule)
+        let told = others.isEmpty ? [] : [tr("Your AI gets along with it: ") + others.prefix(TeachRules.mostRules).map { "“\($0.text)”" }.joined(separator: " ")]
+        guard let url = page(for: request) else { return told.isEmpty ? [tr("No rule is about this, so it is done as usual.")] : told + [tr("It decides how to follow that. This preview can't show it.")] }
+        let site = TabReuse.name(of: url)
+        guard let choice = rules.tab(for: url, in: nil, request: request) else { return [tr("No rule is about tabs here."), tr("Open \(site), in a new tab as usual.")] + told }
+        switch choice {
+        case .disagree(let one, let other): return [tr("Two rules disagree: “\(one.text)” and “\(other.text)”"), tr("Ask you which one counts this time.")] + told
+        case .wish(.new, let rule, _): return [because(rule), tr("Open \(site) in a new tab.")] + told
+        case .wish(.reuse, let rule, let named):
+            let check = tr("Look at the tabs that are open in your browser.")
+            if state == .blocked { return [because(rule), check, tr("That isn't possible, so tell you why and ask whether to open a new tab."), tr("Only after your yes, open \(site) in a new tab.")] + told }
+            var steps = [because(rule), check]
+            switch TabReuse.plan(for: url, among: tabs(state, url), namesSite: named, prefersInbox: RuleKey(rule).topics.contains("message")) {
+            case .open: steps.append(tr("None fits, so open \(site) in a new tab."))
+            case .reuse(let tab, let goesThere):
+                steps.append(tr("Go to the \(site) tab in window \(tab.window), and make sure it is the right one."))
+                if goesThere { steps.append(tr("Open the page you asked for in that tab.")) }
+                steps.append(tr("If the tab is gone by then: look once more, then open a new one."))
+            case .ask(let several): steps.append(tr("\(several.count) fit, in different windows that may be two accounts, so ask you which one."))
+            }
+            return steps + told + [tr("Before anything is sent it asks as set in Confirmations.")]
+        }
+    }
+    private static func because(_ rule: TeachRule) -> String { tr("Your rule: “\(Interface.rule(rule))”") }
+
+    private static func tabs(_ state: State, _ url: URL) -> [TabReuse.Tab] {
+        let other = TabReuse.Tab(window: 1, index: 1, isActive: true, title: "News", url: "https://news.example.com/")
+        switch state {
+        case .otherWindow: return [other, .init(window: 2, index: 3, title: "Example", url: url.absoluteString)]
+        case .several: return [other, .init(window: 1, index: 2, title: "Example", url: url.absoluteString), .init(window: 2, index: 1, title: "Example", url: url.absoluteString)]
+        case .none, .blocked: return [other]
+        }
     }
 }
 
 struct TryActions: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var request = ""
+    @State private var request = "Check my Instagram DMs"
+    @State private var state = ActionPreview.State.otherWindow
 
     var body: some View {
         Form {
             Section {
-                TextField("You ask", text: $request, prompt: Text("Find the invoice from May"))
+                TextField("You ask", text: $request)
+                Picker("Matching tabs", selection: $state) { ForEach(ActionPreview.State.allCases) { Text(Interface.text($0.rawValue)).tag($0) } }
             }
             Section {
-                ForEach(Array(ActionPreview.steps(for: request).enumerated()), id: \.offset) { n, step in
+                ForEach(Array(ActionPreview.steps(for: request, state).enumerated()), id: \.offset) { n, step in
                     HStack(alignment: .firstTextBaseline) {
                         Text("\(n + 1)").font(.caption.weight(.bold)).foregroundStyle(Brand.coral).monospacedDigit()
                         Text(step).fixedSize(horizontal: false, vertical: true)
                     }
                     .accessibilityElement(children: .combine)
                 }
-            } header: { Text("What would happen") } footer: { Hint("Only a preview. Nothing is carried out.") }
+            } header: { Text("What would happen") } footer: { Hint("Only a preview. No tab is opened or changed.") }
             HStack { Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden).buttonStyle(.glass).frame(width: 520).frame(minHeight: 360, idealHeight: 440)

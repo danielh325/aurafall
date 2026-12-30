@@ -63,6 +63,7 @@ struct RuleKey {
     let topics: Set<String>
     /// Websites it names. Then it is about those only.
     let sites: Set<String>, browser: Browser?
+    let tab: TabReuse.Wish?
 
     init(_ rule: TeachRule) {
         self.rule = rule
@@ -71,6 +72,7 @@ struct RuleKey {
         topics = outcome == nil ? Self.topics(rule.when) : []
         sites = Self.sites(rule.when).union(rule.section == .act ? Self.sites(rule.wish) : [])
         browser = Browser.allCases.first { b in Self.has(#"\b"# + (b == .chrome ? "chrome" : b == .edge ? "edge" : b == .brave ? "brave" : b.name.lowercased()) + #"\b"#, rule.when.lowercased()) }
+        tab = rule.section == .act ? TabReuse.wish(in: rule.wish) : nil
     }
 
     static func has(_ pattern: String, _ text: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
@@ -127,13 +129,22 @@ struct RuleKey {
         "tiktok": "https://www.tiktok.com", "reddit": "https://www.reddit.com", "discord": "https://discord.com", "slack": "https://app.slack.com", "telegram": "https://web.telegram.org", "notion": "https://www.notion.so", "figma": "https://www.figma.com",
         "netflix": "https://www.netflix.com", "spotify": "https://open.spotify.com", "amazon": "https://www.amazon.com", "outlook": "https://outlook.live.com", "pinterest": "https://www.pinterest.com", "deepseek": "https://chat.deepseek.com", "bilibili": "https://www.bilibili.com",
     ]) { $1 }
+
+    /// "Instagram" is www.instagram.com, "figma.com" too is what it says.
+    static func isSite(_ host: String, _ name: String) -> Bool {
+        let host = bare(host), name = name.lowercased()
+        if name.contains(".") { let site = bare(name); return host == site || host.hasSuffix("." + site) }
+        if let site = known[name].flatMap({ URL(string: $0)?.host() }) { return host == bare(site) }
+        return TaskScheduler.isSite(host, name) || host.split(separator: ".").dropLast().last.map(String.init) == name
+    }
+    static func bare(_ host: String) -> String { let host = host.lowercased(); return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
 }
 
 /// Everything the user has taught, and which of it counts for a request. Found on this Mac, without asking an AI.
 @MainActor
 final class TeachRules: ObservableObject {
     static let shared = TeachRules()
-    /// So many rules of each kind go along with a request to Claude.
+    /// So many rules of each kind go along with a request to Claude. What the app does by itself, such as using an open tab, isn't counted.
     static let mostRules = 3
 
     @Published private(set) var all: [TeachRule]
@@ -222,7 +233,7 @@ final class TeachRules: ObservableObject {
         let said = Set(RuleKey.words(request)), around = said.union(RuleKey.words(front)), isQuestion = ReplyLength.situation(of: request) == .question
         let isAboutProgress = RuleKey.has(#"\b(?:finished|done|ready|progress|how far|how long|status)\b.*\??$|好了吗|完成了吗|进度"#, request) && isQuestion
         return keys.compactMap { key -> Match? in
-            guard key.rule.section == section else { return nil }
+            guard key.rule.section == section, key.tab == nil else { return nil }
             if key.isAlways { return Match(rule: key.rule, rank: 0) }
             if let wanted = key.outcome {
                 if let outcome { return wanted == outcome || outcome == .quick && wanted == .done ? Match(rule: key.rule, rank: wanted == .quick ? 5 : 3) : nil }
@@ -284,6 +295,34 @@ final class TeachRules: ObservableObject {
     nonisolated static func brief(in wish: String) -> Teaching.Brief? {
         if RuleKey.has(#"^\W*(?:(?:just|please) )?(?:say |tell me )?nothing\W*$|\b(?:stay|be|keep) (?:silent|quiet)\b|\b(?:don['’]?t|do not) (?:say|tell me) anything\b|\bno reply\b|(?:什么都)?(?:不用|别|不要)说话?\W*$|不用回复"#, wish) { return .silent }
         if RuleKey.has(#"^\W*(?:(?:just|only|simply) )?(?:(?:say|reply|answer|respond)(?: with)? )?(?:just |only )?\W*(?:done|ok(?:ay)?)\W*$|^\W*只说\W*(?:好了|完成|done)\W*$"#, wish) { return .done }
+        return nil
+    }
+
+    // MARK: Tabs
+
+    enum TabChoice: Equatable { case wish(TabReuse.Wish, TeachRule, namesSite: Bool), disagree(TeachRule, TeachRule) }
+
+    /// What the rules say about opening this page. Nil: nothing, or the user has just said it themselves.
+    func tab(for url: URL, in browser: Browser?, request: String) -> TabChoice? {
+        guard let host = url.host(), TabReuse.wish(in: request) != .new else { return nil }
+        let said = Set(RuleKey.words(request)).union(url.pathComponents.flatMap { $0 == "direct" ? ["message"] : RuleKey.words($0) })
+        var found: [(key: RuleKey, rank: Int, isNamed: Bool)] = []
+        for key in keys where key.tab != nil {
+            if let wanted = key.browser, wanted != browser { continue }
+            let named = key.sites.filter { RuleKey.isSite(host, $0) }
+            if !key.sites.isEmpty, named.isEmpty { continue }
+            let names = key.topics.filter { RuleKey.isSite(host, $0) }
+            // "Instagram DMs" isn't every page there.
+            let siteWords = Set(named.flatMap(RuleKey.words)), browserWords = Set(key.browser.map { RuleKey.words($0.name) } ?? [])
+            guard key.topics.subtracting(names).subtracting(siteWords).subtracting(browserWords).isSubset(of: said) else { continue }
+            let isNamed = !named.isEmpty || !names.isEmpty
+            found.append((key, (isNamed ? 10 : 0) + (key.browser == nil ? 0 : 5) + key.topics.count, isNamed))
+        }
+        if let best = found.max(by: { $0.rank < $1.rank }) {
+            let equal = found.filter { $0.rank == best.rank }, first = equal[0]
+            if let other = equal.first(where: { $0.key.tab != first.key.tab }) { return .disagree(first.key.rule, other.key.rule) }
+            return .wish(first.key.tab!, first.key.rule, namesSite: first.isNamed)
+        }
         return nil
     }
 }
