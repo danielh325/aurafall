@@ -487,6 +487,7 @@ struct BarView: View {
         HStack(spacing: 5) {
             if session.isWorking { ProgressView().controlSize(.mini) }
             Text(session.statusLabel)
+            if QuietHours.isNow() { Image(systemName: "moon.fill").accessibilityLabel("Quiet hours").help("Quiet hours: only quiet answers") }
             if canReopen { Image(systemName: "text.bubble").accessibilityLabel("Show the last reply") }
         }
         .font(.system(size: 10, weight: .medium))

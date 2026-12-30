@@ -45,7 +45,7 @@ final class Session: ObservableObject {
     }
     private func chime() {
         defer { isWordEnough = false }
-        guard !isWordEnough, AppSettings.shared.listeningSounds else { return }
+        guard !isWordEnough, AppSettings.shared.listeningSounds, !QuietHours.isNow() else { return }
         Voice.shared.tap.expectChime()
         playChime(micOn)
     }

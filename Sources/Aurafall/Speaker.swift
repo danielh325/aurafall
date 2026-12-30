@@ -11,6 +11,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     private var playback: Task<Void, Never>?
     private var script: Script?
     static var volume: Float = 1   // tests are silent
+    /// In quiet hours what the user asked for is said quietly.
+    private var volume: Float { Self.volume * (QuietHours.isNow() ? QuietHours.volume : 1) }
     private var onSaid: ((ObjectIdentifier) -> Void)?
     var isSpeaking: Bool { playback != nil }
 
@@ -26,17 +28,18 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         read(Script(text), in: language ?? Language.of(text))
     }
 
+    /// For what the user has asked for. In quiet hours a task they scheduled earlier says nothing.
     private var maySpeak: Bool {
-        AppSettings.shared.speakReplies && isSomeoneHere && !(Session.shared.micOn && !Session.shared.input.isEmpty)   // never talk over the user
+        AppSettings.shared.speakReplies && !(QuietHours.isNow() && TaskScheduler.shared.isUnasked) && isSomeoneHere && !(Session.shared.micOn && !Session.shared.input.isEmpty)   // never talk over the user
     }
 
     private var isSomeoneHere: Bool { !Away.isUserGone() || Voice.shared.isCalledWhileGone }
 
-    var answersToItsName: Bool { AppSettings.shared.greetsBack && AppSettings.shared.speakReplies && isSomeoneHere }
+    var answersToItsName: Bool { AppSettings.shared.greetsBack && AppSettings.shared.speakReplies && !QuietHours.isNow() && isSomeoneHere }
 
     /// Answers to its name, so that whoever said it knows it is listening.
     func greet() {
-        guard maySpeak, !isSpeaking else { return }
+        guard maySpeak, !QuietHours.isNow(), !isSpeaking else { return }
         let hi = Script(Voice.greeting)
         hi.isBrief = true   // the microphone has to be free again at once
         read(hi, in: .en)
@@ -55,7 +58,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     /// Says something short while the user waits for the reply, which then follows it. False if this isn't the moment.
     func fillIn(_ text: String, in language: Language) -> Bool {
-        guard maySpeak, !isSpeaking, PhoneLink.shared.origin == nil else { return false }
+        guard maySpeak, !QuietHours.isNow(), !isSpeaking, PhoneLink.shared.origin == nil else { return false }
         let words = Script(text)
         read(words, in: language)
         filler = words
@@ -112,7 +115,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         Voice.shared.setMuted(true, saying: script.text)
         playback = Task {
             do {
-                try await natural.play(script, voice: voice, volume: Self.volume)
+                try await natural.play(script, voice: voice, volume: volume)
                 try await Task.sleep(for: Self.echoTail)
                 await Voice.shared.heardOut()
             } catch {
@@ -137,7 +140,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
                 guard !Task.isCancelled else { return }
                 let utterance = AVSpeechUtterance(string: text)
                 utterance.voice = voice
-                utterance.volume = Self.volume
+                utterance.volume = self.volume
                 utterance.rate = script.isBrief ? AVSpeechUtteranceDefaultSpeechRate : Tempo.rate(AppSettings.shared.speechSpeed, for: voice?.identifier ?? "")
                 left.append(utterance)
                 synthesizer.speak(utterance)   // right after the one before

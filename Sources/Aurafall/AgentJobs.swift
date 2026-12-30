@@ -44,6 +44,22 @@ struct AgentAlert: Codable, Equatable {
     let language: Language
     // Optional for alerts already saved on disk by an earlier version.
     private var includeOngoing: Bool? = nil
+    /// Nil if it isn't about a chat.
+    private(set) var needsInput: Bool? = nil
+    var isAboutAChat: Bool { needsInput != nil }
+
+    static func summary(finished: Int, asking: Int, in language: Language) -> AgentAlert {
+        func chats(_ count: Int) -> String { count == 1 ? "1 chat" : "\(count) chats" }
+        var parts: [String] = []
+        if language.isChinese {
+            if finished > 0 { parts.append("\(finished) 个对话已结束") }
+            if asking > 0 { parts.append("\(asking) 个在等你回复") }
+            return AgentAlert(text: "安静时段里，" + parts.joined(separator: "，") + "。", language: language)
+        }
+        if finished > 0 { parts.append("\(chats(finished)) finished") }
+        if asking > 0 { parts.append("\(chats(asking)) \(asking == 1 ? "needs" : "need") your input") }
+        return AgentAlert(text: "During your quiet hours, " + parts.joined(separator: " and ") + ".", language: language)
+    }
 
     init(job: AgentJob, attention: Attention? = nil) {
         self.init(agent: job.name, place: .background, title: job.title ?? job.task, language: job.language,
@@ -131,6 +147,7 @@ struct AgentAlert: Codable, Equatable {
         id = UUID()
         self.language = language
         let agent = place?.name(name, in: language) ?? name + (language.isChinese ? " " : "")
+        needsInput = outcome.needsInput
         let brief = Self.brief(title)
         if case .needsInput(let attention) = outcome {
             includeOngoing = false
@@ -191,6 +208,14 @@ final class AgentJobs: ObservableObject {
     private var nextID = 1
     private var monitor: Task<Void, Never>?
     private var completed: [(alert: AgentAlert, phone: UUID?)] = []
+    private var wasQuiet = false
+    /// Nobody wants to hear a whole night one by one.
+    static func afterQuiet(_ waited: [(alert: AgentAlert, phone: UUID?)]) -> [(alert: AgentAlert, phone: UUID?)] {
+        let chats = waited.filter { $0.alert.isAboutAChat }
+        guard chats.count > 2, let last = chats.last else { return waited }
+        let asking = chats.filter { $0.alert.needsInput == true }.count
+        return waited.filter { !$0.alert.isAboutAChat } + [(.summary(finished: chats.count - asking, asking: asking, in: last.alert.language), last.phone)]
+    }
     private static let checkInterval: Duration = .seconds(5)
 
     var running: [AgentJob] { jobs.filter { $0.state == .running } }
@@ -332,6 +357,8 @@ final class AgentJobs: ObservableObject {
 
     /// Reads only the tracked jobs' completion records. Never interacts with windows or the conversation reply.
     func checkCompletions() {
+        if QuietHours.isNow() { wasQuiet = true; return }   // everything waits, for the phone too
+        if wasQuiet { (completed, wasQuiet) = (Self.afterQuiet(completed), false) }
         for entry in completed {
             if let phone = entry.phone { PhoneLink.shared.enqueue(entry.alert, for: phone) }
         }
