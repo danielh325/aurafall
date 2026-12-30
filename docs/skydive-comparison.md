@@ -104,6 +104,30 @@ The pages' own delays are included. Where an unexpected question came up in betw
 
 These pages can only be seen as pictures. The way through an app's own list is tested with simulated windows, not yet with real apps. The reader knows only Latin letters. On an ordinary monitor it recognised 93 % of 70 button names in several fonts and colours, on a Retina screen 98 %; what it can't read, Claude looks at.
 
+### Sixth pass · boxes further down a form without another look
+
+Claude fills in a form by clicking the first field and typing all the entries with a tab between them. A page scrolls to whatever gets the cursor, so afterwards the places Claude knew for everything else were out of date, and a box further down couldn't be ticked without another look. Now the Mac checks how far the field with the cursor has moved since Claude saw it. A box that has moved exactly as far is still the same one, and is pressed by its old number, out of view too.
+
+| Rule | Why |
+| --- | --- |
+| A control counts as the same only if it is where it was, or has moved exactly as far as the one with the cursor | A page that has changed in any other way needs another look |
+| Nothing is clicked while the page still glides, nor what keeps moving away or lies under something else once it is in view | The click would hit something else |
+| Rich text boxes in Chromium browsers are typed with real keys, without line breaks | The page doesn't hear of a value that is only set, and a line break may send a message |
+| An entry has arrived if the page shows the same text or number, or its own way of writing it, such as brackets in a phone number or .00 after a price. 1250 isn't 12.50, 1200 isn't 12.00, and 11/22/026 isn't 1/12/2026 | Claude shouldn't have to look at what is right, and has to look at what isn't |
+
+Three simulated web forms (a contact form, a visitor registration and a job application), each filled in and left unsent, in four rounds with real Claude, both builds at the same time, on a busy MacBook on battery:
+
+| | Right | Until the last step | Until the reply | Tool calls | Tokens | Cost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before (`68c4989`) | 12 of 12 | 6.0 s | 7.1 s | 1.8 | 34,130 | $0.023 |
+| After | 12 of 12 | 3.8 s | 5.0 s | 1.1 | 23,324 | $0.016 |
+
+The short contact form stayed the same, 3.0 and 2.9 seconds until the reply. The visit went from 9.1 to 4.3 seconds and the job application from 9.1 to 8.0. The first three rounds ran before the last checks were added, the fourth after. Forty other everyday tasks took 5.5 seconds before and 5.4 after, which is within chance, all of them right.
+
+Handing over the whole form in one step was tried first and dropped. Claude often got the format wrong and took longer to write it: 4.0, 13.2 and 12.5 seconds for the three forms, against 1.8, 4.7 and 5.9 before (one round).
+
+These are simulated website forms. The way through a web page's own list was also tried on a page in a real browser engine, but not yet with real apps.
+
 #### Compare future builds
 
 On each revision run the full Swift tests first, then collect the following log on the same Mac with similar load. Change the filename for the candidate. Keep the same compiler configuration across both builds. These debug test logs are for new comparisons, separate from the optimized parser table.
