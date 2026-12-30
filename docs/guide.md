@@ -44,7 +44,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 | Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
 | Hear when an AI chat finishes or needs input | Switch on **Settings › General › Chat alerts** and the apps you want. [More](#chat-alerts) |
 | Have something done later | Say "when my GPT usage has reset, send Continue in my ChatGPT chat" or "at eleven tonight, run the tests", or use **Settings › Tasks**. [More](#scheduled-tasks) |
-| Change its settings by asking | "Talk a bit faster", "move your bar to the left" or "stop reading replies aloud". It asks once and changes nothing without your yes. Safety settings, permissions and phones stay in **Settings**, for you alone |
+| Change its settings by asking | "Talk a bit faster", "move your bar to the left" or "stop reading replies aloud". It asks once and changes nothing without your yes. "Stop asking me before sending messages" works too, for here or for your phone. What it asks before buying, deleting or anything else you can't undo stays in **Settings**, for you alone, like permissions and phones |
 | Move to another Mac, or keep a backup | **Settings › Backup** saves the settings you pick in a file, along with Teach answers and task shortcuts, and reads one back. You see every change first and can undo it |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |

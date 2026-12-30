@@ -45,6 +45,8 @@ enum ConfirmKind: String, CaseIterable, Identifiable {
     }
     /// Only a clear yes counts for these: a cough can be heard as "okay", and nobody can take them back.
     var isStrict: Bool { self == .money || self == .deleting }
+    /// How strict it is for these, only the user can change, in Settings: a misheard sentence or somebody else's voice must never be able to.
+    var isFixedByVoice: Bool { isStrict || self == .other }
 
     /// Everything this step is. What Claude calls it is one of them, but it may have read a web page that wants a purchase to pass for a message,
     /// so what the description plainly says counts too. Words in quotes are only what a message says.
@@ -114,7 +116,7 @@ struct ConfirmSettings: View {
                 }
             } header: { Text("Before it does something that matters") } footer: {
                 Hint("Ask me waits for your yes. Countdown goes ahead by itself unless you say no.",
-                     more: "Answer in your own words, such as “sure, go for it” or “nah, leave it”. For money and deleting only a clear yes counts. If a step is more than one of these, the strictest choice counts.")
+                     more: "Answer in your own words, such as “sure, go for it” or “nah, leave it”. For money and deleting only a clear yes counts. If a step is more than one of these, the strictest choice counts. By voice you can change the others, such as “stop asking me before sending messages”, but not these: buying and money, deleting for good, and anything else that can't be undone.")
             }
             Section {
                 LabeledContent("Countdown") { Stepper("\(Int(settings.confirmSeconds)) s", value: $settings.confirmSeconds, in: AppSettings.confirmRange) }
