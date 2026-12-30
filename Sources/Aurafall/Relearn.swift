@@ -37,8 +37,8 @@ final class Relearn: ObservableObject {
         return Routine.isPointing(request) ? "Say what you mean without words like “this” or “again”. They mean something else every time." : nil
     }
 
-    /// Never through `submit`, which would run the old steps or a built-in command. Returns why it didn't start, if so.
-    func start(_ saved: SavedRoutine, request: String) async -> String? {
+    /// `phone`: where it was asked for, so that questions go there. Never through `submit`, which would run the old steps or a built-in command. Returns why it didn't start, if so.
+    func start(_ saved: SavedRoutine, request: String, from phone: UUID? = nil) async -> String? {
         let request = SavedRoutine.trimmed(request), id = UUID()
         if let problem = Self.problem(request) { return problem }
         guard SavedRoutines.shared.all.contains(saved) else { return SavedRoutines.isGone }
@@ -48,10 +48,10 @@ final class Relearn: ObservableObject {
         await Self.goBack(to: saved.front)
         guard Session.shared.lastRequest == asked, Session.shared.isFree else { finish(saved, .stopped("You went on to something else."), id); return nil }
 
-        ReactionLog.shared.heard(request, from: nil)
+        ReactionLog.shared.heard(request, from: phone)
         Speaker.shared.stop()
         Session.shared.isPhoneLocked = false
-        Session.shared.beginDirectly("Relearning", for: nil, request: request)
+        Session.shared.beginDirectly("Relearning", for: phone, request: request)
         Session.shared.phase = .thinking
         Agent.shared.send(request, note: Self.note) { [weak self] in self?.finish(saved, $0, id) }
         if Session.shared.preference == nil, let rule = Agent.shared.supplied?.about { Session.shared.showPreference(Session.sent(rule)) }

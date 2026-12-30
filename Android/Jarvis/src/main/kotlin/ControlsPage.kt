@@ -1,5 +1,6 @@
 package local.aurafall.phone
 
+import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Context
 import android.text.format.DateFormat
@@ -14,16 +15,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,8 +66,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.util.Calendar
+import java.util.Date
 import kotlinx.coroutines.flow.collectLatest
 
 /** The Mac's settings. */
@@ -80,6 +87,7 @@ fun ControlsPage(ui: Ui, phone: Phone, onBack: () -> Unit) {
     now.question?.let { (text, _) -> Ask(text, stringResource(R.string.yes), onNo = { phone.change { answer(false) } }) { phone.change { answer(true) } } }
 
     val page = now.settings?.pages?.firstOrNull { it.id == shown }
+    now.draft?.let { return FormPage(it, now, phone) }
     BackHandler { if (page != null) shown = null else onBack() }
     Column(Modifier.fillMaxSize()) {
         Title(page?.title ?: stringResource(R.string.settings_mac, ui.macName.orEmpty())) { if (page != null) shown = null else onBack() }
@@ -180,7 +188,7 @@ private fun ItemRow(row: SettingRow, now: ControlsUi, phone: Phone) = Column(Mod
 @Composable
 private fun DeedButton(deed: Deed, isEnabled: Boolean, phone: Phone, isWide: Boolean = false, about: String? = null) {
     var asks by remember(deed) { mutableStateOf(false) }
-    val go = { phone.change { act(deed) } }
+    val go = { if (deed.form != null) phone.controls.open(deed) else phone.change { act(deed) } }
     val press = { if (deed.ask != null) asks = true else go() }
     if (isWide) FilledTonalButton(press, Modifier.fillMaxWidth().heightIn(min = 52.dp), isEnabled) { Text(deed.title, style = MaterialTheme.typography.titleMedium) }
     else TextButton(press, Modifier.semantics { if (about != null) contentDescription = "${deed.title}: $about" }, isEnabled, contentPadding = PaddingValues(end = 16.dp)) {
@@ -239,4 +247,59 @@ private fun TextLine(row: SettingRow, value: String, isEnabled: Boolean, onSave:
     OutlinedTextField(text, { text = it.take(row.limit) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), isEnabled, label = { Text(row.title) }, placeholder = { row.hint?.let { Text(it) } }, singleLine = true,
         shape = RoundedCornerShape(16.dp), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }),
         trailingIcon = { if (text.trim() != value) TextButton(save, enabled = isEnabled) { Text(stringResource(R.string.settings_save)) } })
+}
+
+// MARK: Forms
+
+@Composable
+private fun FormPage(draft: Draft, now: ControlsUi, phone: Phone) {
+    val controls = phone.controls
+    val focus = LocalFocusManager.current
+    BackHandler(onBack = controls::close)
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Title(draft.form.title, controls::close)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
+            draft.form.fields.filter { it.isShown(draft.values) }.forEach { FormField(it, draft.values[it.key], !now.isBusy) { new -> controls.fill(it.key, new) } }
+            draft.form.note?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
+        }
+        draft.problem?.let { Text(it, Modifier.padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge) }
+        if (!now.isReachable) Text(stringResource(R.string.settings_offline), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            FilledTonalButton(controls::close, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(stringResource(R.string.cancel), style = MaterialTheme.typography.titleMedium) }
+            Button({ focus.clearFocus(); phone.change { save() } }, Modifier.weight(1f).heightIn(min = 56.dp), now.canChange) {
+                if (now.isBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(draft.form.save, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormField(field: Field, value: Any?, isEnabled: Boolean, onChange: (Any?) -> Unit) = Column {
+    when (field.type) {
+        "toggle" -> Card { SwitchLine(field.title, null, value == true, isEnabled) { onChange(it) } }
+        "choice" -> Card { ChoiceLine(field.title, null, field.options, value, isEnabled) { onChange(it) } }
+        "time" -> Card { TimeLine(field.title, (value as? Number)?.toInt() ?: 540, isEnabled) { onChange(it) } }
+        "moment" -> Card { MomentLine(field.title, (value as? Number)?.toLong() ?: (System.currentTimeMillis() / 1000), isEnabled) { onChange(it) } }
+        else -> OutlinedTextField(
+            value?.toString().orEmpty(), { new -> onChange(if (field.type == "number") new.filter(Char::isDigit).take(field.limit).toIntOrNull() else new.take(field.limit)) }, Modifier.fillMaxWidth(), isEnabled,
+            label = { Text(field.title) }, placeholder = { field.hint?.let { Text(it) } }, singleLine = field.type != "lines", maxLines = if (field.type == "lines") 6 else 1, shape = RoundedCornerShape(16.dp),
+            keyboardOptions = if (field.type == "number") KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions(if (field.type == "lines") KeyboardCapitalization.Sentences else KeyboardCapitalization.None))
+    }
+    field.note?.let { Text(it, Modifier.padding(start = 16.dp, top = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+}
+
+/** A day and a time, in seconds since 1970. */
+@Composable
+private fun MomentLine(title: String, seconds: Long, isEnabled: Boolean, onChange: (Long) -> Unit) {
+    val context = LocalContext.current
+    val date = Date(seconds * 1000)
+    EntryLine(title, "${DateFormat.getMediumDateFormat(context).format(date)}, ${DateFormat.getTimeFormat(context).format(date)}", Modifier.clickable(isEnabled, role = Role.Button) {
+        val at = Calendar.getInstance().apply { time = date }
+        DatePickerDialog(context, { _, year, month, day ->
+            pickTime(context, at.get(Calendar.HOUR_OF_DAY) * 60 + at.get(Calendar.MINUTE)) { minutes ->
+                at.set(year, month, day, minutes / 60, minutes % 60, 0)
+                onChange(at.timeInMillis / 1000)
+            }
+        }, at.get(Calendar.YEAR), at.get(Calendar.MONTH), at.get(Calendar.DAY_OF_MONTH)).show()
+    }, isEnabled)
 }

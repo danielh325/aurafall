@@ -17,8 +17,8 @@ data class Choice(val value: Any, val title: String)
 /** When a change takes this phone's fingerprint or PIN first: only for switching on, or always. */
 enum class OwnerCheck { ON, ALWAYS }
 
-/** A button. [ask]: what is asked before. */
-class Deed(val what: String, val on: String, val title: String, val ask: String?, val isDanger: Boolean, val owner: OwnerCheck?)
+/** A button. [ask]: what is asked before. [form]: what is filled in before, beginning with [values]. [was]: what the Mac knows the present state by. */
+class Deed(val what: String, val on: String, val title: String, val ask: String?, val isDanger: Boolean, val owner: OwnerCheck?, val form: String?, val values: Map<String, Any>, val was: String?)
 
 /** A line on a page. What it is made of depends on [type], and a type this app doesn't know is left out. */
 class SettingRow(
@@ -34,8 +34,14 @@ class SettingRow(
 class SettingSection(val title: String, val note: String?, val rows: List<SettingRow>)
 class SettingPage(val id: String, val title: String, val detail: String, val sections: List<SettingSection>)
 
+/** [shownWhen]: the answers to other fields with which this one is asked. */
+class Field(val key: String, val type: String, val title: String, val hint: String?, val note: String?, val limit: Int, val options: List<Choice>, private val shownWhen: Map<String, List<Any>>) {
+    fun isShown(values: Map<String, Any>) = shownWhen.all { (key, wanted) -> wanted.any { same(it, values[key] ?: false) } }
+}
+class Form(val title: String, val save: String, val note: String?, val fields: List<Field>)
+
 /** All settings of the Mac at one moment. The Mac describes them, so what it adds later is shown without a new app. */
-class MacSettings(val seq: Long, val tag: String, val pages: List<SettingPage>) {
+class MacSettings(val seq: Long, val tag: String, val pages: List<SettingPage>, val forms: Map<String, Form>) {
     companion object {
         private val ROWS = setOf("toggle", "choice", "slider", "time", "text", "info", "note", "item", "button")
 
@@ -45,18 +51,25 @@ class MacSettings(val seq: Long, val tag: String, val pages: List<SettingPage>) 
                 SettingPage(page.getString("id"), page.getString("title"), page.text("detail").orEmpty(), page.getJSONArray("sections").objects().map { s ->
                     SettingSection(s.text("title").orEmpty(), s.text("note"), s.getJSONArray("rows").objects().filter { it.optString("type") in ROWS }.map(::row))
                 })
-            })
+            },
+            json.getJSONObject("forms").let { forms -> forms.keys().asSequence().associateWith { form(forms.getJSONObject(it)) } })
 
         private fun row(r: JSONObject) = SettingRow(r.getString("type"), r.text("key").orEmpty(), r.text("title").orEmpty(), r.text("detail"), r.opt("value").takeIf { it != JSONObject.NULL },
             r.optBoolean("enabled", true), owner(r), choices(r), r.optDouble("min", 0.0), r.optDouble("max", 1.0), r.optDouble("step", 0.0), r.text("unit").orEmpty(), r.optInt("limit", 1000), r.text("hint"), r.text("badge"),
             r.optJSONArray("actions")?.objects().orEmpty().map { a ->
-                Deed(a.getString("do"), a.optString("on"), a.getString("title"), a.text("ask"), a.optBoolean("danger"), owner(a))
+                Deed(a.getString("do"), a.optString("on"), a.getString("title"), a.text("ask"), a.optBoolean("danger"), owner(a), a.text("form"), a.optJSONObject("values")?.map().orEmpty(), a.text("was"))
             })
+
+        private fun form(f: JSONObject) = Form(f.getString("title"), f.getString("save"), f.text("note"), f.getJSONArray("fields").objects().map { field ->
+            Field(field.getString("key"), field.getString("type"), field.getString("title"), field.text("hint"), field.text("note"), field.optInt("limit", 1000), choices(field),
+                field.optJSONObject("when")?.let { w -> w.keys().asSequence().associateWith { key -> w.getJSONArray(key).let { list -> (0 until list.length()).map(list::get) } } }.orEmpty())
+        })
 
         /** One it doesn't know is taken for the stricter. */
         private fun owner(json: JSONObject) = json.text("owner")?.let { if (it == "on") OwnerCheck.ON else OwnerCheck.ALWAYS }
         private fun choices(json: JSONObject) = json.optJSONArray("options")?.objects().orEmpty().map { Choice(it.get("value"), it.getString("title")) }
         private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
+        private fun JSONObject.map(): Map<String, Any> = keys().asSequence().associateWith(::get).filterValues { it != JSONObject.NULL }
     }
 }
 
@@ -70,6 +83,9 @@ class Changed(val status: String, val message: String?, val now: MacSettings?) {
     }
 }
 
+/** What is being filled in for a [deed]. */
+data class Draft(val deed: Deed, val form: Form, val values: Map<String, Any>, val problem: String? = null)
+
 data class ControlsUi(
     val settings: MacSettings? = null,
     /** Otherwise they are shown as they were, and can't be changed: what is changed later could write over something newer. */
@@ -80,6 +96,7 @@ data class ControlsUi(
     val wishes: Map<String, Any> = emptyMap(),
     val isBusy: Boolean = false,
     val message: String? = null,
+    val draft: Draft? = null,
     /** Asked by the Mac before it does it, with what to do after a yes. */
     val question: Pair<String, JSONObject>? = null,
     /** This takes the owner's fingerprint or PIN. */
@@ -131,7 +148,21 @@ class Controls(private val mac: () -> Mac?, private val language: () -> String, 
         send(JSONObject().put("set", JSONObject().put(row.key, value)), row.needsOwner(value))
     }
 
-    suspend fun act(deed: Deed) = send(JSONObject().put("do", deed.what).put("on", deed.on), deed.owner != null)
+    suspend fun act(deed: Deed) = send(JSONObject().put("do", deed.what).put("on", deed.on).apply { deed.was?.let { put("was", it) } }, deed.owner != null)
+
+    fun open(deed: Deed) {
+        val form = state.value.settings?.forms?.get(deed.form) ?: return
+        val values = deed.values.toMutableMap()
+        if (form.fields.any { it.type == "moment" } && "at" !in values) values["at"] = (System.currentTimeMillis() / 60_000 + 60) * 60   // in an hour
+        state.update { it.copy(draft = Draft(deed, form, values), message = null) }
+    }
+    fun fill(key: String, value: Any?) = state.update { it.copy(draft = it.draft?.run { copy(values = if (value == null) values - key else values + (key to value), problem = null) }) }
+    fun close() = state.update { it.copy(draft = null) }
+
+    suspend fun save() {
+        val draft = state.value.draft ?: return
+        send(JSONObject().put("do", draft.deed.what).put("on", draft.deed.on).put("values", JSONObject(draft.values)).apply { draft.deed.was?.let { put("was", it) } }, draft.deed.owner != null)
+    }
 
     /** The answer to what the Mac asked back. */
     suspend fun answer(isYes: Boolean) {
@@ -165,21 +196,22 @@ class Controls(private val mac: () -> Mac?, private val language: () -> String, 
             answer?.now?.let(::show)
             state.update {
                 when (answer?.status) {
-                    "ok" -> it.copy(message = answer.message)
+                    "ok" -> it.copy(draft = null, message = answer.message)
                     "ask" -> it.copy(question = answer.message.orEmpty() to body)
                     "owner" -> it.copy(waitsForOwner = body.apply { remove("owner") })
-                    else -> it.copy(message = answer?.message ?: unanswered())
+                    else -> (answer?.message ?: unanswered()).let { why -> if (it.draft != null) it.copy(draft = it.draft.copy(problem = why)) else it.copy(message = why) }
                 }
             }
         } catch (e: Refused) {
-            state.update { it.copy(message = e.message) }
+            state.update { if (it.draft != null) it.copy(draft = it.draft.copy(problem = e.message)) else it.copy(message = e.message) }
         } finally {
             state.update { it.copy(isBusy = false, wishes = if (it.waitsForOwner == null) emptyMap() else it.wishes) }
         }
     }
 
     companion object {
-        private const val ANSWER_MS = 20_000L
+        /** Looking at a page or an app for a new task can take the Mac a while. */
+        private const val ANSWER_MS = 45_000L
         /** For so long the phone doesn't ask for the fingerprint again. */
         const val OWNER_MS = 60_000L
     }

@@ -39,7 +39,7 @@ struct TaskSettings: View {
                         Text(verbatim: "\(shortcut.number)").font(.title3.monospacedDigit().bold()).frame(width: 30, alignment: .leading)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(shortcut.action).lineLimit(2)
-                            Text(shortcut.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            Text(PhoneControls.summary(shortcut, .init(isChinese: settings.ownLanguage.isChinese))).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                         Spacer()
                         Button("Edit") { problem = nil; draft = TaskDraft(shortcut) }
@@ -119,7 +119,7 @@ private struct TaskRow: View {
             .multilineTextAlignment(.trailing)
         }
         if let every = task.every { LabeledContent("Check") { Text(verbatim: (every == 1 ? tr("every minute") : tr("every \(Interface.time(every))")) + (task.place.map { tr(", in \($0.name)") } ?? "")) } }
-        LabeledContent("Give up") { Text(ScheduledTask.clock(task.giveUp)) }
+        LabeledContent("Give up") { Text(Interface.clock(task.giveUp)) }
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(Interface.text(scheduler.looking == task.id ? "Checking…" : task.state.label)).fontWeight(.semibold).foregroundStyle(task.state == .waiting ? AnyShapeStyle(.primary) : AnyShapeStyle(Brand.coral))
@@ -320,14 +320,14 @@ struct TaskEditor: View {
                     if draft.kind == .condition {
                         Picker("Check every", selection: $draft.every) {
                             Text("Choose").tag(Int?.none)
-                            ForEach(Self.checks + (draft.every.map { Self.checks.contains($0) ? [] : [$0] } ?? []), id: \.self) { Text(StayAwakeRequest.spoken($0, inChinese: false)).tag(Int?.some($0)) }
+                            ForEach(Self.checks + (draft.every.map { Self.checks.contains($0) ? [] : [$0] } ?? []), id: \.self) { Text(Interface.time($0)).tag(Int?.some($0)) }
                         }
                     }
                     if draft.isShortcut {
                         if draft.kind != .now {
                             Picker(draft.kind == .time ? "If it can't then, try for" : "Give up after", selection: $draft.giveUpMinutes) {
                                 Text("Choose").tag(Int?.none)
-                                ForEach(Self.spans + (draft.giveUpMinutes.map { Self.spans.contains($0) ? [] : [$0] } ?? []), id: \.self) { Text(StayAwakeRequest.spoken($0, inChinese: false)).tag(Int?.some($0)) }
+                                ForEach(Self.spans + (draft.giveUpMinutes.map { Self.spans.contains($0) ? [] : [$0] } ?? []), id: \.self) { Text(Interface.time($0)).tag(Int?.some($0)) }
                             }
                         }
                     } else {
