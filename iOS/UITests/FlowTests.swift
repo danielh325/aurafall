@@ -202,6 +202,23 @@ final class FlowTests: XCTestCase {
         app.buttons["Start"].firstMatch.tap()
         XCTAssert(app.staticTexts["Saved."].waitForExistence(timeout: 10))
         shoot("settings-saved")
+
+        app.navigationBars.buttons.firstMatch.tap()
+        page("Tasks and shortcuts", app).tap()
+        app.buttons["New task"].firstMatch.tap()
+        let start = app.navigationBars["New task"].buttons["Start"]
+        XCTAssert(start.waitForExistence(timeout: 5))
+        start.tap()
+        XCTAssert(app.staticTexts["Say what to do."].waitForExistence(timeout: 10))   // and what was filled in is still there
+        shoot("settings-form")
+        let kinds = [XCUIElement.ElementType.textField, .textView].map(\.rawValue)
+        let action = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Do this' AND elementType IN %@", kinds)).firstMatch
+        for _ in 0 ..< 4 where !action.isHittable { app.swipeUp(velocity: .slow) }
+        action.tap()
+        action.typeText("Open Mail")
+        start.tap()
+        XCTAssert(app.staticTexts["Saved."].waitForExistence(timeout: 10))
+        XCTAssertFalse(start.exists)
     }
 
     @MainActor private func openSettings(_ app: XCUIApplication) {

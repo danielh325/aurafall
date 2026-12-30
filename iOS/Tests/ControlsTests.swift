@@ -5,14 +5,20 @@ import Testing
 
 @MainActor struct ControlsTests {
     private nonisolated static func page(_ seq: Int, sounds: Bool = true) -> String {
-        #"{"seq":\#(seq),"tag":"t\#(seq)","forms":{},"pages":[{"id":"voice","title":"Voice","detail":"x","sections":[{"title":"A","rows":["#
+        #"{"seq":\#(seq),"tag":"t\#(seq)","forms":{"task":\#(task),"later":{"title":"L","save":"S","fields":[{"key":"a","type":"hologram","title":"A"}]}},"pages":[{"id":"voice","title":"Voice","detail":"x","sections":[{"title":"A","rows":["#
             + #"{"type":"slider","key":"speechSpeed","title":"Speed","value":1.0,"min":0.5,"max":2,"step":0.1,"unit":"×"},"#
             + #"{"type":"toggle","key":"listeningSounds","title":"Sounds","value":\#(sounds)},"#
             + #"{"type":"toggle","key":"listenForName","title":"Name","value":false,"owner":"on"},"#
             + #"{"type":"choice","key":"awakeMinutes","title":"Awake","value":60,"owner":"always","options":[{"value":60,"title":"1 hour"},{"value":0,"title":"No limit"}]},"#
             + #"{"type":"hologram","title":"Later","value":[1]},"#
-            + #"{"type":"item","title":"27 · Tests","actions":[{"do":"awake.stop","title":"Stop","ask":"Sure?","danger":true}]}]}]}]}"#
+            + #"{"type":"item","title":"27 · Tests","actions":[{"do":"awake.stop","title":"Stop","ask":"Sure?","danger":true},"#
+            + #"{"do":"task.save","title":"New task","on":"7","form":"task","values":{"kind":"now"},"was":"w1"},{"do":"x","title":"X","form":"later"}]}]}]}]}"#
     }
+
+    private nonisolated static let task = #"{"title":"New task","save":"Start","fields":[{"key":"text","type":"lines","title":"Do this"},"#
+        + #"{"key":"kind","type":"choice","title":"When","options":[{"value":"now","title":"Now"},{"value":"later","title":"Later"}]},"#
+        + #"{"key":"at","type":"moment","title":"At","when":{"kind":["later"]}},"#
+        + #"{"key":"days","type":"number","title":"Days","when":{"kind":["later","daily"],"repeats":[true]}}]}"#
 
     /// Answers each change with the next of `answers`, and with the last one from then on.
     private static func server(_ answers: [String] = []) async throws -> Server {
@@ -104,6 +110,56 @@ import Testing
             try await until { !controls.isBusy }
             let bodies = Self.changes(server).map { String(decoding: $0.body, as: UTF8.self) }
             #expect(bodies.count == 2 && !bodies[0].contains("sure") && bodies[1].contains(#""sure":true"#) && bodies[1].contains("awake.stop"))
+        }
+    }
+
+    @Test func aFormAsksOnlyForWhatBelongsTogether() throws {
+        let settings = try JSONDecoder().decode(MacSettings.self, from: Data(Self.page(1).utf8))
+        #expect(Array(settings.forms.keys) == ["task"])   // only a newer app can show the other one
+        let fields = try #require(settings.forms["task"]).fields
+        func shown(_ values: [String: ControlValue]) -> [String] { fields.filter { $0.isShown(values) }.map(\.key) }
+        #expect(shown([:]) == ["text", "kind"])
+        #expect(shown(["kind": .text("later")]) == ["text", "kind", "at"])
+        #expect(shown(["kind": .text("later"), "repeats": .flag(true)]) == ["text", "kind", "at", "days"])
+        #expect(shown(["kind": .text("now"), "repeats": .flag(true)]) == ["text", "kind"])
+    }
+
+    @Test func aFormStaysOpenUntilTheMacHasTakenIt() async throws {
+        let server = try await Self.server([#"{"status":"refused","message":"Say what to do."}"#, #"{"status":"ask","message":"Really?"}"#, #"{"status":"ok","message":"Saved."}"#])
+        try await with(server) { controls, rows in
+            let actions = try #require(rows[4].actions)
+            controls.act(actions[2])
+            #expect(controls.draft == nil && !controls.isBusy)   // its form is one the app doesn't know
+            controls.act(actions[1])
+            #expect(controls.draft?.isChanged == false && !controls.isBusy)
+            controls.save()
+            try await until { !controls.isBusy }
+            #expect(controls.draft?.problem == "Say what to do." && controls.message == nil)
+            controls.fill("text", with: .text("Open Mail"))
+            #expect(controls.draft?.problem == nil && controls.draft?.isChanged == true)
+            controls.save()
+            try await until { controls.question != nil && !controls.isBusy }
+            #expect(controls.draft != nil)
+            controls.answer(true)
+            try await until { !controls.isBusy }
+            #expect(controls.draft == nil && controls.message == "Saved.")
+
+            let sent = try #require(Self.changes(server).last.flatMap { try JSONSerialization.jsonObject(with: Data($0.body)) as? [String: Any] })
+            let values = try #require(sent["values"] as? [String: Any])
+            #expect(sent["do"] as? String == "task.save" && sent["on"] as? String == "7" && sent["was"] as? String == "w1" && sent["sure"] as? Bool == true)
+            #expect(Set(values.keys) == ["text", "kind", "at"] && values["text"] as? String == "Open Mail" && values["kind"] as? String == "now")
+            #expect((values["at"] as? Double ?? 0) > Date.now.timeIntervalSince1970)   // what its picker shows, even if nobody touched it
+        }
+    }
+
+    @Test func aClosedFormStillTellsWhatBecameOfIt() async throws {
+        let server = try await Self.server([#"{"status":"refused","message":"Too late."}"#])
+        try await with(server) { controls, rows in
+            controls.act(try #require(rows[4].actions?[1]))
+            controls.save()
+            controls.close()
+            try await until { !controls.isBusy }
+            #expect(controls.draft == nil && controls.message == "Too late.")
         }
     }
 

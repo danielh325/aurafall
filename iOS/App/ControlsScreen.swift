@@ -8,9 +8,10 @@ struct ControlsScreen: View {
     @Environment(Phone.self) private var phone
 
     var body: some View {
+        let draft = controls.draft
         NavigationStack {
             List {
-                notices
+                Notices(controls: controls, close: dismiss)
                 ForEach(controls.settings?.pages ?? []) { page in
                     NavigationLink(value: page.id) { Described(title: page.title, detail: page.detail) }
                 }
@@ -21,7 +22,7 @@ struct ControlsScreen: View {
             .navigationDestination(for: String.self) { id in
                 let page = controls.settings?.pages.first { $0.id == id }
                 List {
-                    notices
+                    Notices(controls: controls, close: dismiss)
                     ForEach(Array((page?.sections ?? []).enumerated()), id: \.offset) { ControlSectionView(section: $1, controls: controls) }
                 }
                 .navigationTitle(page?.title ?? "")
@@ -32,17 +33,33 @@ struct ControlsScreen: View {
         .onChange(of: scenePhase) { if scenePhase == .background { controls.leave() } }
         .onDisappear { controls.leave() }
         .onChange(of: controls.message) { if let text = controls.message { AccessibilityNotification.Announcement(text).post() } }
-        .alert(controls.question?.text ?? "", isPresented: Binding(get: { controls.question != nil }, set: { if !$0 { controls.answer(false) } })) {
+        .sheet(item: Binding(get: { draft }, set: { if $0 == nil { controls.close() } })) { ControlsForm(draft: $0, controls: controls, close: dismiss) }
+        .asks(controls, isInFront: draft == nil)
+    }
+}
+
+private extension View {
+    /// Shows what the Mac wants a yes for. Only what is in front can.
+    func asks(_ controls: Controls, isInFront: Bool = true) -> some View {
+        alert(controls.question?.text ?? "", isPresented: Binding(get: { isInFront && controls.question != nil }, set: { if !$0 { controls.answer(false) } })) {
             Button("Cancel", role: .cancel) { controls.answer(false) }
             Button("Yes") { controls.answer(true) }
         }
     }
+}
 
-    @ViewBuilder private var notices: some View {
+/// Stands above every page and form.
+private struct Notices: View {
+    let controls: Controls
+    /// Closes the settings.
+    let close: DismissAction
+    @Environment(Phone.self) private var phone
+
+    var body: some View {
         if phone.ui.state?.confirm != nil {   // the page hides the question, and some go ahead without a no
             Section {
                 Text("\(phone.ui.macName ?? "") is asking you something.")
-                Button("Show Me") { dismiss() }
+                Button("Show Me") { close() }
             }
         }
         if let text = controls.message { Section { Text(text) } }
@@ -150,8 +167,8 @@ private struct ControlRowView: View {
 
     private var label: some View { Described(title: row.title, detail: row.detail) }
 
-    private static func date(_ minutes: Double) -> Date { Calendar.current.date(bySettingHour: Int(minutes) / 60 % 24, minute: Int(minutes) % 60, second: 0, of: .now) ?? .now }
-    private static func minutes(_ date: Date) -> Double {
+    static func date(_ minutes: Double) -> Date { Calendar.current.date(bySettingHour: Int(minutes) / 60 % 24, minute: Int(minutes) % 60, second: 0, of: .now) ?? .now }
+    static func minutes(_ date: Date) -> Double {
         let time = Calendar.current.dateComponents([.hour, .minute], from: date)
         return Double((time.hour ?? 0) * 60 + (time.minute ?? 0))
     }
@@ -166,9 +183,98 @@ private struct ActionButton: View {
     var body: some View {
         Button(action.title, role: action.danger == true ? .destructive : nil) { if action.ask == nil { controls.act(action) } else { asks = true } }
             .buttonStyle(.borderless)   // several in one row would otherwise all go off at once
+            .disabled(action.form.map { controls.settings?.forms[$0] == nil } ?? false)   // needs a newer app
             .accessibilityLabel(name.map { "\(action.title): \($0)" } ?? action.title)
             .confirmationDialog(action.ask ?? "", isPresented: $asks, titleVisibility: .visible) {
                 Button(action.title, role: action.danger == true ? .destructive : nil) { controls.act(action) }
             }
+    }
+}
+
+private struct ControlsForm: View {
+    let draft: Controls.Draft, controls: Controls
+    /// Closes the settings.
+    let close: DismissAction
+
+    var body: some View {
+        let draft = controls.draft ?? draft   // it is gone already while the form slides away
+        NavigationStack {
+            Form {
+                Notices(controls: controls, close: close)
+                Section {
+                    ForEach(Array(draft.form.fields.enumerated()), id: \.offset) { _, field in   // two can have the same key
+                        if field.isShown(draft.values) {
+                            FieldView(field: field, value: Binding(get: { (controls.draft ?? draft).values[field.key] }, set: { controls.fill(field.key, with: $0) }))
+                        }
+                    }
+                } footer: { if let note = draft.form.note { Text(note) } }
+                .disabled(controls.isBusy)
+            }
+            .navigationTitle(draft.form.title)
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { controls.close() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if controls.isBusy { ProgressView() } else { Button(draft.form.save) { controls.save() }.disabled(!controls.canChange) }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let problem = draft.problem {
+                    Text(problem).font(.callout).padding(.horizontal, 18).padding(.vertical, 12)
+                        .glassEffect(in: .rect(cornerRadius: 24)).padding(.horizontal).padding(.bottom, 8)
+                }
+            }
+        }
+        .interactiveDismissDisabled(controls.isBusy || draft.isChanged)
+        .onChange(of: draft.problem) { if let text = draft.problem { AccessibilityNotification.Announcement(text).post() } }
+        .asks(controls)
+    }
+}
+
+private struct FieldView: View {
+    let field: ControlForm.Field
+    @Binding var value: ControlValue?
+
+    var body: some View {
+        switch field.type {
+        case .toggle: Toggle(isOn: Binding(get: { value == .flag(true) }, set: { value = .flag($0) })) { label }
+        case .choice:
+            Picker(selection: $value) {
+                let options = field.options ?? []
+                if !options.contains(where: { $0.value == value }) { Text("Choose").tag(value) }
+                ForEach(options, id: \.value) { Text($0.title).tag(Optional($0.value)) }
+            } label: { label }
+            .pickerStyle(.menu)
+        case .moment:
+            DatePicker(selection: Binding(get: { Date(timeIntervalSince1970: number) }, set: { value = .number($0.timeIntervalSince1970) })) { label }
+        case .time:
+            DatePicker(selection: Binding(get: { ControlRowView.date(number) }, set: { value = .number(ControlRowView.minutes($0)) }), displayedComponents: .hourAndMinute) { label }
+        case .lines, .text, .number:
+            let isProse = field.type == .lines
+            VStack(alignment: .leading) {
+                label
+                TextField(field.hint ?? field.title, text: Binding(get: { words }, set: write), axis: isProse ? .vertical : .horizontal)
+                    .lineLimit(1 ... 6)
+                    .keyboardType(field.type == .number ? .numberPad : .default)
+                    .textInputAutocapitalization(isProse ? .sentences : .never)   // the others are names and addresses
+                    .autocorrectionDisabled(!isProse)
+                    .accessibilityLabel(field.title)
+            }
+        }
+    }
+
+    private var label: some View { Described(title: field.title, detail: field.note) }
+    private var number: Double { if case .number(let number) = value { number } else { 0 } }
+    private var words: String {
+        switch value {
+        case .text(let text): text
+        case .number(let number): String(Int(number))
+        case .flag, nil: ""
+        }
+    }
+
+    private func write(_ new: String) {
+        guard field.type == .number else { return value = .text(String(new.prefix(field.limit ?? 1_000))) }
+        value = Int(new.filter(\.isWholeNumber).prefix(field.limit ?? 9)).map { .number(Double($0)) }
     }
 }

@@ -167,7 +167,7 @@ nonisolated enum ControlValue: Hashable, Decodable {
 }
 
 nonisolated struct ControlAction: Equatable, Decodable {
-    private enum CodingKeys: String, CodingKey { case what = "do", on, title, ask, danger, owner }
+    private enum CodingKeys: String, CodingKey { case what = "do", on, title, ask, danger, owner, form, values, was }
     var what: String
     var on: ControlValue?
     var title: String
@@ -175,6 +175,11 @@ nonisolated struct ControlAction: Equatable, Decodable {
     var ask: String?
     var danger: Bool?
     var owner: String?
+    /// The form to fill in first, and what it begins with.
+    var form: String?
+    var values: [String: ControlValue]?
+    /// Goes back as it is: the Mac refuses if somebody has changed the same thing meanwhile.
+    var was: String?
 }
 
 nonisolated struct ControlRow: Equatable, Decodable {
@@ -212,12 +217,14 @@ nonisolated struct ControlRow: Equatable, Decodable {
     }
 }
 
+/// Without a value if only a newer app can show it.
+nonisolated private struct Known<Value: Decodable>: Decodable {
+    var value: Value?
+    init(from decoder: any Decoder) { value = try? Value(from: decoder) }
+}
+
 nonisolated struct ControlSection: Equatable, Decodable {
     private enum CodingKeys: CodingKey { case title, note, rows }
-    private struct Known: Decodable {
-        var row: ControlRow?
-        init(from decoder: any Decoder) { row = try? ControlRow(from: decoder) }
-    }
     var title: String?
     var note: String?
     var rows: [ControlRow]
@@ -227,7 +234,7 @@ nonisolated struct ControlSection: Equatable, Decodable {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         title = try fields.decodeIfPresent(String.self, forKey: .title)
         note = try fields.decodeIfPresent(String.self, forKey: .note)
-        rows = try fields.decode([Known].self, forKey: .rows).compactMap(\.row)
+        rows = try fields.decode([Known<ControlRow>].self, forKey: .rows).compactMap(\.value)
     }
 }
 
@@ -238,11 +245,46 @@ nonisolated struct ControlPage: Equatable, Decodable, Identifiable {
     var sections: [ControlSection]
 }
 
+/// What the Mac needs to know before it does something.
+nonisolated struct ControlForm: Equatable, Decodable {
+    struct Field: Equatable, Decodable {
+        /// `moment` is a date in seconds, `time` the minutes since midnight.
+        enum Kind: String, Decodable { case choice, moment, time, lines, text, toggle, number }
+        var key: String
+        var type: Kind
+        var title: String
+        var hint: String?
+        var note: String?
+        var limit: Int?
+        var options: [ControlRow.Option]?
+        /// Only asked for while each of these has one of its values.
+        var when: [String: [ControlValue]]?
+
+        func isShown(_ values: [String: ControlValue]) -> Bool {
+            (when ?? [:]).allSatisfy { $1.contains(values[$0] ?? .flag(false)) }
+        }
+    }
+    var title: String
+    var save: String
+    var note: String?
+    var fields: [Field]
+}
+
 /// A higher `seq` is newer.
 nonisolated struct MacSettings: Equatable, Decodable {
+    private enum CodingKeys: CodingKey { case pages, forms, seq, tag }
     var pages: [ControlPage]
+    var forms: [String: ControlForm]
     var seq: Int
     var tag: String
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        pages = try fields.decode([ControlPage].self, forKey: .pages)
+        forms = try (fields.decodeIfPresent([String: Known<ControlForm>].self, forKey: .forms) ?? [:]).compactMapValues(\.value)
+        seq = try fields.decode(Int.self, forKey: .seq)
+        tag = try fields.decode(String.self, forKey: .tag)
+    }
 }
 
 /// `ok`, `refused`, `ask` if the Mac wants a yes first, or `owner` if only the owner may do that.

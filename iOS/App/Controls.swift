@@ -8,8 +8,13 @@ import Observation
 
         var fields: [String: Any] {
             switch self {
-            case .set(let key, let value): ["set": [key: value.json]]
-            case .act(let action): ["do": action.what].merging(action.on.map { ["on": $0.json] } ?? [:]) { $1 }
+            case .set(let key, let value): return ["set": [key: value.json]]
+            case .act(let action):
+                var fields: [String: Any] = ["do": action.what]
+                fields["on"] = action.on?.json
+                fields["values"] = action.values?.mapValues(\.json)
+                fields["was"] = action.was
+                return fields
             }
         }
     }
@@ -20,9 +25,21 @@ import Observation
         fileprivate var change: Change, needsOwner: Bool
     }
 
+    /// A form that is open until the Mac has taken it.
+    struct Draft: Identifiable {
+        let id = UUID()
+        fileprivate let action: ControlAction   // with what the form began with
+        let form: ControlForm
+        fileprivate(set) var values: [String: ControlValue]
+        /// Why the Mac didn't take it.
+        fileprivate(set) var problem: String?
+
+        var isChanged: Bool { values != action.values }
+    }
+
     /// How long things take. Tests can't wait that long.
     nonisolated struct Pace {
-        var answer = 20.0, retry = 0.5
+        var answer = 45.0, retry = 0.5   // the Mac may have to look at a page or an app for a new task
         var owner = 60.0   // so long the owner isn't asked for again
     }
 
@@ -35,6 +52,7 @@ import Observation
     /// What became of the last change, if there is something to say.
     private(set) var message: String?
     private(set) var question: Question?
+    private(set) var draft: Draft?
     /// Shown at once, but only kept if the Mac made the change.
     private var wishes: [String: ControlValue] = [:]
     private var tag: String?
@@ -80,7 +98,33 @@ import Observation
         send(.set(key, value), needsOwner: row.owner == "on" ? value == .flag(true) : row.owner != nil)
     }
 
-    func act(_ action: ControlAction) { send(.act(action), needsOwner: action.owner != nil) }
+    /// Opens its form first, if it has one.
+    func act(_ action: ControlAction) {
+        guard let name = action.form else { return send(.act(action), needsOwner: action.owner != nil) }
+        guard canChange, let form = settings?.forms[name] else { return }
+        var action = action, values = action.values ?? [:]
+        // A time always shows something, so that has to be what the Mac gets.
+        for field in form.fields where values[field.key] == nil {
+            if field.type == .moment { values[field.key] = .number((Date.now.timeIntervalSince1970 / 60).rounded(.down) * 60 + 3_600) }
+            if field.type == .time { values[field.key] = .number(9 * 60) }
+        }
+        action.values = values
+        (draft, message) = (Draft(action: action, form: form, values: values), nil)
+    }
+
+    func fill(_ key: String, with value: ControlValue?) {
+        draft?.values[key] = value
+        draft?.problem = nil
+    }
+
+    func save() {
+        guard let draft else { return }
+        var action = draft.action
+        action.values = draft.values
+        send(.act(action), needsOwner: action.owner != nil)
+    }
+
+    func close() { draft = nil }
 
     func answer(_ isYes: Bool) {
         guard let asked = question else { return }
@@ -95,7 +139,8 @@ import Observation
 
     private func send(_ change: Change, needsOwner: Bool, isSure: Bool = false) {
         guard canChange else { return }
-        (isBusy, message) = (true, nil)
+        isBusy = true
+        tell(nil)
         if case .set(let key, let value) = change { wishes[key] = value }
         Task {
             await carryOut(change, needsOwner: needsOwner, isSure: isSure)
@@ -103,11 +148,16 @@ import Observation
         }
     }
 
+    /// Where it can be seen: an open form hides the page.
+    private func tell(_ text: String?) {
+        if draft == nil { message = text } else { draft?.problem = text }
+    }
+
     private func carryOut(_ change: Change, needsOwner: Bool, isSure: Bool) async {
         var needsOwner = needsOwner
         for _ in 0 ..< 2 {
             if needsOwner, let why = await notOwner() {
-                message = why.isEmpty ? nil : why
+                tell(why.isEmpty ? nil : why)
                 return
             }
             var fields = change.fields
@@ -120,7 +170,7 @@ import Observation
                     try await self.mac.change(fields, id: id, language: self.language, within: $0)
                 }
             } catch let no as Refused {
-                message = no.message
+                tell(no.message)
                 return
             } catch { answer = nil }
             if let page = answer?.page, page.seq > settings?.seq ?? 0 { show(page) }
@@ -130,10 +180,11 @@ import Observation
                 question = Question(text: answer?.message ?? "", change: change, needsOwner: needsOwner)
                 return
             case "ok", "refused":
-                message = answer?.message
+                if answer?.status == "ok" { draft = nil }
+                tell(answer?.message)
                 return
             default:
-                message = Self.unanswered
+                tell(Self.unanswered)
                 return
             }
         }
