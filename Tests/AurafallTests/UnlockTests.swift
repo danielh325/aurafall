@@ -328,15 +328,30 @@ final class PretendLockScreen {
 }
 
 @Test func whatCountsAsAskingToUnlock() {
-    let all = ["unlock", "Unlock.", "Unlock my Mac", "unlock my mac.", "Please unlock my MacBook Pro!", "Hey, can you unlock the computer for me?", "unlock this laptop please", "unlock the screen", "unlock my Mac again",
+    let all = ["unlock", "Unlock.", "Unlock my Mac", "unlock my mac.", "Please unlock my MacBook Pro!", "Hey, can you unlock the computer for me?", "unlock this laptop please", "unlock the screen", "unlock my Mac again", "Unlock my Mac book.",
                "解锁", "解锁。", "解锁我的电脑", "请帮我解锁", "请帮我解锁这台电脑。", "把我的电脑解锁一下", "把 Mac 解锁", "解锁屏幕"]
     for text in all { #expect(Unlock.rest(of: text) == "", "\(text)") }
     let more = ["Unlock my Mac and open Notes": "open Notes", "unlock my mac, then check my email and tell me what's new.": "check my email and tell me what's new", "Unlock my Mac. Then open Safari": "open Safari", "Unlock my Mac. Open Notes.": "Open Notes", "Unlock my Mac please, and open Notes": "open Notes",
                 "unlock and open Notes": "open Notes", "Unlock the computer; play some music": "play some music", "解锁我的电脑，然后打开备忘录": "打开备忘录", "把电脑解锁，打开 Safari": "打开 Safari", "解锁并打开备忘录": "打开备忘录", "解锁我的电脑。打开备忘录。": "打开备忘录。"]
     for (text, rest) in more { #expect(Unlock.rest(of: text) == rest, "\(text)") }
     let others = ["Don't unlock my Mac", "how do I unlock my Mac?", "unlock my phone", "unlock the door", "unlock this PDF", "unlock the note called Mac", "unlock my Mac in an hour", "unlocked", "unlock my macro", "unlock Mac's potential",
-                  "lock my Mac", "open Notes and unlock my Mac", "I can't unlock my Mac", "Unlock my Macintosh emulator", "解锁手机", "不要解锁我的电脑", "怎么解锁电脑", "锁定电脑", "解锁成就", "解锁 手机", ""]
+                  "lock my Mac", "open Notes and unlock my Mac", "I can't unlock my Mac", "Unlock my Macintosh emulator", "unlock my back", "unlock it", "解锁手机", "不要解锁我的电脑", "怎么解锁电脑", "锁定电脑", "解锁成就", "解锁 手机", ""]
     for text in others { #expect(Unlock.rest(of: text) == nil, "\(text)") }
+}
+
+/// A locked Mac can hardly be asked for anything else, so "unlock my back" is clear there.
+@Test func aLockedMacKnowsWhatWasMeant() {
+    func understood(_ text: String, _ anywhere: Bool) -> String? { Unlock.request(in: text, anywhere: anywhere).flatMap(Unlock.rest) }
+    for (text, rest) in ["Unlock my back.": "", "unlock my Mac": "", "Please unlock my map": "", "Can you unlock my max for me?": "", "unlock it": "", "Unlock the lock screen": "", "unlock my mat and open Notes": "open Notes", "解锁我的电脑": ""] {
+        for anywhere in [true, false] { #expect(understood(text, anywhere) == rest, "\(text)") }
+    }
+    // At the Mac itself other words may come around it. A phone is also asked for other things.
+    for text in ["Hello? Unlock my MacBook.", "I'm back, unlock it", "Unlock my Mac I'm back", "open Notes and unlock my Mac", "Stop. Unlock my Mac"] {
+        #expect(understood(text, true) == "" && understood(text, false) == nil, "\(text)")
+    }
+    let others = ["Don't unlock my back", "how do I unlock my back?", "I can't unlock my Mac", "When I get home, unlock my Mac", "unlock my Mac in an hour", "unlock my Mac when I'm back", "if that's me, unlock it", "unlock my phone", "unlock my iPhone",
+                  "unlock the door", "unlock this PDF", "unlock the note called Mac", "unlocked", "unlock my macro", "unlock Mac's potential", "Unlock my Macintosh emulator", "lock my Mac", "scroll down", "不要解锁我的电脑", ""]
+    for text in others { for anywhere in [true, false] { #expect(Unlock.request(in: text, anywhere: anywhere) == nil, "\(text)") } }
 }
 
 @Test func longPasswordsAreTypedInWholeCharacters() {
@@ -409,6 +424,8 @@ extension SharedAgentTests {
         #expect(try await speak("Hey Jarvis, unlock my Mac.") == Unlock.done)
         #expect(mac.locked == false && asked == 1 && session.phase == .idle)
         #expect(scene.requests.last == "You: unlock my Mac")
+        #expect(try await speak("Hey Jarvis, unlock my back.") == Unlock.done)   // misheard
+        #expect(mac.locked == false && asked == 2)
 
         isOwner = false
         #expect(try await speak("Unlock my Mac and make a haiku") == Unlock.needsVoice)

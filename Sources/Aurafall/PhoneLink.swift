@@ -358,7 +358,8 @@ final class PhoneLink: ObservableObject {
 
     private func run(_ r: HTTPRequest, by phone: UUID, preview: PhoneAudio.Preview?) async -> PhoneAnswer {
         defer { preview?.text.cancel() }
-        let said: String, came = Date(), isByItself = r.headers["x-by-itself"] != nil
+        var said: String
+        let came = Date(), isByItself = r.headers["x-by-itself"] != nil
         let ended = r.headers["x-spoken-ago"].flatMap(Int.init).flatMap { (0...600_000).contains($0) ? came.addingTimeInterval(-Double($0) / 1000) : nil }
         var during: ClosedRange<Date>?   // when it was said, if the phone knows
         var language = language(of: r)
@@ -394,7 +395,9 @@ final class PhoneLink: ObservableObject {
             let session = Session.shared, isWaiting = session.confirmID != nil
             // A no is as harmless as a stop, so both count from anyone.
             if !who.isObeyed, !session.asksToStop(said), !(isWaiting && ConfirmAnswer.quick(said) == .no) { return .json(["status": "notYou", "heard": ""]) }
-            if Unlock.asks(WakeName(AppSettings.shared.wakeName).rest(of: said) ?? said) {
+            let asked = Self.names.lazy.compactMap { [said] in $0.rest(of: said) }.first ?? said
+            if let request = session.unlocker.isLocked ? Unlock.request(in: asked, anywhere: false) : Unlock.asks(asked) ? asked : nil {
+                said = request
                 byOwner = await mayUnlock(samples)
                 guard session.stops == stopsBefore else { return .json(["status": "stopped", "heard": ""]) }   // said while this was being looked at
             }

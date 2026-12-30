@@ -122,7 +122,7 @@ Hold the button to talk, or tap to start and tap to send. You can also type, sto
 
 ## Unlocking by voice
 
-Say "Hey Jarvis, unlock my Mac" in one breath, into your paired phone or at the locked Mac. At the Mac you can also say "Hey Jarvis", wait for the screen to light up, and then ask. Add "and open Notes" to go straight on. Set it up in **Settings › My voice**:
+Say "Hey Jarvis, unlock my Mac" in one breath, into your paired phone or at the locked Mac. At the Mac you can also say "Hey Jarvis", wait for the screen to light up, and then ask. Add "and open Notes" to go straight on. If your Mac understood something else, it tells you what to say. Set it up in **Settings › My voice**:
 
 1. Choose **Only me** or **People I add**, and read the sentences aloud.
 2. Under **Unlock with my voice**, type your Mac's password and click **Save**. macOS checks it first.
@@ -135,7 +135,7 @@ This is new, and has worked on the real lock screen of one Mac so far (macOS 27.
 
 - **Only your voice can do it,** not that of people you added, and it has to match much more closely than for other requests. Tested with recordings of 40 people, 1 of about 30,000 strangers got through with one second of speech and none with two. Words typed on a phone never unlock your Mac, and Claude can't ask for it either. But a relative who sounds like you, a good recording or an AI copy of your voice may get through. If that worries you, leave it off.
 - **You may have to say it twice,** about 1 time in 10, and more often next to a very loud fan or with only "unlock my Mac". After five tries that weren't surely you, it stops until you sign in yourself.
-- **A locked Mac listens for nothing else.** If the bar is still listening when you lock your Mac, it stops.
+- **A locked Mac listens for nothing else.** Ask it for something else, and it only tells you that it's locked. If the bar is still listening when you lock your Mac, it stops.
 - **A newly recorded voice needs your password once more,** so nobody can add theirs.
 - **Your password stays on your Mac,** in its Keychain. It goes only to macOS's own lock screen, and typing stops at once if anything else comes up. It is never logged, shown or sent to an AI.
 - **It doesn't work after a restart** until you have signed in once, or while your Mac is asleep.
@@ -187,7 +187,7 @@ Aurafall follows jobs and messages it starts. **Settings › General › Chat al
 - **Screenshots go to Claude, or to the [other AI](#other-ais) you chose.** Most requests include one, so close anything private first.
 - **Your Mac watches for a button by itself.** For that it reads the list of what is in the front window, or a picture of it if the app gives out no list. That picture is neither kept nor sent.
 - **You choose what it asks about.** In **Settings › Confirmations** each kind of step has its own setting: **Ask me** waits for your yes, **Countdown** goes ahead by itself after 10 seconds unless you say no, and **Don't ask** just does it. At first it asks before spending money and deleting for good, counts down before sending, closing unsaved work and starting coding agents, and starts your own task shortcuts at once. Answer in your own words: “sure, go for it”, “nah, leave it”. What isn't plain is read by the AI you chose, and nothing goes ahead meanwhile. For money and deleting only a clear yes counts. From your phone, or while you're away, it always asks unless you switch that off. Think twice about **Don't ask** for sending: if it mishears a name, nobody stops the message.
-- **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it has "hi" or "bye" and the name in it. If it listens only to you, what others say isn't even turned into text. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name, except to [unlock](#unlocking-by-voice).
+- **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it has "hi" or "bye" and the name in it. If it listens only to you, what others say isn't even turned into text. Once awake it follows voices about as near as yours, but someone close by can still set it off. On a locked Mac the name is only good for [unlocking it](#unlocking-by-voice).
 - **Stay awake with the lid closed or a black screen leaves your Mac unlocked,** because Aurafall can't use a locked Mac. It locks when someone opens the lid, or touches it while the screen is black. This needs no password. Until then only your own recorded voice can wake it by name, and nobody's can if it listens to everyone. It says nothing aloud unless you woke it that way, and anything that needs your OK waits for a yes from your phone. Don't put your Mac in a bag while it's on: it keeps running. With the lid closed it ends sooner when the Mac gets hot. Without those two switches **Stay awake** only keeps the Mac and its screen on, and never covers or locks anything.
 - **You choose whom it listens to** in **Settings › My voice**: everyone (as it comes), only you, or you and people you add by name.
   - Each of you reads four sentences aloud once, which takes about 20 seconds. The words light up as you say them. You can whisper or mumble afterwards.

@@ -286,9 +286,12 @@ final class Voice {
     private func listenForName() async {
         var lookedAt: Date?, nextLook = Date().addingTimeInterval(Self.nameLookEvery)   // when the voice looked at last had ended
         var givenUp = AudioTap.longPause, heardOwner = Date(), others: OwnWords?, othersSince = Date.distantPast
+        let began = Date()
+        var isMissed = false   // the owner called a locked Mac and wanted something else, or was misunderstood
         while !Task.isCancelled {
             if let lookedAt, tap.quietTime >= givenUp, tap.finishName(ifUnchanged: lookedAt) {
                 follower = nil
+                if isMissed, Self.isScreenLocked(), phoneAnswers < began { Speaker.shared.say(Unlock.onlyUnlocks, here: true) }   // or they would only see it do nothing
                 return
             }
             try? await Task.sleep(for: .seconds(Self.untilNextLook(quiet: tap.quietTime, seen: lookedAt == tap.lastLoud, givenUp: givenUp, next: nextLook.timeIntervalSinceNow)))
@@ -328,16 +331,18 @@ final class Voice {
                 if isLeaving(text, atPause: isPause) { return sayBye(text) }
                 guard let rest = Self.name.rest(of: text) else { continue }
                 if Self.isScreenLocked() {   // also if it only just was
+                    let request = Unlock.request(in: rest, anywhere: true)
                     if who.isObeyed {
                         Session.shared.unlocker.wake()
-                        givenUp = Self.unlockWait
+                        isMissed = true
                     }
-                    Self.unlockLog.notice("Heard its name; asked to unlock: \(Unlock.asks(rest), privacy: .public)")
-                    guard isPause, Unlock.asks(rest) else { continue }
+                    givenUp = rest.isEmpty ? Self.unlockWait : Self.unlockHint   // also if it can't tell who that was: "hi Jarvis" is short
+                    Self.unlockLog.notice("Heard its name; asked to unlock: \(request != nil, privacy: .public), words after it: \(rest.split(separator: " ").count, privacy: .public)")
+                    guard isPause, let request else { continue }
                     while tap.lastLoud == voiceEnd, tap.quietTime < Self.unlockPause { try? await Task.sleep(for: .milliseconds(30)) }
                     guard !Task.isCancelled else { return }
                     guard tap.lastLoud == voiceEnd else { break }   // "…and open Notes"
-                    await unlock(rest, samples)
+                    await unlock(request, samples)
                     guard !Task.isCancelled else { return }
                     follower = nil
                     _ = tap.takeSamples()
@@ -402,7 +407,7 @@ final class Voice {
         return max(0.03, seen ? min(pause, givenUp - quiet) : min(pause - quiet, next))
     }
     /// On a locked Mac the name and the request are looked at together. In between, the owner may wait for the screen to light up.
-    private static let unlockWindow: TimeInterval = 10, unlockWait: TimeInterval = 5, unlockPause: TimeInterval = 0.7
+    private static let unlockWindow: TimeInterval = 10, unlockWait: TimeInterval = 5, unlockHint: TimeInterval = 2, unlockPause: TimeInterval = 0.7
 
     /// Nobody should be able to use a locked Mac by talking to it. It only listens for its owner asking to unlock it, if that is set up.
     /// Also while it can't be told, or a locked Mac might do what anyone asks.
