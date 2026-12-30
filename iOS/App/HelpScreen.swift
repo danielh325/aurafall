@@ -16,14 +16,14 @@ struct HelpScreen: View {
                     ShortcutsLink().shortcutsLinkStyle(.automatic)
                 }
                 Section("English or Chinese") {
-                    Text("Choose the language you speak in the More menu. It stays that way until you change it. On your Mac, switch on Understand Chinese in Aurafall’s settings first.")
+                    Text("Choose Automatic in More to detect Mandarin and English on compatible Macs. You can also choose a language manually. On your Mac, switch on Understand Chinese in Aurafall’s settings first.")
                 }
                 Section("If It Can’t Find Your Mac") {
-                    Text("Tailscale has to be on, here and on the Mac. The Mac has to be awake, with Aurafall open.")
+                    Text("Keep your Mac awake with Aurafall open. If you paired through Tailscale, turn it on on both devices.")
                 }
                 Section("Privacy Policy") {
                     Text(Root.disclosure)
-                    Text("The camera scans codes locally. The microphone records when you start Talk, including from the Lock Screen. Replies and screen previews come from your Mac. The pairing key stays in Keychain until removal. Remove this phone on the Mac too if offline. Mac history and provider records are separate. Manage them on the Mac and with those services. Close private windows first. Reopen Jarvis if a long reply pauses in the background.")
+                    Text("The camera scans codes locally. Talk can record from the Lock Screen. Hands-free listens locally for “Hi Jarvis” and sends speech during a conversation. Replies and screen previews come from your Mac. The pairing key stays in Keychain until removal. Remove this phone on the Mac too if offline. Mac history and provider records are separate. Manage them on the Mac and with those services. Close private windows first. Reopen Jarvis if a long reply pauses in the background.")
                 }
                 Section("About") {
                     Text("Jarvis is based on Aurafall by Eunchan (Daniel) Hwang, which is open source under the MIT license.")

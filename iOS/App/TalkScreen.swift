@@ -4,6 +4,7 @@ import SwiftUI
 struct TalkScreen: View {
     @Environment(Phone.self) private var phone
     @State private var isWatching = false
+    @State private var asksToListen = false
     @State private var showsHelp = false
     @State private var asksToRemove = false
     @Namespace private var screen
@@ -14,7 +15,7 @@ struct TalkScreen: View {
             ScrollView { Conversation().frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity).scenePadding() }
                 .defaultScrollAnchor(.top)
                 .scrollDismissesKeyboard(.interactively)   // needs the usual bounce: with .basedOnSize a short conversation doesn't move, and the keyboard stays
-                .overlay { if ui.isEmpty { Welcome() } }
+                .overlay { if ui.isEmpty && phone.alerts.isEmpty { Welcome() } }
                 .safeAreaBar(edge: .bottom) { TalkBar(screen: screen) { isWatching = true } }
                 .background { Glow() }
                 .navigationTitle(ui.macName ?? "")
@@ -24,6 +25,13 @@ struct TalkScreen: View {
         }
         .fullScreenCover(isPresented: $isWatching) { WatchScreen().navigationTransition(.zoom(sourceID: "screen", in: screen)) }
         .sheet(isPresented: $showsHelp) { HelpScreen() }
+        .sensoryFeedback(.success, trigger: phone.acceptedCount)
+        .alert("Hands-Free", isPresented: $asksToListen) {
+            Button("Cancel", role: .cancel) {}
+            Button("Start Listening") { phone.startHandsFree() }
+        } message: {
+            Text("The microphone stays on, even when locked. Anyone can say “Hi Jarvis” to start sending speech to your Mac. Say “Bye Jarvis” to return to standby or tap the waveform to turn it off.")
+        }
         .sensoryFeedback(.impact(weight: .medium), trigger: ui.isHearing) { $1 }   // now the first word isn't lost
         .sensoryFeedback(.warning, trigger: ui.state?.confirm?.id) { $1 != nil }
         .onChange(of: ui.status) { if !ui.isListening && !ui.isSpeaking { AccessibilityNotification.Announcement(ui.status).post() } }
@@ -32,20 +40,31 @@ struct TalkScreen: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         @Bindable var phone = phone
-        if phone.language == .zh || Locale.preferredLanguages.contains(where: { $0.hasPrefix("zh") }) {
+        if phone.requestLanguage != .auto && (phone.language == .zh || Locale.preferredLanguages.contains(where: { $0.hasPrefix("zh") })) {
             ToolbarItem(placement: .topBarLeading) {
-                Button(phone.language == .zh ? "中" as String : "EN") { phone.language = phone.language == .zh ? .en : .zh }
+                Button(phone.language == .zh ? "中" as String : "EN") { phone.automatic = false; phone.language = phone.language == .zh ? .en : .zh }
                     .accessibilityLabel("Spoken Language")
                     .accessibilityValue(phone.language == .zh ? "Chinese" : "English")
             }
         }
+        ToolbarItem(placement: .topBarLeading) {
+            Button(phone.ui.handsFree ? "Turn Off Hands-Free" : "Hands-Free", systemImage: phone.ui.handsFree ? "waveform.circle.fill" : "waveform") {
+                if phone.ui.handsFree { phone.endHandsFree() } else { asksToListen = true }
+            }
+            .disabled(!phone.ui.handsFree && phone.ui.isBusy)
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Menu("More", systemImage: "ellipsis") {
-                Picker("Spoken Language", systemImage: "character.bubble", selection: $phone.language) {
+                Picker("Spoken Language", systemImage: "character.bubble", selection: Binding(get: { phone.requestLanguage }, set: { choice in
+                    phone.automatic = choice == .auto
+                    if choice != .auto { phone.language = choice }
+                })) {
+                    if phone.ui.state?.auto == true { Text("Automatic").tag(Lang.auto) }
                     Text("English").tag(Lang.en)
                     Text("Chinese").tag(Lang.zh)
                 }
                 .pickerStyle(.menu)
+                Button("Enable Completion Alerts", systemImage: "bell") { phone.enableNotifications() }
                 Button("Help", systemImage: "questionmark.circle") { showsHelp = true }
                 Divider()
                 Button("Remove This Mac…", systemImage: "trash", role: .destructive) { asksToRemove = true }
@@ -73,6 +92,10 @@ private struct Conversation: View {
     var body: some View {
         let ui = phone.ui, state = ui.state
         VStack(alignment: .leading, spacing: 16) {
+            if !phone.alerts.isEmpty {
+                ForEach(phone.alerts) { alert in Label(alert.text, systemImage: "checkmark.circle").textSelection(.enabled) }
+                Button("Clear Alerts") { phone.clearAlerts() }
+            }
             if let heard = state?.heard {
                 Text("“\(heard)”").font(.title3).foregroundStyle(.secondary).accessibilityLabel("You said: \(heard)")
             }
@@ -103,7 +126,7 @@ private struct Glow: View {
     @Environment(\.accessibilityReduceMotion) private var isStill
 
     var body: some View {
-        let isOn = phone.ui.isListening, voice = isStill ? 0 : phone.level
+        let isOn = phone.ui.isListening || phone.ui.inConversation, voice = isStill ? 0 : phone.level
         EllipticalGradient(colors: [.coral.opacity(isOn ? 0.55 : 0.22), .clear], center: .bottom, startRadiusFraction: 0, endRadiusFraction: 0.9)
             .frame(height: 420)
             .scaleEffect(y: 1 + voice * 0.5, anchor: .bottom)

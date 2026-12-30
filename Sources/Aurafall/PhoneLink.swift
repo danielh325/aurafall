@@ -187,6 +187,7 @@ final class PhoneLink: ObservableObject {
         knows[id] = nil
         lastWords[id] = nil
         (interruptions[id], talkedOver[id]) = (nil, nil)
+        alertClients.remove(id)
         if agentAlerts.removeValue(forKey: id) != nil { agentAlertsChanged() }
         server.drop(id)
         ScreenWatch.shared.end(id)
@@ -304,7 +305,9 @@ final class PhoneLink: ObservableObject {
         case "/v1/wake": return await wake(r)
         case "/v1/settings": return await controls(r, on: connection, phone)
         case "/v1/settings/change": return await change(r, by: phone.id)
-        case "/v1/events": await follow(on: connection, phone.id); return nil
+        case "/v1/events":
+            if r.headers["x-agent-alerts"] == "1" { alertClients.insert(phone.id) } else { alertClients.remove(phone.id) }
+            await follow(on: connection, phone.id); return nil
         case "/v1/state":
             if phone.id == origin { unseen = nil }
             return .json(numbered(state(for: phone.id)))
@@ -544,7 +547,7 @@ final class PhoneLink: ObservableObject {
             if r.headers["x-locked"] != nil, mayBeYes(text) { return .json(["status": "locked", "heard": text]) }
         }
         if let during { SaidOnce.shared.did(text, by: .phone(phone), during: during) }
-        if await settlesConfirm(text, from: phone, isLate: isLate) { return .json(["status": "accepted", "heard": text]) }
+        if await settlesConfirm(text, from: phone, isLate: isLate, isLocked: r.headers["x-locked"] != nil) { return .json(["status": "accepted", "heard": text]) }
         if let during {
             if !isStop, let before = goesOn(from: phone, by: speaker, begun: during.lowerBound) { note = [note, before].compactMap { $0 }.joined(separator: "\n") }
             lastWords[phone] = isStop ? nil : (text, speaker, during.upperBound)
@@ -589,8 +592,8 @@ final class PhoneLink: ObservableObject {
     }
 
     /// While the Mac waits, what a phone says is an answer, a new request, or both unclear and asked again. True if the text was only an answer.
-    /// A phone that isn't shown what is waiting can't say yes to it, and neither can somebody who began to talk before it was (`isLate`).
-    func settlesConfirm(_ text: String, from phone: UUID, isLate: Bool = false) async -> Bool {
+    /// A phone that isn't shown what is waiting can't say yes to it, and neither can somebody who began to talk before it was (`isLate`), or who talks to a locked one.
+    func settlesConfirm(_ text: String, from phone: UUID, isLate: Bool = false, isLocked: Bool = false) async -> Bool {
         let session = Session.shared
         guard session.confirmID != nil, !session.asksToStop(text) else { return false }
         guard phone == origin else {
@@ -599,7 +602,7 @@ final class PhoneLink: ObservableObject {
         }
         if Voice.isGoodbye(text) { session.resolveConfirm(false); return false }
         if let isOnlyAnswer = session.settles(text) { return isOnlyAnswer }
-        if isLate || session.isReadingAnswer { session.resolveConfirm(false); return false }   // they went on talking, so it was more than an answer
+        if isLate || isLocked || session.isReadingAnswer { session.resolveConfirm(false); return false }   // they went on talking, so it was more than an answer
         return await session.settlesOnceUnderstood(text)
     }
     /// Phones send a little of what they heard before they noticed a voice, in seconds.
@@ -773,6 +776,7 @@ final class PhoneLink: ObservableObject {
 
     /// Phones whose app plays a reply as it is made. For any other, `reply` and `speech` only change together, once all is known.
     private var followers: Set<UUID> = []
+    private var alertClients: Set<UUID> = []
 
     /// The first sentences of a reply that Claude is still writing. See `Speaker.begin`.
     func begin(_ text: String) -> Script? {
@@ -816,7 +820,7 @@ final class PhoneLink: ObservableObject {
     /// Alerts belong to the phone that started the job, independently of the current conversation.
     func enqueue(_ alert: AgentAlert, for phone: UUID) {
         guard let paired = phones.all.first(where: { $0.id == phone }) else { return }
-        guard paired.platform == "android" else { return tell(alert, to: phone) }   // shortcut: only that app shows them. Let phones say so themselves once another one does.
+        guard paired.platform == "android" || alertClients.contains(phone) else { return tell(alert, to: phone) }
         agentAlerts[phone] = Array(((agentAlerts[phone] ?? []) + [alert]).suffix(24))
         agentAlertsChanged()
     }

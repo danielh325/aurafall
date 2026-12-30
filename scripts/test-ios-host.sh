@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=build/store/native
 mkdir -p "$work"/{App,Tests,Shared}
-cp iOS/App/{Audio,Narrator,Protocol,Mac,Vault,Ui}.swift iOS/App/*.xcstrings "$work/App/"
+cp iOS/App/{Audio,Narrator,Protocol,Mac,Direct,Vault,Ui}.swift iOS/App/*.xcstrings "$work/App/"
 cp iOS/Tests/*.swift "$work/Tests/"
 cp iOS/Shared/*.xcstrings "$work/Shared/"
 # Keep the real Codable state used by Ui, omitting only ActivityKit conformance.
@@ -13,9 +13,9 @@ sed -n '/^nonisolated struct TalkActivity/,$p' iOS/Shared/TalkIntent.swift | sed
 cat > "$work/Package.swift" <<'SWIFT'
 // swift-tools-version: 6.2
 import PackageDescription
-let package = Package(name:"Jarvis",platforms:[.macOS(.v26)],targets:[
-.target(name:"Jarvis",path:"App",exclude:["InfoPlist.xcstrings","AppShortcuts.xcstrings"],swiftSettings:[.defaultIsolation(MainActor.self)]),
-.testTarget(name:"JarvisTests",dependencies:["Jarvis"],path:"Tests",swiftSettings:[.defaultIsolation(MainActor.self)])])
+let package = Package(name:"Jarvis",platforms:[.macOS(.v26)],dependencies:[.package(url:"https://github.com/n0-computer/iroh-ffi.git",exact:"2.0.0")],targets:[
+.target(name:"Jarvis",dependencies:[.product(name:"IrohLib",package:"iroh-ffi")],path:"App",exclude:["InfoPlist.xcstrings","AppShortcuts.xcstrings"],swiftSettings:[.defaultIsolation(MainActor.self)]),
+.testTarget(name:"JarvisTests",dependencies:["Jarvis",.product(name:"IrohLib",package:"iroh-ffi")],path:"Tests",swiftSettings:[.defaultIsolation(MainActor.self)])])
 SWIFT
 unset AURAFALL_MAC AURAFALL_CODE AURAFALL_SPEECH
 swift test --package-path "$work" -j 2

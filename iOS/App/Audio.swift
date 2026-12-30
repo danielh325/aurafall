@@ -26,7 +26,7 @@ nonisolated struct EndOfSpeech {
 
     static let frame = 30
     static let longest = 60_000   // the Mac takes no longer recordings
-    static let pause = 1_300
+    static let pause = 600
     static let nothing = 7_000
     private static let shortestSpeech = 150
     private static let warmUp = 150
@@ -36,7 +36,8 @@ nonisolated struct EndOfSpeech {
     private var background = 0.0
     private var total = 0
     private var speech = 0
-    private var quiet = 0
+    private(set) var quiet = 0
+    var heardSpeech: Bool { speech >= Self.shortestSpeech }
     var isFull: Bool { total >= Self.longest }
 
     /// Takes the loudness of the next `frame` milliseconds.
@@ -63,5 +64,69 @@ nonisolated func tone(_ first: Double, _ second: Double) -> [Int16] {
     return (0 ..< note * 2).map { i in
         let at = Double(i % note), t = at / Double(note)
         return Int16(sin(2 * .pi * (i < note ? first : second) * at / Double(sampleRate)) * sin(.pi * t) * (1 - t * 0.4) * 6_000)
+    }
+}
+
+/// Keep the microphone independent of slow uploads. Only a final /say can trigger an action.
+final class LiveAudio {
+    private let id = UUID().uuidString
+    private let lang: Lang
+    private var queued = 0, received = 0, previewAt = 0
+    private let (parts, queue) = AsyncStream<(Data, Bool)>.makeStream(bufferingPolicy: .bufferingOldest(4))
+    private var upload: Task<Void, Never>?
+
+    init(mac: Mac, lang: Lang) {
+        self.lang = lang
+        upload = Task { [weak self, parts, id] in
+            var offset = 0
+            for await (data, preview) in parts {
+                do { try await mac.audio(data, id: id, lang: lang, offset: offset, preview: preview) }
+                catch { self?.cancel(); return }
+                offset += data.count
+                self?.received = offset
+            }
+        }
+    }
+
+    func write(_ samples: ArraySlice<Int16>, end: EndOfSpeech) {
+        // Even after an upload failure, resumed speech must invalidate the trim point for WAV fallback.
+        if end.quiet == 0 { previewAt = 0 }
+        guard upload != nil, end.heardSpeech else { return }
+        let preview = end.quiet >= 180
+        guard previewAt == 0, preview || samples.count - queued >= 3840 else { return }
+        let bytes = samples.dropFirst(queued).withUnsafeBytes { Data($0) }
+        guard bytes.count <= 96_000, case .enqueued = queue.yield((bytes, preview)) else { return cancel() }
+        queued = samples.count
+        if preview { previewAt = queued }
+    }
+
+    func finish(_ samples: [Int16], confirm: Confirm?) -> Request {
+        cancel()
+        let count = previewAt > 0 && previewAt <= samples.count ? previewAt : samples.count
+        var request = Request(spoken: Array(samples.prefix(count)), confirm: confirm, lang: lang)
+        request.id = id
+        request.born -= Double(samples.count - count) / Double(sampleRate)
+        if received == queued * 2 && queued <= count { request.uploaded = received }
+        return request
+    }
+
+    func cancel() {
+        queue.finish()
+        upload?.cancel()
+        upload = nil
+    }
+}
+
+nonisolated enum Greeting: Equatable {
+    case hello, continuation, bye, other
+
+    init(_ words: String) {
+        let parts = words.lowercased().split(whereSeparator: { !$0.isLetter })
+        guard parts.count >= 2, parts[1] == "jarvis" else { self = .other; return }
+        switch parts[0] {
+        case "hi", "hey": self = parts.count == 2 ? .hello : .continuation
+        case "bye", "buy", "by": self = parts.count == 2 ? .bye : .other
+        default: self = .other
+        }
     }
 }

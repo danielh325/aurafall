@@ -162,18 +162,18 @@ struct TalkButton: View {
     private static let hold: TimeInterval = 0.35
 
     var body: some View {
-        let isListening = phone.ui.isListening
-        Image(systemName: isListening ? "arrow.up" : "mic.fill")
+        let isListening = phone.ui.isListening || phone.ui.inConversation
+        Image(systemName: phone.ui.handsFree ? "waveform" : isListening ? "arrow.up" : "mic.fill")
             .contentTransition(.symbolEffect(.replace))
             .font(.system(size: size * 0.38, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .glassEffect(.regular.tint(.coral).interactive(), in: .circle)
+            .glassEffect(.regular.tint(phone.ui.handsFree && !isListening ? .gray : .coral).interactive(), in: .circle)
             .background { Circle().fill(.coral.opacity(isListening ? 0.3 : 0)).scaleEffect(isStill ? 1.15 : 1.08 + phone.level * 0.4).animation(.smooth(duration: 0.15), value: phone.level) }
             .contentShape(.circle)
             .gesture(Touch(down: down, up: up))
             .accessibilityElement()
-            .accessibilityLabel(isListening ? "Finish Talking" : "Talk")
+            .accessibilityLabel(phone.ui.handsFree ? "Turn Off Hands-Free" : isListening ? "Finish Talking" : "Talk")
             .accessibilityAddTraits(isListening ? .isButton : [.isButton, .startsMediaSession])   // so VoiceOver doesn't talk into the recording
             .accessibilityAction { phone.press() }
     }

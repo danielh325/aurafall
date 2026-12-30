@@ -19,7 +19,7 @@ struct ScanScreen: View {
                         if let link = PairingLink(in: text) {
                             dismiss()
                             found(link)
-                        } else { hint = PairingLink.isForAndroid(text) ? PairingLink.forAndroid : "This isn’t a code from Aurafall." }
+                        } else { hint = "This isn’t a code from Aurafall." }
                     }
                     .ignoresSafeArea()
                     .overlay(alignment: .bottom) {

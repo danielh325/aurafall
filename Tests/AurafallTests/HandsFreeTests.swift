@@ -101,9 +101,13 @@ extension SharedAgentTests {
         #expect(try await say("Hey Jarvis, write a haiku") == "write a haiku", "phones only know one name")
     }
 
-    /// Anybody near a locked phone can say "Hi Jarvis", but not yes. A no is harmless.
+    /// Anybody near a locked phone can say "Hi Jarvis", but not yes, in however many words. A no is harmless.
     @MainActor @Test func aLockedPhoneCantSayYes() async throws {
-        for (words, status, isDone) in [("yes", "locked", false), ("go ahead", "locked", false), ("no", "accepted", true)] {
+        let judge = ConfirmAnswer.judge
+        ConfirmAnswer.judge = { _, _ in .yes }
+        defer { ConfirmAnswer.judge = judge }
+        for (words, status, isDone) in [("yes", "locked", false), ("go ahead", "locked", false), ("no", "accepted", true),
+                                        ("I think that looks good to me so let's send it to him now", "accepted", true)] {
             let scene = try await PhoneScene()
             defer { scene.end() }
             let phone = try scene.pair()

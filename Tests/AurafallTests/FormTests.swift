@@ -196,12 +196,18 @@ import WebKit
     private let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 800, height: 400), styleMask: .borderless, backing: .buffered, defer: false)
     private var tabs = 0
 
-    init(_ form: String) async throws {
+    init(_ form: String, baseURL: URL? = nil) async throws {
         _ = NSApplication.shared
         window.isReleasedWhenClosed = false
         window.contentView = web
         window.orderBack(nil)
-        web.loadHTMLString("<!doctype html><html><body>\(form)</body></html>", baseURL: nil)
+        if baseURL != nil {
+            // The offscreen test window has no active tab. Simulate one for the HTTP form fixtures.
+            web.configuration.userContentController.addUserScript(WKUserScript(
+                source: "Object.defineProperty(document, 'hidden', {value:false})",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        web.loadHTMLString("<!doctype html><html><body>\(form)</body></html>", baseURL: baseURL)
         repeat { try await Task.sleep(for: .milliseconds(20)) } while web.isLoading
         window.makeFirstResponder(web)
     }
@@ -556,4 +562,128 @@ extension SharedAgentTests {
     settings.set("de_DE", forKey: "AppleLocale")
     settings.set(true, forKey: "AppleICUForce12HourTime")
     #expect(TypedDate("14:30", in: TypedDate.region(settings))?.parts == ["2", "30", "P"])
+}
+
+extension SharedAgentTests {
+    @MainActor @Test func browserFormFillsAndChecksBeforeSaving() async throws {
+        let page = try await RealPage("""
+        <nav role="tablist"><button role="tab" aria-selected="false" onclick="document.forms[0].hidden=false">Application</button></nav>
+        <p>Source details</p>
+        <form hidden onsubmit="event.preventDefault();document.title='saved'">
+        <label>Name<input></label><label>Date<input type=date></label>
+        <label>Size<select><option value="">Choose</option><option value="s">Small</option></select></label>
+        <fieldset><legend>Languages</legend><label><input type=checkbox>Swift</label></fieldset>
+        <label><input type=radio name=group>Yes</label><label><input type=radio name=group>No</label>
+        <button>Save draft</button></form>
+        """, baseURL: URL(string: "https://example.invalid/"))
+        defer { page.close() }
+        let task = "Read the source, then fill in the job application. Press Save draft."
+        #expect(BrowserForm.requested(task))
+        let raw = await page.ask(BrowserForm.capture(task))
+        let form = try JSONDecoder().decode(BrowserForm.self, from: Data(raw.utf8))
+        #expect(form.source.contains("Source details") && form.fields.count == 6 && form.draft)
+        #expect(form.context.text.contains("Languages"))
+        let name = #"A "quoted" \ name"#
+        let values = [name, "2027-04-03", "Small", "x", "", "x"]
+        #expect(throws: ToolError.self) { try form.apply(["x"], save: true) }
+        let invalid = try form.apply([name, "wrong", "Small", "x", "", "x"], save: true)
+        #expect(await page.ask(invalid) == "invalid")
+        #expect(await page.ask("document.querySelector('input').value") == "")
+        let script = try form.apply(values, save: true)
+        #expect(await page.ask(script) == "pressed")
+        #expect(await page.ask("document.title") == "saved")
+        #expect(await page.ask("document.querySelector('input').value") == name)
+        #expect(await page.ask(script) == "changed")
+    }
+
+    @MainActor @Test func browserFormRejectsStaleEditsAndSensitiveFields() async throws {
+        let page = try await RealPage("<form><label>Name<input></label><button>Save draft</button></form>", baseURL: URL(string: "https://example.invalid/"))
+        defer { page.close() }
+        let capture = BrowserForm.capture("Fill out this form. Do not press Save draft.")
+        let raw = await page.ask(capture)
+        let form = try JSONDecoder().decode(BrowserForm.self, from: Data(raw.utf8))
+        #expect(!form.draft)
+        #expect(throws: ToolError.self) { try form.apply(["new"], save: true) }
+        let script = try form.apply(["new"], save: false)
+        _ = await page.ask("document.querySelector('input').value='mine'")
+        #expect(await page.ask(script) == "changed")
+        #expect(await page.ask(capture) == "")
+        _ = await page.ask("document.querySelector('input').outerHTML='<input type=password>'")
+        #expect(await page.ask(capture) == "")
+    }
+}
+
+@Test func browserFormNeedsAnInstruction() {
+    #expect(BrowserForm.requested("Please fill out this registration form"))
+    #expect(!BrowserForm.requested("How do I fill out this form?"))
+    #expect(!BrowserForm.requested("Don't fill in the application."))
+    #expect(!BrowserForm.requested("Open the application"))
+}
+
+extension SharedAgentTests {
+    @MainActor @Test func browserFormChecksForPageChangesBeforeDraftClick() async throws {
+        let page = try await RealPage("""
+        <form onsubmit="event.preventDefault();document.title='sent'">
+        <label>Name<input onchange="this.value=''"></label>
+        <button>Save draft</button></form>
+        """, baseURL: URL(string: "https://example.invalid/"))
+        defer { page.close() }
+        let raw = await page.ask(BrowserForm.capture("Fill out this form and click Save draft."))
+        let form = try JSONDecoder().decode(BrowserForm.self, from: Data(raw.utf8))
+        let js = try form.apply(["Example"], save: true)
+        #expect(await page.ask(js) == "partial")
+        #expect(await page.ask("document.title") != "sent")
+    }
+}
+
+extension SharedAgentTests {
+    @MainActor @Test func browserFormBookingAndPreferences() async throws {
+        let page = try await RealPage("""
+        <form role=search><input type=search></form>
+        <form onsubmit="event.preventDefault();document.title='booked'">
+        <label>Time<input type=time required></label>
+        <label>Guests<input type=number min=1 max=8></label>
+        <label>Location<select><option>Inside</option><option>Outside</option></select></label>
+        <label>Language<select><option>English</option><option>French</option></select></label>
+        <button>Book now</button></form>
+        """, baseURL: URL(string: "https://example.invalid/"))
+        defer { page.close() }
+        let raw = await page.ask(BrowserForm.capture("Reserve a table", openTab: false))
+        let form = try JSONDecoder().decode(BrowserForm.self, from: Data(raw.utf8))
+        #expect(form.fields.count == 4 && form.context.text.contains("current: Inside"))
+        #expect(form.context.text.contains("max=8"))
+        #expect(throws: ToolError.self) { try form.apply(["19:30","4","Outside",""], save: true) }
+        let invalid = try form.apply(["19:30","9","Outside",""], save: false)
+        #expect(await page.ask(invalid) == "invalid")
+        let valid = try form.apply(["19:30","4","Outside",""], save: false)
+        #expect(await page.ask(valid) == "filled")
+        #expect(await page.values() == ["","19:30","4","Outside","English"])
+        #expect(await page.ask("document.title") != "booked")
+    }
+
+    @MainActor @Test func browserFormStandaloneAndMixedControls() async throws {
+        let page = try await RealPage("""
+        <span id=title>Event title</span><input aria-labelledby=title><textarea aria-label=Details></textarea>
+        """, baseURL: URL(string: "https://example.invalid/"))
+        defer { page.close() }
+        let capture = BrowserForm.capture("Create an event", openTab: false)
+        let raw = await page.ask(capture)
+        let form = try JSONDecoder().decode(BrowserForm.self, from: Data(raw.utf8))
+        #expect(form.fields.first?.contains("Event title") == true)
+        let script = try form.apply(["Lunch","Bring tea"], save: false)
+        #expect(await page.ask(script) == "filled")
+        _ = await page.ask("document.body.innerHTML='<form><input></form><form><input></form>'")
+        #expect(await page.ask(capture) == "")
+        _ = await page.ask("document.body.innerHTML='<input autocomplete=cc-number>'")
+        #expect(await page.ask(capture) == "")
+    }
+
+    @MainActor @Test func browserFormInspectionDoesNotSwitchTabs() async throws {
+        let page = try await RealPage("""
+        <nav role=tablist><button role=tab aria-selected=false onclick="document.title='clicked'">Form</button></nav>
+        """, baseURL: URL(string: "https://example.invalid/"))
+        defer { page.close() }
+        #expect(await page.ask(BrowserForm.capture("Fill this form", openTab: false)) == "")
+        #expect(await page.ask("document.title") != "clicked")
+    }
 }
