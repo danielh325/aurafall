@@ -114,6 +114,38 @@ nonisolated struct Answer: Equatable, Decodable {
     var heard: String?
 }
 
+/// Whether the Mac can learn the owner's voice through this iPhone: `ready`, or `macFirst` if it doesn't know it at all yet.
+nonisolated struct VoiceState: Equatable, Decodable {
+    var status: String
+    /// Whether the Mac only listens to its owner.
+    var isUsed: Bool?
+    var mandarin: Bool?
+    var isKnown: Bool?
+}
+
+/// What to read aloud, or `macFirst`. After the first `lessons` sentences come those that test the result.
+nonisolated struct VoiceLessons: Equatable, Decodable {
+    struct Sentence: Equatable, Decodable { var text: String }
+    var status: String
+    var id: String?
+    var lessons: Int?
+    var sentences: [Sentence]?
+}
+
+/// `ok`, or `again` because of `words` or `quiet`. For a test also whether the Mac knew the voice, and whether it would have `before`.
+nonisolated struct ReadAloud: Equatable, Decodable {
+    var status: String
+    var why: String?
+    var now: Bool?
+    var before: Bool?
+}
+
+/// `ok`, `again` with the sentences to repeat, or `different` if it isn't the voice the Mac knows.
+nonisolated struct VoiceLearned: Equatable, Decodable {
+    var status: String
+    var which: [Int]?
+}
+
 /// The link in the QR code on the Mac, as is, inside other text, or as `jarvis://pair?host=…&code=…` (`aurafall://` works too).
 nonisolated struct PairingLink: Equatable {
     var host: String

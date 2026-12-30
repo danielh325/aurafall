@@ -149,6 +149,28 @@ final class Mac {
     func confirm(_ id: String, _ approve: Bool, within left: TimeInterval) async throws { _ = try await post("confirm", json(["id": id, "approve": approve]), within: left) }
     func stop(within left: TimeInterval) async throws { _ = try await post("stop", within: left) }
     func unpair() async throws { _ = try await post("unpair", within: 5) }
+
+    // MARK: Voice
+
+    func voice(within left: TimeInterval) async throws -> VoiceState {
+        try await prepare()
+        return try JSONDecoder().decode(VoiceState.self, from: await once { try await answer(to: ask("voice", within: left), on: $0).file })
+    }
+
+    /// Only after making sure that the owner of this iPhone holds it.
+    func beginVoice(mandarin: Bool, within left: TimeInterval) async throws -> VoiceLessons {
+        try JSONDecoder().decode(VoiceLessons.self, from: await post("voice/begin", json(["owner": true, "mandarin": mandarin]), within: left))
+    }
+
+    func readAloud(_ training: String, _ n: Int, _ samples: [Int16], within left: TimeInterval) async throws -> ReadAloud {
+        let headers = ["X-Training": training, "X-Index": String(n)]
+        return try JSONDecoder().decode(ReadAloud.self, from: await post("voice/sentence", wav(samples), type: "audio/wav", headers: headers, within: left))
+    }
+
+    func learnVoice(_ training: String, within left: TimeInterval) async throws -> VoiceLearned {
+        try JSONDecoder().decode(VoiceLearned.self, from: await post("voice/learn", headers: ["X-Training": training], within: left))
+    }
+
     func speech(_ id: String) async throws -> Data {
         try await prepare()
         return try await once { try await answer(to: ask("speech/\(id)", within: 15), on: $0).file }

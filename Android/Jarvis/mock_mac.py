@@ -18,6 +18,7 @@ What it "hears" in a recording is set by the test, and so is trouble:
     curl -d 'still'       localhost:47616/mock/screen    the picture of the screen stops changing ('moving': the default; 'locked'; 'ended': Stop at the Mac)
     curl -d 'mac'         localhost:47616/mock/wake      who answers to "Hey Jarvis" ('yes': the phone, the default; 'mac'; 'noName'; 'notYou')
     curl -d '1380-540'    localhost:47616/mock/quiet     quiet hours from 23:00 to 9:00, in minutes since midnight ('': none, the default)
+    curl -d 'first'       localhost:47616/mock/voice     training the voice: the Mac doesn't know it yet ('ready': the default; 'old': a Mac without training)
 Words it knows: "send" asks for a yes, "send" with "soon" goes ahead by itself after 15 s if the app knows countdowns,
 "ask" asks a question, "slow" takes 8 s and says so if the app knows remarks, "silent" replies without a recording.
 In Chinese: 发, 马上, 问, 慢, 安静. It answers in the language of X-Language, English without one.
@@ -31,7 +32,10 @@ CODE, TOKEN = "Ab3dE6gH9k", "test-token"
 lock = threading.RLock()
 state = {"seq": 1, "phase": "idle", "label": "", "heard": "", "reply": None, "question": None, "confirm": None, "speech": None, "away": False, "lang": "en", "auto": True}
 listeners, answers, streams = set(), {}, set()
-mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new", "screen": "moving", "wake": "yes", "knows": ""}
+mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new", "screen": "moving", "wake": "yes", "knows": "", "voice": "ready"}
+# Two sentences to learn from, the first of which it wants to hear again, and one to test.
+READ = ["Good morning.", "Please open my calendar and tell me what is next.", "Write a short note to Sam."]
+read = []
 ended = set()
 recording = bytearray()
 recording_id = None
@@ -160,8 +164,24 @@ class Mac(BaseHTTPRequestHandler):
             parts = [pcm[i:i+12000] for i in range(0, len(pcm), 12000)]
             return self.answer(200, b"".join(struct.pack(">BI", 1, len(part)) + part for part in parts) + bytes(5), "application/octet-stream")
         if self.path.startswith("/v1/speech/"): return self.answer(200, speech(), "audio/wav")
+        if self.path == "/v1/voice" and mock["voice"] != "old":
+            return self.answer(200, {"status": "ready" if mock["voice"] == "ready" else "macFirst", "isUsed": True, "mandarin": False, "isKnown": mock["voice"] == "ready" and len(read) > len(READ)})
         if self.path == "/v1/screen": return self.screen(self.headers.get("X-Live"), self.headers.get("If-None-Match"))
         self.answer(404, {"error": "Not found."})
+
+    def train(self, body):
+        step = self.path[10:]
+        self.note(f"{len(body)} bytes, sentence {self.headers.get('X-Index')}")
+        if step == "begin":
+            if json.loads(body).get("owner") is not True: return self.answer(400, {"error": "That request isn't complete."})
+            read.clear()
+            return self.answer(200, {"status": "ready", "id": "training", "lessons": 2, "sentences": [{"text": t, "size": "short"} for t in READ]})
+        if self.headers.get("X-Training") != "training": return self.answer(409, {"error": "This training is over. Begin again."})
+        if step == "learn": return self.answer(200, {"status": "ok"})
+        n = int(self.headers["X-Index"])
+        read.append(n)
+        if read == [0]: return self.answer(200, {"status": "again", "why": "words"})
+        self.answer(200, {"status": "ok"} if n < 2 else {"status": "ok", "now": True, "before": False})
 
     def screen(self, view, tag):
         if mock["screen"] == "ended": ended.add(view); mock["screen"] = "moving"
@@ -242,6 +262,7 @@ class Mac(BaseHTTPRequestHandler):
         if self.path == "/v1/wake":
             self.note(mock["wake"] + (", certain" if self.headers.get("X-Certain") else ""))
             return self.answer(200, {"status": mock["wake"]})
+        if self.path.startswith("/v1/voice/"): return self.train(body) if mock["voice"] != "old" else self.answer(404, {"error": "Not found."})
         self.note(body.decode())
         if self.path == "/v1/confirm":
             asked = json.loads(body)

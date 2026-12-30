@@ -131,6 +131,27 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.staticTexts["Unclear. Try a clear yes or no."].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testTheMacLearnsTheVoice() async throws {
+        try await mock("voice", "ready")
+        let app = try await open(["JARVIS_OWNER": "yes"])
+        app.buttons["More"].tap()
+        app.buttons["Teach Your Mac Your Voice"].tap()
+        let begin = app.buttons.matching(NSPredicate(format: "label IN {'Begin', 'Train Again'} AND isEnabled == true")).firstMatch
+        XCTAssert(begin.waitForExistence(timeout: 10))
+        shoot("voice-before")
+        begin.tap()
+        XCTAssert(app.staticTexts["Good morning."].waitForExistence(timeout: 10))
+        XCTAssert(app.staticTexts["That didn’t sound like this sentence. Please read it once more."].waitForExistence(timeout: 20))
+        shoot("voice-sentence")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(app.alerts.buttons["Keep Going"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Keep Going"].tap()
+        XCTAssert(app.staticTexts["Your Mac recognized you in 1 of 1 new sentences."].waitForExistence(timeout: 60))
+        shoot("voice-over")
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Talk"].waitForExistence(timeout: 5))
+    }
+
     /// Opens the app, connected to the pretend Mac. Instead of the microphone it hears somebody talk for a second and a half.
     @MainActor private func open(_ environment: [String: String] = [:]) async throws -> XCUIApplication {
         do { try await mock("hear", "open chrome") } catch { throw XCTSkip("Start the pretend Mac first: python3 Android/Jarvis/mock_mac.py") }

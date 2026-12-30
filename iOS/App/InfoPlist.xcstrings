@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "NSFaceIDUsageDescription": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "在 Mac 学习声音之前，Aurafall 会确认是你本人。"}}, "en": {"stringUnit": {"state": "translated", "value": "Aurafall makes sure it’s you before your Mac learns a voice."}}}, "extractionState": "manual"},
     "NSSpeechRecognitionUsageDescription": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "免提开启时，Jarvis 会在此 iPhone 上识别问候语和告别语。"}}, "en": {"stringUnit": {"state": "translated", "value": "Jarvis listens for greetings and goodbyes on this iPhone while hands-free is on."}}}, "extractionState": "manual"},
     "NSLocalNetworkUsageDescription": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "直接连接配对的 Mac，以发送请求和查看屏幕。"}}, "en": {"stringUnit": {"state": "translated", "value": "Connect directly to your paired Mac for requests and screen viewing."}}}, "extractionState": "manual"},
     "NSCameraUsageDescription" : {

@@ -77,8 +77,8 @@ struct NarratorTests {
         narrator.sent()
         let asked = MacState(seq: 6, phase: .confirming, heard: "send it", confirm: Confirm(id: "c1", what: "Send it", secondsLeft: 5))
         #expect(narrator.next(asked) == nil)
-        #expect(narrator.next(with(asked) { ($0.seq, $0.confirm?.secondsLeft) = (7, 4) }) == nil)
-        #expect(narrator.next(with(asked) { ($0.seq, $0.confirm?.secondsLeft) = (8, nil) }) == Line(text: "Send it? Say yes or no."))
+        #expect(narrator.next(with(asked) { $0.seq = 7; $0.confirm?.secondsLeft = 4 }) == nil)
+        #expect(narrator.next(with(asked) { $0.seq = 8; $0.confirm?.secondsLeft = nil }) == Line(text: "Send it? Say yes or no."))
         #expect(narrator.next(MacState(seq: 9, heard: "send it", reply: "Sent.")) == Line(text: "Sent."))
     }
 

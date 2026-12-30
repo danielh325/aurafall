@@ -28,6 +28,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Aurafall makes sure it’s you before your Mac learns a voice.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
     <string>Jarvis listens for greetings and goodbyes on this iPhone while hands-free is on.</string>
     <key>NSLocalNetworkUsageDescription</key>

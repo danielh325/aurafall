@@ -25,6 +25,7 @@ struct TalkScreen: View {
         }
         .fullScreenCover(isPresented: $isWatching) { WatchScreen().navigationTransition(.zoom(sourceID: "screen", in: screen)) }
         .sheet(isPresented: $showsHelp) { HelpScreen() }
+        .fullScreenCover(item: Binding(get: { phone.training }, set: { if $0 == nil { phone.endTraining() } })) { VoiceScreen(training: $0) }
         .sensoryFeedback(.success, trigger: phone.acceptedCount)
         .alert("Hands-Free", isPresented: $asksToListen) {
             Button("Cancel", role: .cancel) {}
@@ -65,6 +66,7 @@ struct TalkScreen: View {
                 }
                 .pickerStyle(.menu)
                 Button("Enable Completion Alerts", systemImage: "bell") { phone.enableNotifications() }
+                Button("Teach Your Mac Your Voice", systemImage: "person.wave.2") { phone.train() }.disabled(!phone.canTrain)
                 Button("Help", systemImage: "questionmark.circle") { showsHelp = true }
                 Divider()
                 Button("Remove This Mac…", systemImage: "trash", role: .destructive) { asksToRemove = true }
@@ -121,12 +123,12 @@ private struct Conversation: View {
 }
 
 /// Light from below that follows the voice, for the glass to play with.
-private struct Glow: View {
+struct Glow: View {
     @Environment(Phone.self) private var phone
     @Environment(\.accessibilityReduceMotion) private var isStill
 
     var body: some View {
-        let isOn = phone.ui.isListening || phone.ui.inConversation, voice = isStill ? 0 : phone.level
+        let isOn = phone.ui.isListening || phone.ui.inConversation || phone.training?.isUnderway == true, voice = isStill ? 0 : phone.level
         EllipticalGradient(colors: [.coral.opacity(isOn ? 0.55 : 0.22), .clear], center: .bottom, startRadiusFraction: 0, endRadiusFraction: 0.9)
             .frame(height: 420)
             .scaleEffect(y: 1 + voice * 0.5, anchor: .bottom)

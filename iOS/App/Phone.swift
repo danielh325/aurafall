@@ -40,6 +40,8 @@ nonisolated enum Watched {
     private var lastInteraction = uptime()
     private(set) var alerts: [CompletionAlert] = saved("alerts") ?? [] { didSet { save(alerts, as: "alerts") } }
     private(set) var tally: Tally = saved("tally") ?? Tally() { didSet { save(tally, as: "tally") } }
+    /// Not nil while the page that teaches the Mac the voice is open. Then nothing else uses the microphone or talks.
+    private(set) var training: Training?
     private var notifying: Task<Void, Never>?
     private(set) var acceptedCount = 0
 
@@ -184,6 +186,8 @@ nonisolated enum Watched {
 
     private func leave() {
         endHandsFree()
+        endTraining()
+        UserDefaults.standard.removeObject(forKey: "trained")   // the next Mac doesn't know the voice
         notifying?.cancel()
         notifying = nil
         alerts = []
@@ -292,21 +296,48 @@ nonisolated enum Watched {
 
     // MARK: Talking
 
+    /// False without the microphone. Once the user has answered whether it's allowed, `retry` runs.
+    private func mayRecord(else retry: @escaping () -> Void) -> Bool {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted: return true
+        case .denied: ui.notice = Notice(text: String(localized: "To talk to your Mac, allow the microphone in Settings."), needsSettings: true)
+        default:
+            Task {
+                await AVAudioApplication.requestRecordPermission()
+                retry()
+            }
+        }
+        return false
+    }
+
+    /// Not while the Mac may still ask something: the page would hide a question that goes ahead without a no.
+    var canTrain: Bool { training == nil && !ui.isSending && !ui.isWaiting && ui.state?.confirm == nil && (ui.handsFree || !ui.isBusy) }
+
+    /// Opens the page that teaches the Mac the voice.
+    func train() {
+        guard let mac, canTrain, mayRecord(else: train) else { return }
+        endHandsFree()
+        hush()
+        training = Training(mac, trained: saved("trained"), keep: { save($0, as: "trained") }, owner: askForOwner) { [self] in
+            await talking?.value
+            await speaking?.value
+            (sound.isFinished, sound.isHeld) = (false, false)
+            defer { level = 0 }
+            return try await sound.record(withNotes: false, live: nil) { level = min($0 / 4_000, 1) }
+        }
+    }
+
+    func endTraining() {
+        training?.stop()
+        training = nil
+    }
+
     /// Starts listening, and ends early if it already does.
     func press() {
         if ui.handsFree { endHandsFree(); return }
         if ui.isListening { return sound.isFinished = true }
-        guard let mac, uptime() - talkingEnded >= Self.samePress else { return }   // meant to end the recording that just ended
-        switch AVAudioApplication.shared.recordPermission {
-        case .granted: break
-        case .denied: return ui.notice = Notice(text: String(localized: "To talk to your Mac, allow the microphone in Settings."), needsSettings: true)
-        default:
-            Task {
-                await AVAudioApplication.requestRecordPermission()
-                press()
-            }
-            return
-        }
+        guard let mac, training == nil, uptime() - talkingEnded >= Self.samePress else { return }   // meant to end the recording that just ended
+        guard mayRecord(else: press) else { return }
         hush()
         let isLookedAt = UIApplication.shared.applicationState == .active
         let confirm = ui.state?.confirm   // what a yes is about, even if the Mac has moved on by the end of it
@@ -535,6 +566,7 @@ nonisolated enum Watched {
 
     private func loseSound() {
         endHandsFree()
+        training?.interrupt()
         if ui.isListening {
             talking?.cancel()
             ui.notice = Notice(text: String(localized: "Something else is using the sound right now."))
@@ -543,6 +575,7 @@ nonisolated enum Watched {
     }
 
     private func speak(_ line: Line, _ manner: Sound.Manner) {
+        if training != nil { return }   // the Mac would learn that voice; the line can still be read
         if ui.handsFree { talking?.cancel() }
         lines += 1
         speaking = Task { [previous = speaking] in
@@ -598,7 +631,7 @@ nonisolated enum Watched {
 
 extension Phone {
     func startHandsFree() {
-        guard listeningLoop == nil, !ui.isBusy, let mac else { return }
+        guard listeningLoop == nil, training == nil, !ui.isBusy, let mac else { return }
         listeningLoop = Task {
             guard await AVAudioApplication.requestRecordPermission(), await WakePhrase.authorize() else {
                 if !Task.isCancelled { unavailable() }
