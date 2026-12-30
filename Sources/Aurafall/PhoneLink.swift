@@ -180,6 +180,7 @@ final class PhoneLink: ObservableObject {
         audio.discard(id)
         phones.remove(id)
         followers.remove(id)
+        alertClients.remove(id)
         if agentAlerts.removeValue(forKey: id) != nil { agentAlertsChanged() }
         server.drop(id)
         ScreenWatch.shared.end(id)
@@ -281,7 +282,9 @@ final class PhoneLink: ObservableObject {
             let named = isAuto(r) ? nil : language(of: r)
             return audio.append(r, from: phone.id, language: named) { [self] in try await transcribe($0, in: named) }
         case "/v1/wake": return await wake(r)
-        case "/v1/events": await follow(on: connection, phone.id); return nil
+        case "/v1/events":
+            if r.headers["x-agent-alerts"] == "1" { alertClients.insert(phone.id) } else { alertClients.remove(phone.id) }
+            await follow(on: connection, phone.id); return nil
         case "/v1/state":
             if phone.id == origin { unseen = nil }
             return .json(numbered(state(for: phone.id)))
@@ -590,6 +593,7 @@ final class PhoneLink: ObservableObject {
 
     /// Phones whose app plays a reply as it is made. For any other, `reply` and `speech` only change together, once all is known.
     private var followers: Set<UUID> = []
+    private var alertClients: Set<UUID> = []
 
     /// The first sentences of a reply that Claude is still writing. See `Speaker.begin`.
     func begin(_ text: String) -> Script? {
@@ -631,7 +635,7 @@ final class PhoneLink: ObservableObject {
     /// Alerts belong to the phone that started the job, independently of the current conversation.
     func enqueue(_ alert: AgentAlert, for phone: UUID) {
         guard let paired = phones.all.first(where: { $0.id == phone }) else { return }
-        guard paired.platform == "android" else { return tell(alert, to: phone) }   // shortcut: only that app shows them. Let phones say so themselves once another one does.
+        guard paired.platform == "android" || alertClients.contains(phone) else { return tell(alert, to: phone) }
         agentAlerts[phone] = Array(((agentAlerts[phone] ?? []) + [alert]).suffix(24))
         agentAlertsChanged()
     }

@@ -21,7 +21,7 @@ struct Root: View {
     @State private var isConnecting = false
     @State private var problem: String?
 
-    static let disclosure: LocalizedStringResource = "Jarvis sends your device name, voice and typed requests to your Mac over Tailscale. Aurafall may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing."
+    static let disclosure: LocalizedStringResource = "Jarvis sends your device name, voice and typed requests to your Mac over an encrypted connection. Direct pairing uses iroh. Relays can see network addresses, timing and data volume. Aurafall may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing."
 
     var body: some View {
         Group {
@@ -40,7 +40,7 @@ struct Root: View {
         .sensoryFeedback(.success, trigger: phone.ui.macName) { old, new in old == nil && new != nil }
         .onOpenURL { url in
             link = PairingLink(in: url.absoluteString)
-            if PairingLink.isForAndroid(url.absoluteString) { problem = String(localized: PairingLink.forAndroid) }
+            if link == nil { problem = String(localized: "This isn’t a code from Aurafall.") }
         }
         // Any web page can open a link, so connecting takes a yes.
         .alert("Connect to Your Mac?", isPresented: .init { link != nil } set: { if !$0 { link = nil } }, presenting: link) { link in

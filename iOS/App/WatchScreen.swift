@@ -80,6 +80,9 @@ struct WatchScreen: View {
         if isOver || scenePhase == .background { return picture = nil }
         await phone.watch { seen in
             switch seen {
+            case .video(let frame):
+                picture = frame
+                trouble = nil
             case .picture(let file):
                 picture = UIImage(data: file) ?? picture
                 trouble = nil

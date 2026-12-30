@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What a new phone needs: Tailscale, and the code from the Mac.
+/// Accept either kind of code from the Mac.
 struct PairScreen: View {
     var isConnecting: Bool
     var problem: String?
@@ -12,7 +12,6 @@ struct PairScreen: View {
     @State private var isScanning = false
     @State private var showsHelp = false
     @State private var isWrongLink = false
-    @State private var isForAndroid = false
 
     var body: some View {
         NavigationStack {
@@ -28,7 +27,6 @@ struct PairScreen: View {
                             .background(.fill.tertiary, in: .rect(cornerRadius: 24))
                     }
                     VStack(alignment: .leading, spacing: 24) {
-                        Step("network", "Turn On Tailscale", "Use the same account on this iPhone and on your Mac. [Get Tailscale](https://apps.apple.com/app/tailscale/id1470499037)")
                         Step("macbook", "Show a Code on Your Mac", "In Aurafall, open Settings › Phone, switch it on and click “Show a code”.")
                         Step("qrcode.viewfinder", "Scan It Here", "The code works once, for 5 minutes.")
                     }
@@ -48,8 +46,7 @@ struct PairScreen: View {
             if let scanned { ask(scanned) }
             scanned = nil
         }) { ScanScreen { if scanned == nil { scanned = $0 } } }
-        .alert("This Isn’t a Link from Aurafall", isPresented: $isWrongLink) {} message: { Text("The right one ends in #pair= and a code.") }
-        .alert("Couldn’t Connect", isPresented: $isForAndroid) {} message: { Text(PairingLink.forAndroid) }
+        .alert("This Isn’t a Link from Aurafall", isPresented: $isWrongLink) {} message: { Text("This isn’t a code from Aurafall.") }
     }
 
     private var buttons: some View {
@@ -62,7 +59,7 @@ struct PairScreen: View {
             PasteButton(payloadType: String.self) { texts in
                 Task { @MainActor in
                     if let link = texts.lazy.compactMap({ PairingLink(in: $0) }).first { return ask(link) }
-                    if texts.contains(where: PairingLink.isForAndroid) { isForAndroid = true } else { isWrongLink = true }
+                    isWrongLink = true
                 }
             }
             .buttonBorderShape(.capsule)

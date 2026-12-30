@@ -1,7 +1,7 @@
 # Jarvis for iPhone
 
 The iPhone version of [Jarvis for Android](../Android/Jarvis/README.md): hold a button, say what your Mac should do, and hear what happened. It works in the app, from Control Center, the Lock Screen, the Action button and Siri, also while the iPhone is locked.
-You need iOS 26 or newer, and [Tailscale](https://tailscale.com) on the iPhone and the Mac.
+You need iOS 26 or newer. Direct pairing uses iroh. Tailscale remains available for older Macs.
 
 ## Put it on your iPhone
 
@@ -21,7 +21,7 @@ It isn't in the App Store, so Xcode on your Mac installs it. A free Apple Accoun
 
 ## Connect it
 
-On the Mac, open **Aurafall › Settings › Phone**, switch it on and click **Show a code**. On the iPhone, tap **Scan Code**. The code works once, for 5 minutes.
+On the Mac, open **Aurafall › Settings › Phone**, switch it on and click **Show a code**. Choose **Phone app** with **Connect without Tailscale** enabled (older Macs call this **Android**). On the iPhone, tap **Scan Code** and confirm the connection. To use Tailscale, choose the browser code and sign in to Tailscale on both devices. The code works once, for 5 minutes.
 
 A page can also open the app with `jarvis://pair?host=<mac>.<tailnet>.ts.net&code=<code>` (or `aurafall://`). The app then asks before it connects.
 
@@ -31,7 +31,11 @@ A page can also open the app with `jarvis://pair?host=<mac>.<tailnet>.ts.net&cod
 - **Headphones:** iOS doesn't let an app start recording with their button, unlike Android. The Action button is the closest thing.
 - **Waiting for the reply:** iOS can suspend the app between recording and playback. Reopen it for delayed replies.
 - **Typed requests:** the reply is read out only if the iPhone isn't on silent. Lock the iPhone and it waits in the app instead.
-- **Chinese:** choose the language you speak in the **More** menu, and switch on **Understand Chinese** on the Mac.
+- **English and Mandarin** are detected automatically on compatible Macs. Enable **Understand Chinese** on the Mac. Choose a fixed language in **More** if needed.
+- **Hands-free** uses on-device English speech recognition. Tap the waveform and allow access, then say “Hi Jarvis” or “Hey Jarvis”. Anyone nearby can wake it. Say “Bye Jarvis” to return to standby, or tap the waveform to stop the microphone. Two quiet minutes while idle also return it to standby. Bring the app to the foreground to approve. Restart hands-free after a call.
+- **Live voice** sends fragments while you speak. The Mac can prepare a transcript during a pause. A 600 ms pause sends the request unless you hold the button. If streaming fails, the same request can be sent as a complete recording.
+- **Screen viewing** uses HEVC video on direct connections and individual pictures on older connections. Close private windows before watching.
+- **Completion alerts** appear in the conversation. Use **More › Enable Completion Alerts** for a generic notification while the app is running in the background. If iOS suspends Jarvis, reopen it to receive queued alerts.
 
 ## Work on it
 

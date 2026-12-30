@@ -124,3 +124,80 @@ struct MacTests {
         #expect(Set(server.requests.prefix(4).map(\.connection)).count == 1)
     }
 }
+
+extension MacTests {
+    @Test func streamedAudioFallsBackWithoutChangingIdentityOrApprovalContext() async throws {
+        let server = try await Server { request, number in
+            if request.path == "/v1/audio" { return .reply(200) }
+            if number == 2 { return .reply(409, #"{"error":"Send the complete recording."}"#) }
+            return .reply(200, #"{"status":"locked"}"#)
+        }
+        let mac = Mac(server.address)
+        var request = Request(spoken: [1, 2, 3, 4], lang: .auto)
+        request.handsFree = true
+        request.locked = true
+        request.uploaded = 4
+        try await mac.audio(Data([1,0,2,0]), id: request.id, lang: .auto, offset: 0, preview: true)
+        #expect(try await mac.say(request, within: 10).status == "locked")
+        let sent = server.requests
+        #expect(sent.map(\.path) == ["/v1/audio", "/v1/say", "/v1/say"])
+        #expect(sent.allSatisfy { $0.headers["x-request-id"] == request.id && $0.headers["x-language"] == "auto" })
+        #expect(sent.first?.headers["x-preview"] == "1")
+        #expect(sent.map { $0.headers["x-offset"] } == ["0", "4", nil])
+        #expect(sent.map { $0.headers["content-length"] } == ["4", "4", "52"])
+        #expect(sent.dropFirst().allSatisfy { $0.headers["x-locked"] == "1" && $0.headers["x-by-itself"] == "1" })
+    }
+
+    @Test func playsSpeechPartsAndReturnsUnreadText() async throws {
+        let server = try await Server { _, _ in .reply(200, "\u{1}\0\0\0\u{2}ab\0\0\0\0\u{4}rest") }
+        var audio = Data()
+        let rest = try await Mac(server.address).speechParts("id", from: 2) { audio += $0 }
+        #expect(rest == "rest" && audio == Data("ab".utf8))
+        #expect(server.requests.first?.headers["x-from"] == "2")
+    }
+
+    @Test func coordinatesGreetingsAndAcknowledgesAlerts() async throws {
+        let server = try await Server { _, _ in .reply(200, #"{"status":"mac"}"#) }
+        let mac = Mac(server.address)
+        #expect(try await mac.called())
+        try await mac.acknowledge(UUID())
+        #expect(server.requests.map(\.path) == ["/v1/called", "/v1/agent-alert/ack"])
+    }
+
+    @Test func onlyAGreetingAtTheStartWakesJarvis() {
+        #expect(Greeting("Hi Jarvis") == .hello)
+        #expect(Greeting("Hey Jarvis, open Mail") == .continuation)
+        #expect(Greeting("Bye Jarvis") == .bye)
+        #expect(Greeting("tell him hi Jarvis") == .other)
+        #expect(Greeting("buy Jarvis a gift") == .other)
+    }
+}
+
+#if os(macOS)
+import IrohLib
+
+extension MacTests {
+    @Test(.timeLimit(.minutes(1))) func directStreamUsesTheTicketAndReadsSplitReplies() async throws {
+        let alpn = Data("aurafall-phone/1".utf8)
+        let server = try await Endpoint.bind(options: EndpointOptions(preset: presetMinimal(), alpns: [alpn], relayMode: .disabled()))
+        defer { Task { try? await server.close() } }
+        let ticket = try EndpointTicket.fromAddr(addr: server.addr()).description
+        let key = Direct.newKey()
+        let route = Direct(ticket: ticket, key: key, local: true)
+        defer { route.close() }
+        let client = Task {
+            try await route.send(URLRequest(url: URL(string: "https://direct.invalid/v1/state")!))
+        }
+        let incoming = try #require(await server.acceptNext())
+        let connection = try await incoming.accept().connect()
+        let stream = try await connection.acceptBi()
+        let request = try await stream.recv().read(sizeLimit: 4096)
+        #expect(request.starts(with: "GET /v1/state HTTP/1.1".utf8))
+        try await stream.send().writeAll(buf: Data("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: a\r\n".utf8))
+        try await stream.send().writeAll(buf: Data("\r\nhello".utf8))
+        try await stream.send().finish()
+        let reply = try await client.value
+        #expect(reply.tag == "a" && reply.file == Data("hello".utf8))
+    }
+}
+#endif
