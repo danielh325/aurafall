@@ -439,7 +439,7 @@ enum Tools {
     }
 
     /// These return what Claude asked for as text, so a picture on top would only cost time and tokens.
-    private static let readingTools: Set<String> = ["browser_read", "browser_tabs", "list_apps", "list_windows", "ui_tree"]
+    private static let readingTools: Set<String> = ["browser_form", "browser_read", "browser_tabs", "list_apps", "list_windows", "ui_tree"]
 
     /// Without this Claude, having left `say` empty once, leaves it empty on the last steps too, and needs another call just for the reply.
     private static let goOn = "\nIf your next steps finish the request, give your reply along with them as say."
@@ -458,6 +458,14 @@ enum Tools {
         if run.isDoubtful { return try await screenshotResult("\(log)\nThe user hasn't been told anything yet.") }
         let told = Agent.shared.tell(a["say"], steps: a["again"] as? Bool == true ? steps : nil), next = told.isEmpty && !Agent.shared.isChecking ? goOn : told
         let look = a["look"] as? Bool ?? !readingTools.contains(steps.last?["tool"] as? String ?? "")
+        // A verified field edit already read the value back. Preserve explicit checks and
+        // every mixed batch (including a button click, navigation or approved send).
+        if a["look"] == nil, !told.isEmpty, steps.allSatisfy({ step in
+            let tool = step["tool"] as? String
+            return tool == "ui_set_value" || (tool == "browser_fill" && (step["args"] as? [String: Any])?["save"] as? Bool != true)
+        }), let finished = Agent.shared.finish() {
+            return ToolResult(text: log + finished)
+        }
         if !look { return ToolResult(text: log + (Agent.shared.finish() ?? "\n(No screenshot, as requested.)" + next)) }
         let speed = AppSettings.shared.actionSpeed
         if !run.lastStepSettled || speed != .fast {
@@ -559,7 +567,7 @@ enum Tools {
         didSet { if lastImageHash == nil { AXTree.forgetListing() } }
     }
 
-    static func screenshotResult(_ prefix: String, skipIfUnchanged: Bool = false) async throws -> ToolResult {
+    static func screenshotResult(_ prefix: String, skipIfUnchanged: Bool = false, request: String = "") async throws -> ToolResult {
         PressWhenShown.looked()
         if let standIn {
             let look = await standIn("screenshot", [:])
@@ -576,6 +584,13 @@ enum Tools {
         // Read while Claude thinks, so what comes up later can be told from what was there.
         let isListed = found.map { !$0.isLate && $0.all.count >= PressWhenShown.fewThings } ?? false
         PressWhenShown.seenWords = isListed ? nil : Task { try? await PressWhenShown.Window.front().words() }
+        // The same AX pass already runs for screenshots. Only omit pixels if it answered the request.
+        if !request.isEmpty, !shot.hidPasswords, let found, !found.truncated,
+           TaskContext.controlsSuffice(request, found.items.map(\.info)),
+           let list = AXTree.screenshotText(found, mapping: shot.mapping, reuse: false, sameImage: false) {
+            lastImageHash = nil   // a later visual request must receive the pixels even if unchanged
+            return ToolResult(text: "Use these controls by index. Take a screenshot if visual information is needed.\n" + list)
+        }
         let size = shot.mapping.imageSize
         var hasher = Hasher()
         hasher.combine(shot.jpeg)

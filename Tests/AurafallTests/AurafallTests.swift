@@ -766,6 +766,16 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         Tools.standIn = { name, args in name == "screenshot" ? ToolResult(text: "Screen pixels unchanged.") : await mac.run(name, args) }
         let missed = await finish("do_steps", ["steps": write, "say": "I wrote it."])
         #expect(!agent.isFinished && missed.text.contains("Look at the result"))
+        Tools.standIn = { name, _ in
+            ToolResult(text: name == "screenshot" ? "Screen pixels unchanged." : "Verified.")
+        }
+        let edit = ["ui_set_value": ["index": 1, "text": "hi"] as [String: Any]]
+        _ = await finish("do_steps", ["steps": [edit], "say": "Filled."])
+        #expect(agent.isFinished)
+        _ = await finish("do_steps", ["steps": [edit], "say": "Filled.", "look": true])
+        #expect(!agent.isFinished)
+        _ = await finish("do_steps", ["steps": [edit, ["ui_press": ["index": 2]]], "say": "Done."])
+        #expect(!agent.isFinished)
     }
 
     /// Return sends in a chat, so a message with several lines must not go out in pieces.
@@ -793,6 +803,12 @@ func e2eEarlyStartWaitsForTheUser() async throws {
             await Tools.call("do_steps", extra.merging(["steps": tools.map { ["tool": $0] }]) { $1 }).imageBase64 != nil
         }
         #expect(await !pictures([:], "browser_reload", "browser_read"))
+        Tools.standIn = { name, args in
+            if name == "browser_form" { return ToolResult(text: "Ordered fields") }
+            return await mac.run(name, args)
+        }
+        #expect(await !pictures([:], "browser_reload", "browser_form"))
+        #expect(await pictures(["look": true], "browser_form"))
         #expect(await pictures([:], "browser_read", "browser_reload"))
         #expect(await pictures(["look": true], "browser_read"))
     }
