@@ -35,8 +35,9 @@ class ControlsTest {
         {"type":"toggle","key":"listenForName","title":"Name","value":false,"enabled":true,"owner":"on"},
         {"type":"choice","key":"awakeMinutes","title":"For","value":60,"enabled":true,"owner":"always","options":[{"value":60,"title":"1 hour"},{"value":0,"title":"No limit"}]},
         {"type":"hologram","key":"new","title":"From the future"},
-        {"type":"item","title":"27 · Tests","detail":"Right away","actions":[{"do":"awake.stop","title":"Stop","ask":"Sure?","danger":true}]}
-        ]}]}],"forms":{}}"""
+        {"type":"item","title":"27 · Tests","detail":"Right away","actions":[{"do":"shortcut.edit","on":"a","title":"Edit","form":"shortcut","was":"w1","values":{"number":27,"kind":"now","place":"app","every":null}},{"do":"shortcut.delete","on":"a","title":"Delete","ask":"Sure?","danger":true}]}
+        ]}]}],"forms":{"shortcut":{"title":"Shortcut","save":"Save","fields":[{"key":"number","type":"number","title":"Number","limit":2},{"key":"kind","type":"choice","title":"When","options":[{"value":"now","title":"Now"},{"value":"condition","title":"If"}]},
+        {"key":"placeText","type":"text","title":"App","when":{"kind":["condition"],"place":["app"]}},{"key":"message","type":"lines","title":"Words","when":{"sends":[true]}}]}}}"""
 
     private fun serve(answer: (HttpExchange, JSONObject) -> String?) {
         server.createContext("/") { c ->
@@ -67,9 +68,17 @@ class ControlsTest {
         assertEquals(1.3, rows[0].snapped(1.2999999523), 0.0)
         assertEquals(2.0, rows[0].snapped(2.4), 0.0)
         assertTrue(rows[2].needsOwner(true) && !rows[2].needsOwner(false) && rows[3].needsOwner(0) && !rows[1].needsOwner(true))
-        assertEquals(listOf("awake.stop", "Sure?"), rows[4].deeds[0].run { listOf(what, ask) })
+        assertEquals(setOf("number", "kind", "place"), rows[4].deeds[0].values.keys)
         assertTrue(same(60, 60.0) && !same(1, true) && !same("1", 1))
-        for (broken in listOf("{}", """{"seq":1,"tag":"x","pages":[{}]}""")) assertThrows(JSONException::class.java) { MacSettings.parse(JSONObject(broken)) }
+        for (broken in listOf("{}", """{"seq":1,"tag":"x","pages":[{}],"forms":{}}""")) assertThrows(JSONException::class.java) { MacSettings.parse(JSONObject(broken)) }
+    }
+
+    @Test fun `a form only asks for what belongs together`() {
+        val form = MacSettings.parse(JSONObject(page(1))).forms.getValue("shortcut")
+        fun shown(vararg values: Pair<String, Any>) = form.fields.filter { it.isShown(values.toMap()) }.map { it.key }
+        assertEquals(listOf("number", "kind"), shown("kind" to "now", "place" to "app"))
+        assertEquals(listOf("number", "kind", "placeText"), shown("kind" to "condition", "place" to "app"))
+        assertEquals(listOf("number", "kind", "message"), shown("kind" to "condition", "place" to "usage", "sends" to true))
     }
 
     @Test fun `a change shows at once and stays only if the Mac made it`() = runBlocking {
@@ -132,29 +141,34 @@ class ControlsTest {
         assertEquals(2, changes.size)
     }
 
-    @Test fun `the Mac may ask back, and a lost answer changes nothing twice`() = runBlocking {
+    @Test fun `a form stays open until the Mac has taken it, and a lost answer changes nothing twice`() = runBlocking {
         var tries = 0
         serve { c, body ->
             if (c.requestURI.path == "/v1/settings") return@serve if (c.requestHeaders.getFirst("If-None-Match") == null) page(1) else { Thread.sleep(300); null }
             when {
+                body.getJSONObject("values").getInt("number") == 7 -> """{"status":"refused","message":"From 10 to 99","page":${page(2)}}"""
                 !body.optBoolean("sure") -> """{"status":"ask","message":"Anyway?","page":${page(3)}}"""
                 ++tries == 1 -> "not json"
-                else -> """{"status":"ok","message":"Stopped.","page":${page(4)}}"""
+                else -> """{"status":"ok","message":"Saved.","page":${page(4)}}"""
             }
         }
         following {
             val deed = controls.ui.value.settings!!.pages[0].sections[0].rows.last().deeds[0]
-            controls.act(deed)
+            controls.open(deed)
+            controls.fill("number", 7)
+            controls.save()
+            assertEquals("From 10 to 99", controls.ui.value.draft?.problem)
+            controls.fill("number", 31)
+            assertNull(controls.ui.value.draft?.problem)
+            controls.save()
             assertEquals("Anyway?", controls.ui.value.question?.first)
-            controls.answer(false)
-            assertEquals(1, changes.size)
-            controls.act(deed)
             controls.answer(true)
-            assertTrue(controls.ui.value.run { question == null && message == "Stopped." && !isBusy })
+            assertTrue(controls.ui.value.run { draft == null && question == null && message == "Saved." && !isBusy })
         }
         val last = changes.takeLast(2)
         assertEquals(last[0].third, last[1].third)
         assertFalse(changes[0].third == last[0].third)
+        assertEquals("w1", last[1].second.getString("was"))
     }
 
     @Test fun `an older Mac has no settings to show, and without a Mac nothing can be changed`() = runBlocking {

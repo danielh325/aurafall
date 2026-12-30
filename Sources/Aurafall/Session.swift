@@ -186,6 +186,7 @@ final class Session: ObservableObject {
         currentRequest = text
         if Agent.shared.opened.isEmpty { preference = nil }   // else it is about what was opened while they were still talking
         if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
+        else if Self.isComplaint(text), let last = SavedRoutines.shared.lastLearned, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
         Performance.trace.emitEvent("Route")
         if isFree, let number = TaskShortcut.number(in: text) {   // a shortcut's number, said or typed alone
@@ -279,7 +280,7 @@ final class Session: ObservableObject {
 
     /// Gives Claude a head start on what the user has probably finished saying.
     func startEarly(_ text: String, note: String? = nil) {
-        guard isFree, !isInstant(text) else { return }
+        guard isFree, !isInstant(text), Routine.replay(text) == nil || ReactionLog.shared.knowsBetter(text) else { return }   // no need for the AI
         if isPhoneWork { headStartJoined = Date() + Self.longestRequest }
         Agent.shared.startEarly(text, note: note)
     }
@@ -292,7 +293,7 @@ final class Session: ObservableObject {
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || (isFree && TaskShortcut.number(in: text) != nil) || quickRoutes(text) != nil || (isFree && Routine.replay(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || (isFree && TaskShortcut.number(in: text) != nil) || quickRoutes(text) != nil || (isFree && Routine.replay(text)?.isWhole(text) == true && !ReactionLog.shared.knowsBetter(text)) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -306,18 +307,23 @@ final class Session: ObservableObject {
         agent.openFirst(of: routine.source)
         let turn = agent.turn
         Task {
-            let steps = StepRun()
+            let steps = RoutineRun()
             await Tools.$turn.withValue(turn) {
-                steps.add(routine.steps(besides: QuickRoute.openings(in: routine.source, appNamed: AppControl.installedName)))
-                await steps.finish()
+                await steps.run(routine.steps(besides: QuickRoute.openings(in: routine.source, appNamed: AppControl.installedName)), for: routine.source)
             }
             guard turn == agent.turn else { return }   // stopped meanwhile
             if steps.interrupted { phase = .idle; return }
+            if steps.declined {
+                finish(text, "Okay, I didn't do it.")
+                phase = .idle
+                return
+            }
             if steps.failed {
                 agent.note("ran the usual steps for the next request, but one failed:\n\(steps.log.joined(separator: "\n"))")
                 phase = .thinking
                 agent.send(text)
-                Routine.forget(text)   // after that, as it knows what the user means by these words
+                if steps.hasBegun { RoutineTrace.spoil() }   // the AI only does the rest, and that alone is no routine
+                SavedRoutines.shared.failed(text)   // after that, as it knows what the user means by these words
                 return
             }
             lastRoutine = (text, Date())

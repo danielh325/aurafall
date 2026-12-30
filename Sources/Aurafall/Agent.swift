@@ -215,6 +215,7 @@ final class Agent {
         let look = !turnActive
         joinedTurn = turnActive
         turnActive = true
+        if joinedTurn { RoutineTrace.spoil() } else { RoutineTrace.begin() }
         if warming {   // the user is quicker than the warm-up
             warming = false
             if hasBegun { stopReply() }   // cancelled before that, Claude would forget the conversation so far too
@@ -306,6 +307,7 @@ final class Agent {
     /// Things Claude may do during that check without it meaning that something went wrong.
     private static let checks: Set<String> = ["remember", "screenshot", "wait", "ui_tree", "browser_read", "browser_tabs", "list_windows"]
     private var request = "", callsInTurn = 0
+    var currentRequest: String { request }
     /// Claude has begun to do something for the current request, and not only looked.
     private(set) var hasActed = false
     private var routine: Routine?
@@ -999,7 +1001,12 @@ final class Agent {
                     defer { waiting(callsInTurn != 1 ? .unusable("It took more than one go, and only steps done in one go can be saved.") : routine.map { .steps($0, front: requestFront) } ?? .unusable("The AI expects to need other steps next time.")) }
                     return recycleIfLarge()
                 }
-                if callsInTurn == 1, let routine { Routine.learn(routine, front: requestFront) }
+                // All that was done, over several goes and with names for places, or else the one list as it was written.
+                if let routine {
+                    let whole = RoutineTrace.whole(for: routine.request).map { Routine(request: routine.request, steps: $0, say: routine.say, source: routine.source) }
+                    if whole.map({ Routine.learn($0, front: requestFront) }) != true, callsInTurn == 1 { Routine.learn(routine, front: requestFront) }
+                }
+                RoutineTrace.spoil()
                 recycleIfLarge()
                 return
             }

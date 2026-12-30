@@ -655,7 +655,7 @@ final class PhoneLink: ObservableObject {
         answers = answers.filter { Date().timeIntervalSince($0.value.at) < Self.answersKept }
         if let known = answers[key] { return await known.work.value }
         let language = language(of: r), isLocked = r.headers["x-phone-locked"] != nil || r.headers["x-locked"] != nil
-        let work = Task { PhoneAnswer.json(await PhoneControls.shared.change(body, in: language, isPhoneLocked: isLocked)) }
+        let work = Task { PhoneAnswer.json(await PhoneControls.shared.change(body, in: language, from: phone, isPhoneLocked: isLocked)) }
         answers[key] = (Date(), work)
         return await work.value
     }

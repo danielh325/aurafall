@@ -54,11 +54,13 @@ final class TaskScheduler: ObservableObject {
     }
     var hands = Hands()
     /// `site`: the website in front in a browser, and `header`: what stands over the chat there, as its title rarely names the chat.
-    struct Typed { var text: String, app: String, title: String, isNewChat = false, site: String? = nil, header: [String] = [] }
+    struct Typed { var text: String, app: String, title: String, isNewChat = false, site: String? = nil, header: [String] = [], page: String? = nil }
 
     private let defaults: UserDefaults
     private var loop: Task<Void, Never>?
     private var acting: (id: Int, messageSent: Bool, mayPressReturn: Bool)?
+    /// Where the agreed message was typed, if that was the right chat on a website.
+    private var foundPage: String?
     private var met: [Int: Date] = [:]
     /// When the user didn't agree to a task.
     private var declined: [Date] = []
@@ -302,13 +304,14 @@ final class TaskScheduler: ObservableObject {
 
     private func act(on id: Int) {
         guard acting == nil, let task = tasks.first(where: { $0.id == id }) else { return }
-        acting = (id, false, false)
+        (acting, foundPage) = ((id, false, false), nil)
         met[id] = nil
         change(id) { ($0.state, $0.problem, $0.ended) = (.acting, nil, nil) }
         run()   // it may have been over already, with nothing else waiting
         Task {
-            let before = hands.agents(), (outcome, reply) = await perform(task), isUntold = reply == Self.tookTooLong(task)
+            let before = hands.agents(), (outcome, reply) = await performQuickly(task), isUntold = reply == Self.tookTooLong(task)
             acting = nil
+            if outcome == .done, let shortcut = task.shortcut, let foundPage { TaskShortcuts.shared.learn(foundPage, for: shortcut) }
             guard state(of: id) == .acting else { return }   // cancelled
             if let phone = task.phone, let reply, outcome != .stopped, !isUntold, !PhoneLink.shared.isListening(phone) { PhoneLink.shared.enqueue(AgentAlert(text: reply, language: task.language), for: phone) }
             guard outcome == .done else { return finish(id, outcome, reply, tell: isUntold) }
@@ -320,6 +323,25 @@ final class TaskScheduler: ObservableObject {
         }
     }
     private func state(of id: Int) -> ScheduledTask.State? { tasks.first { $0.id == id }?.state }
+
+    /// Straight to the chat if it can, and with Claude otherwise.
+    private func performQuickly(_ task: ScheduledTask) async -> (ScheduledTask.State, String?) {
+        guard let message = task.message, let page = task.page, DirectMessage.fits(task) else { return await perform(task) }
+        let zh = task.language.isChinese, session = Session.shared, phone = task.phone.flatMap { PhoneLink.shared.phones.contains($0) ? $0 : nil }
+        session.beginDirectly(zh ? "正在发送" : "Sending", for: phone)
+        let start = Date(), hands = directHands ?? DirectMessage.real(stops: session.stops), outcome = await DirectMessage.send(message, to: page, with: hands) { [self] in await mismatch(in: nil) }
+        DirectMessage.log.notice("\(String(describing: outcome), privacy: .public) after \(Date().timeIntervalSince(start), format: .fixed(precision: 1)) s")
+        switch outcome {
+        case .leaveToClaude: return await perform(task)
+        case .stopped: return (.stopped, zh ? "已停止。" : "You stopped it.")
+        case .sent, .unsure:
+            let text = outcome == .sent ? (zh ? "已发送。" : "Sent.") : (zh ? "\(Self.notDone.zh)我按了发送，但看不出是否成功，请看一下。" : "\(Self.notDone.en) I pressed send but couldn't see it go, so please check the chat.")
+            session.finish(task.action, text)
+            session.phase = .idle
+            return (outcome == .sent ? .done : .failed, text)
+        }
+    }
+    var directHands: DirectMessage.Hands?   // tests play the browser
 
     /// Does the work and says how it went. Tests replace it.
     var perform: (ScheduledTask) async -> (ScheduledTask.State, String?) = { await TaskScheduler.perform($0) }
@@ -382,6 +404,7 @@ final class TaskScheduler: ObservableObject {
         if !isThere { return message.isForNewChat ? "the open chat isn't an empty one. Open a new chat first" : "the open chat isn't “\(message.chat)”. Open that one first" }
         guard state(of: acting.id) == .acting else { return "the task is over" }   // cancelled
         self.acting = (acting.id, true, true)
+        if isSite { foundPage = typed.page }
         return ""
     }
     /// Asked when the title only has the name in it: people say "Sam" where the app says "Sam Lee", but "Sales report" isn't "Sales".
@@ -505,7 +528,8 @@ final class TaskScheduler: ObservableObject {
         let last = Tools.lastTyped.flatMap { !$0.isLeft && $0.app == app ? $0.text : nil }
         guard let text = ConditionCheck.field(of: front) ?? last else { return nil }
         return Typed(text: text, app: app, title: ConditionCheck.title(of: front), isNewChat: await ChatWatch.shared.isNewChat(in: front),
-                     site: Browser(rawValue: app) == nil ? nil : ConditionCheck.site(of: front), header: Browser(rawValue: app) == nil ? [] : ConditionCheck.header(of: front))
+                     site: Browser(rawValue: app) == nil ? nil : ConditionCheck.site(of: front), header: Browser(rawValue: app) == nil ? [] : ConditionCheck.header(of: front),
+                     page: Browser(rawValue: app) == nil ? nil : ConditionCheck.address(of: front).flatMap(DirectMessage.page))
     }
 
     // MARK: By voice and phone
