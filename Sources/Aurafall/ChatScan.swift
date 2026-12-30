@@ -116,7 +116,7 @@ final class ChatScan {
         guard ending.outcome != .unconfirmed else { return }   // the user asked for nothing here, and that it can't tell is no news
         told.append((chat.app, title, needsInput, source, now))
         guard needsInput || !chat.wasOnScreen else { return }
-        hands.announce(AgentAlert(agent: chat.agent, place: chat.place, title: chat.title, language: Language.of(chat.title), outcome: ending.outcome), listener())
+        hands.announce(AgentAlert(agent: chat.agent, place: chat.place, title: chat.title, language: Language.of(chat.title).isChinese ? .zh : .standard, outcome: ending.outcome), listener())
     }
 
     /// The phone if the user has left the Mac. If nobody has touched it for a while they may only be reading, so then only a phone in use counts.

@@ -37,7 +37,7 @@ class FloatingBar(private val context: Context, private val phone: Phone) {
         gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL   // so that it grows to both sides
         x = prefs.getInt("x", 0)
         y = prefs.getInt("y", dp(8))
-        title = context.getString(R.string.app_name)
+        title = context.words(R.string.app_name)
     }
     private val glass = GradientDrawable().apply { cornerRadius = dp(26).toFloat() }
     private val text = TextView(context).apply {
@@ -71,7 +71,7 @@ class FloatingBar(private val context: Context, private val phone: Phone) {
     fun show(ui: Ui?) {
         if (ui == null || !Settings.canDrawOverlays(context)) return hide()
         val isOn = ui.glows
-        val status = ui.status { context.getString(it, BuildConfig.NAME) }
+        val status = ui.status { context.words(it, BuildConfig.NAME) }
         val showsText = status.isNotEmpty()
         text.visibility = if (showsText) View.VISIBLE else View.GONE
         if (text.text != status) text.text = status
@@ -81,7 +81,7 @@ class FloatingBar(private val context: Context, private val phone: Phone) {
         val glow = if (ui.isListening) 2 + (ui.level / 1_000).coerceIn(0.0, 3.0).toInt() else 2
         glass.setStroke(dp(if (isOn) glow else 1), if (isOn) CORAL else 0x55FFFFFF)
         icon.imageTintList = ColorStateList.valueOf(if (isOn) CORAL else Color.LTGRAY)
-        bar.contentDescription = "$status. " + context.getString(if (ui.isActive) R.string.end_talk else R.string.begin_talk)
+        bar.contentDescription = "$status. " + context.words(if (ui.isActive) R.string.end_talk else R.string.begin_talk)
         if (!isShown) try {
             windows.addView(bar, place)
             isShown = true

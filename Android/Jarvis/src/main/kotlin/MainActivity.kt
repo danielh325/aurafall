@@ -1,6 +1,7 @@
 package local.aurafall.phone
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -27,7 +28,7 @@ class MainActivity : ComponentActivity() {
     /** Whatever the answer: without the microphone, typing still works. */
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (phone.visible && phone.ui.value.macName != null) {
-            if (wantsName) { if (phone.canRecord) { phone.listenForName(true); stay() } else phone.tell(getString(R.string.allow_microphone), aloud = false) }
+            if (wantsName) { if (phone.canRecord) { phone.listenForName(true); stay() } else phone.tell(words(R.string.allow_microphone), aloud = false) }
             else if (wantsHeadset && phone.canRecord) TalkService.start(this)
             else if (!phone.canRecord) phone.press()
         }
@@ -45,6 +46,8 @@ class MainActivity : ComponentActivity() {
         if (!phone.staysConnected && !listens || phone.pending != null || phone.ui.value.macName == null || phone.isKept && !listens) return
         try { TalkService.start(this, TalkService.STAY) } catch (e: IllegalStateException) { Log.w("Aurafall", "Can't stay connected", e) }
     }
+
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(AppLanguage.wrap(base))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

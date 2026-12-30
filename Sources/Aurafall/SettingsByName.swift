@@ -17,7 +17,7 @@ enum SettingsByName {
             "settings": ["type": "object", "description": "all that the request changes, as {<setting>: <new value>}. "
                 + "speechSpeed: how fast it talks, 0.5–2 (1 is normal); mouseSpeed: 0–1; for both \"+0.25\" or \"-0.25\" means that much more or less than now. barPosition: left, center or right. "
                 + "true or false: readRepliesAloud, sendVoiceWhenIPause, listeningSounds, sayHiBack, understandChinese. actionSpeed: Deliberate, Balanced or Fast. model: Default or Smartest. "
-                + "name: what it listens for. voice, mandarinVoice: a voice's name. shortcut: \(ShortcutPreset.allCases.map(\.rawValue).joined(separator: ", "))"] as [String: Any],
+                + "language: of its own texts and of replies when it can't tell, en, zh or \"\" for the Mac's. name: what it listens for. voice, mandarinVoice: a voice's name. shortcut: \(ShortcutPreset.allCases.map(\.rawValue).joined(separator: ", "))"] as [String: Any],
             "confirmations": ["type": "object", "description": "what the user wants to be asked about first, as {<kind>: <level>}, only for the kinds they name. "
                 + "Kinds: \(open.map { "\($0.rawValue) (\($0.detail))" }.joined(separator: "; ")). Levels: never (just do it), countdown (it goes ahead unless they say no), ask (wait for a yes)"] as [String: Any],
             "where": prop("string", "for confirmations: mac, away (on their phone or away) or both. Leave it out unless they say; then it is for where they are now"),
@@ -139,7 +139,7 @@ enum SettingsByName {
 
     private static let titles = ["shortcut": "快捷键", "model": "模型", "actionSpeed": "操作速度", "mouseSpeed": "鼠标速度", "sendVoiceWhenIPause": "停顿后自动发送", "listeningSounds": "聆听提示音",
                                  "name": "唤醒名字", "sayHiBack": "打招呼和道别", "readRepliesAloud": "朗读回复", "voice": "声音", "mandarinVoice": "普通话声音", "speechSpeed": "说话速度",
-                                 "understandChinese": "听懂中文", "barPosition": "悬浮条位置"]
+                                 "understandChinese": "听懂中文", "barPosition": "悬浮条位置", "language": "界面语言"]
     private static func kindTitle(_ key: String) -> String? {
         let parts = key.split(separator: ".").map(String.init)
         guard parts.count == 3, let what = ["sending": "发送", "closing": "关闭未保存的内容", "agents": "启动编程助手", "shortcuts": "开始快捷任务"][parts[1]] else { return nil }

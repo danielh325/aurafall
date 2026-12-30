@@ -706,7 +706,7 @@ final class Agent {
 
     private var launchedConfig = ""
     private var currentConfig: String {
-        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.providerRaw, AppSettings.shared.serviceAddress, AppSettings.shared.serviceModel, AppSettings.shared.openRouterModel, AppSettings.shared.customInstructions, AppSettings.shared.memory, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
+        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.providerRaw, AppSettings.shared.serviceAddress, AppSettings.shared.serviceModel, AppSettings.shared.openRouterModel, AppSettings.shared.customInstructions, AppSettings.shared.memory, AppSettings.shared.ownLanguage.rawValue, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
     }
 
     /// For what Claude writes down itself: it knows that already, so it needn't start again because of it.
@@ -733,6 +733,7 @@ final class Agent {
         do_steps returns a new frame. Batch only predictable steps. When they finish the task, give your short reply as say.
         Retain needed values across views. Ask before unsafe actions.
         """ : AppName.put(in: Self.systemPrompt)
+        if !guest { prompt += "\n\nReply in the language of the user's latest request. If that isn't clear, such as for a name or a number alone, use \(settings.ownLanguage.isChinese ? "standard Mandarin in Simplified Chinese" : "English")." }
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
         }

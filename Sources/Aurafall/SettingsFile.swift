@@ -8,7 +8,7 @@ enum SettingsFile {
     private static let textLimit = 10_000
 
     /// What has to be told about a new value. The settings pages do this only while they are open.
-    enum Effect: Hashable { case shortcut, voice, chinese, bar, claude, wake, alerts, usage, reactions, frames }
+    enum Effect: Hashable { case shortcut, language, voice, chinese, bar, claude, wake, alerts, usage, reactions, frames }
 
     /// What the user can choose to put in a file.
     enum Part: String, CaseIterable, Identifiable {
@@ -77,6 +77,7 @@ enum SettingsFile {
     }
 
     static let items: [Item] = items(.general, [
+        choice("language", "Language of the app", \.interfaceLanguage, .language, show: { Language(rawValue: $0)?.ownName ?? "Same as this Mac" }) { Interface.choices.contains($0) },
         choice("shortcut", "Shortcut", \.shortcutRaw, .shortcut, show: { $0 }) { ShortcutPreset(rawValue: $0) != nil },
         choice("actionSpeed", "Action speed", \.actionSpeedRaw) { ActionSpeed(rawValue: $0) != nil },
         item("mouseSpeed", "Mouse speed", \.mouseSpeed, show: { "\(Int(($0 * 100).rounded()))%" }) { raw in
@@ -413,6 +414,7 @@ final class SettingsImport: ObservableObject {
 
     static func apply(_ effects: Set<SettingsFile.Effect>) {
         let settings = AppSettings.shared
+        if effects.contains(.language) { Interface.apply() }
         if effects.contains(.shortcut) { Hotkey.shared.register(settings.shortcut) }
         if effects.contains(.voice) { Speaker.shared.warmUp() }
         if effects.contains(.chinese) { ChineseSpeech.shared.applySetting() }

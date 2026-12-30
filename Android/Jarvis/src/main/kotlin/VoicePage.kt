@@ -94,17 +94,17 @@ fun VoicePage(phone: Phone, onBack: () -> Unit) {
         onDispose { view.keepScreenOn = false; phone.teach(false) }
     }
     fun why(e: Exception): String = when (e) {
-        is Refused -> if (e.status == 404) context.getString(R.string.voice_old_mac) else e.message.orEmpty()
-        is NotReady -> e.why ?: context.getString(R.string.mac_not_open, BuildConfig.NAME)
-        is SoundBusy -> context.getString(R.string.sound_busy)
-        else -> context.getString(R.string.status_no_connection)
+        is Refused -> if (e.status == 404) context.words(R.string.voice_old_mac) else e.message.orEmpty()
+        is NotReady -> e.why ?: context.words(R.string.mac_not_open, BuildConfig.NAME)
+        is SoundBusy -> context.words(R.string.sound_busy)
+        else -> context.words(R.string.status_no_connection)
     }
     LaunchedEffect(Unit) {
         // The phone may just be finding its way back to the Mac, so one question isn't enough, and a lost one mustn't be waited for.
         while (state == null) {
             try {
-                state = withTimeoutOrNull(ANSWERS_MS) { phone.voiceState() }?.also { if (!asked) mandarin = it.mandarin; if (!it.isReady) now = Reading.Failed(context.getString(R.string.voice_mac_first)) }
-                if (state == null) trouble = context.getString(R.string.status_no_connection)
+                state = withTimeoutOrNull(ANSWERS_MS) { phone.voiceState() }?.also { if (!asked) mandarin = it.mandarin; if (!it.isReady) now = Reading.Failed(context.words(R.string.voice_mac_first)) }
+                if (state == null) trouble = context.words(R.string.status_no_connection)
             } catch (e: IOException) { trouble = why(e) } catch (e: Refused) { now = Reading.Failed(why(e)); return@LaunchedEffect }
             if (state == null) delay(ASKS_AGAIN_MS)
         }
@@ -117,7 +117,7 @@ fun VoicePage(phone: Phone, onBack: () -> Unit) {
         now = Reading.Waits
         isSaved = false
         try {
-            val all = phone.beginVoice(mandarin) ?: run { now = Reading.Failed(context.getString(R.string.voice_mac_first)); return@LaunchedEffect }
+            val all = phone.beginVoice(mandarin) ?: run { now = Reading.Failed(context.words(R.string.voice_mac_first)); return@LaunchedEffect }
             suspend fun read(n: Int): ReadAloud {
                 val isTest = n >= all.lessons
                 val shown = Reading.Sentence(all.sentences[n], if (isTest) n - all.lessons + 1 else n + 1, if (isTest) all.sentences.size - all.lessons else all.lessons, isTest)
@@ -130,7 +130,7 @@ fun VoicePage(phone: Phone, onBack: () -> Unit) {
                     level = 0.0
                     if (leaves) continue   // they are reading the question instead
                     if (sound == null) {
-                        if (++silent == SILENT) throw NotReady(context.getString(R.string.heard_nothing))
+                        if (++silent == SILENT) throw NotReady(context.words(R.string.heard_nothing))
                         trouble = R.string.voice_quiet
                         continue
                     }
@@ -142,7 +142,7 @@ fun VoicePage(phone: Phone, onBack: () -> Unit) {
             while (true) {
                 now = Reading.Saves
                 val learned = phone.learnVoice(all.id)
-                if (learned.isDifferent) { now = Reading.Failed(context.getString(R.string.voice_different)); return@LaunchedEffect }
+                if (learned.isDifferent) { now = Reading.Failed(context.words(R.string.voice_different)); return@LaunchedEffect }
                 if (learned.again.isEmpty()) break
                 learned.again.forEach { read(it) }
             }

@@ -132,7 +132,7 @@ final class PermissionGuide: ObservableObject {
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.contentView = NSHostingView(rootView: PermissionGuideView(guide: self))
+        p.contentView = NSHostingView(rootView: PermissionGuideView(guide: self).inOwnLanguage())
         return p
     }
 }
@@ -142,10 +142,10 @@ struct PermissionGuideView: View {
 
     private var steps: (title: String, detail: String) {
         switch guide.target {
-        case .screen: ("Switch on \(AppName.current) in the list above", "Then press Reopen. Not listed? Drag this up into it.")
+        case .screen: (tr("Switch on \(AppName.current) in the list above"), tr("Then press Reopen. Not listed? Drag this up into it."))
         case _ where Permissions.perAppControl:
-            ("Click + above, then choose \(AppName.current)", "Pick Override System Protections, read and OK each item, then Allow. This gives \(AppName.current) full control of your Mac.")
-        default: ("Switch on \(AppName.current) in the list above", "Not listed? Drag this up into it.")
+            (tr("Click + above, then choose \(AppName.current)"), tr("Pick Override System Protections, read and OK each item, then Allow. This gives \(AppName.current) full control of your Mac."))
+        default: (tr("Switch on \(AppName.current) in the list above"), tr("Not listed? Drag this up into it."))
         }
     }
 

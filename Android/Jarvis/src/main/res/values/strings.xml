@@ -44,6 +44,9 @@
 
     <!-- Main screen -->
     <string name="language">Language you speak</string>
+    <string name="app_language">App language</string>
+    <string name="same_as_phone">Same as this phone</string>
+    <string name="app_language_text">For everything you see in this app. The language you speak is another choice.</string>
     <string name="english">English</string>
     <string name="chinese">Mandarin</string>
     <string name="stop_everything">Stop everything</string>

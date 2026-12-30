@@ -287,6 +287,7 @@ final class Session: ObservableObject {
 
     /// Shows, speaks and remembers the outcome of something done without Claude.
     func finish(_ text: String, _ outcome: String, spoken: Bool = true) {
+        let outcome = Language.of(text).isChinese ? Language.zh.own(outcome) : outcome   // answered in the language it was asked in
         reply = outcome
         log("You: \(text)")
         Agent.record("User: \(text)")
@@ -336,8 +337,8 @@ final class Session: ObservableObject {
                     if case .openURL = step, step != steps.last { await AppControl.waitUntil(1.5) { Browser.isFront } }
                 }
                 let isSpoken = steps.contains(where: \.isSpoken), brief = Teaching.Brief(rawValue: AppSettings.shared.briefReplies) ?? .full
-                finish(text, done.joined(separator: " "), spoken: isSpoken && brief == .full)
-                if isSpoken, brief == .done, PhoneLink.shared.origin == nil { Speaker.shared.say("Done.") }
+                finish(text, done.map(Language.of(text).own).joined(separator: " "), spoken: isSpoken && brief == .full)
+                if isSpoken, brief == .done, PhoneLink.shared.origin == nil { Speaker.shared.say(Language.of(text).own("Done.")) }
             } catch is CancellationError {
                 if request == lastRequest, phase == .paused { phase = .idle }
                 return

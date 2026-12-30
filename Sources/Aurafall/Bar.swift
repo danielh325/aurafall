@@ -68,7 +68,7 @@ final class BarController {
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApp = front }
         let panel = self.panel ?? makePanel()
         if self.panel == nil {
-            let host = NSHostingView(rootView: BarView(onResize: { BarController.shared.fit($0) }).environmentObject(Session.shared).environmentObject(AppSettings.shared))
+            let host = NSHostingView(rootView: BarView(onResize: { BarController.shared.fit($0) }).environmentObject(Session.shared).environmentObject(AppSettings.shared).inOwnLanguage())
             host.sizingOptions = []
             panel.contentView = BarCanvas(host)
         }
@@ -486,7 +486,7 @@ struct BarView: View {
     private var statusLabel: some View {
         HStack(spacing: 5) {
             if session.isWorking { ProgressView().controlSize(.mini) }
-            Text(session.statusLabel)
+            Text(Interface.text(session.statusLabel))
             if QuietHours.isNow() { Image(systemName: "moon.fill").accessibilityLabel("Quiet hours").help("Quiet hours: only quiet answers") }
             if canReopen { Image(systemName: "text.bubble").accessibilityLabel("Show the last reply") }
         }
@@ -501,9 +501,9 @@ struct BarView: View {
     }
 
     private var placeholder: String {
-        if case .asking = session.phase { return "Your answer…" }
+        if case .asking = session.phase { return tr("Your answer…") }
         if let heard = session.heardText { return heard }
-        return session.isWorking ? "Change it…" : session.micOn ? "Talk or type" : "Ask \(AppName.current)…"
+        return session.isWorking ? tr("Change it…") : session.micOn ? tr("Talk or type") : tr("Ask \(AppName.current)…")
     }
 }
 
@@ -609,7 +609,7 @@ struct ConfirmCard: View {
                 }
                 .frame(width: 22, height: 22)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(session.confirmsTask ? description : "About to: \(description)").font(.system(size: 12, weight: .semibold))
+                    Text(session.confirmsTask ? description : tr("About to: \(description)")).font(.system(size: 12, weight: .semibold))
                     Text(session.isReadingAnswer ? "One moment…" : session.confirmsTask && session.confirmNeedsYes ? "Say “yes”, or click Continue" : session.confirmNeedsYes ? (PhoneLink.shared.origin == nil ? "Waiting for your yes" : "Waiting for a yes, here or on the phone") : "Continuing automatically · Tab to do it now").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
