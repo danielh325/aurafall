@@ -271,6 +271,20 @@ private func folder() throws -> URL {
         #expect(read()["term"]?.state == .ended(outcome), "\(outcome)")
     }
     #expect(records.ending(of: "nobody") == .unconfirmed)
+
+    // Read again only once the file has changed.
+    let file = home.appendingPathComponent("projects/b/term.jsonl"), day = Date(timeIntervalSince1970: 1_798_397_583)
+    func write(_ line: String, at date: Date) throws { try say("term", [line]); try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path) }
+    let asLong = answer.replacingOccurrences(of: "end_turn", with: "max_tokens").replacingOccurrences(of: "Done.", with: "Don")
+    #expect(asLong.utf8.count == answer.utf8.count)
+    try write(answer, at: day)
+    #expect(records.ending(of: "term") == .finished)
+    try write(asLong, at: day)
+    #expect(records.ending(of: "term") == .finished)
+    try write(asLong, at: day + 1)
+    #expect(records.ending(of: "term") == .failed)
+    try FileManager.default.moveItem(at: file, to: home.appendingPathComponent("projects/a/term.jsonl"))
+    #expect(records.ending(of: "term") == .failed)
     guard case .closed = ClaudeCodeRecords(home: home.appendingPathComponent("none")).read(open) else { Issue.record("Claude Code isn't there"); return }
 }
 

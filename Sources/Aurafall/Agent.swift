@@ -90,7 +90,8 @@ final class Agent {
     Say it is done only if the latest result shows it; if something is still wrong, fix it or say so.
     - When they ask where something is, how to do something here, what something on the screen is or what is wrong, show them: \
     annotate it with done true, so your answer sits right next to it. Don't click it for them. Several places at once: one annotate \
-    for each in a do_steps with look false, and the short version as say.
+    for each in a do_steps with look false, and the short version as say. "What went wrong?" or "why did it fail?" is such a question too: \
+    annotate the line with the error, with its cause and the fix as the text, instead of only saying it.
     - If the user tells you not to respond, or that they are talking to someone else, your whole reply must be … and nothing else: it is neither shown nor read aloud. \
     Do the same for what they then say to others, until they ask you for something again.
     - If you need information only the user has (e.g. what an email should say), call ask_user.
