@@ -195,14 +195,18 @@ final class Sound {
         }
     }
 
+    /// Who may talk over a reply: `isWanted` says whether anybody may, `judge` whether the words are theirs, and `stop` ends the reply for them.
+    typealias Over = (isWanted: @MainActor () -> Bool, judge: Ear.Judge, stop: @MainActor () -> Void)
+
     /// Keeps the microphone on while a reply is read out. If that isn't possible, nobody can talk over it.
-    private func openEar(_ judge: @escaping Ear.Judge, _ stop: @escaping @MainActor () -> Void) async {
+    private func openEar(_ over: Over) async {
         closeEar()
         async let isReady: Void = SpeechDetector.load()
         guard let microphone = try? await Microphone.open() else { return }
         await isReady
+        guard over.isWanted(), !Task.isCancelled else { return microphone.stop() }   // hands-free may have ended meanwhile
         talkOver.begin()
-        let ear = Ear(talkOver, caller: caller, judge: judge, stop: stop)
+        let ear = Ear(talkOver, caller: caller, judge: over.judge, stop: over.stop)
         ahead = (microphone, ear)
         Task {
             for await part in microphone.parts { ear.hear(part) }
@@ -345,13 +349,13 @@ private final class Playing: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesize
 extension Sound {
     /// Schedule each piece as soon as it arrives. A reconnect resumes at the first unscheduled byte.
     /// `begins` gets nil once there is sound, and the words of each sentence when it can be heard.
-    /// With `over` people can talk over it: `stop` is called once `judge` says the words are theirs, and the next recording begins with them.
-    func stream(_ id: String, from mac: Mac, lang: Lang, manner: Manner, over: (judge: Ear.Judge, stop: @MainActor () -> Void)? = nil,
+    /// With `over` people can talk over it, and the next recording begins with their words.
+    func stream(_ id: String, from mac: Mac, lang: Lang, manner: Manner, over: Over? = nil,
                 begins: @escaping @MainActor (String?) -> Void = { _ in }) async throws -> Bool {
         try await take(over == nil ? .speaking(manner) : .recording)
         defer { giveBack() }
         if isPrivate && Self.isOutLoud { return true }
-        if let over { await openEar(over.judge, over.stop) }   // first, because it can change the sound's format, which would stop the player
+        if let over { await openEar(over) }   // first, because it can change the sound's format, which would stop the player
         // Nobody is listened to any more if the user stopped the reply.
         defer { if Task.isCancelled, ahead?.ear.isTheirs != true { closeEar() } else { ahead?.ear.replyIsOver() } }
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()

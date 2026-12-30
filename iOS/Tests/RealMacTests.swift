@@ -98,7 +98,6 @@ struct RealMacTests {
         #expect(removed?.status == 401)
     }
 
-    /// What the microphone would deliver: a file of the Mac's own voice saying “Tell Sam I'm running late”.
     /// The Mac's recording, as a microphone gets it.
     private func heard(_ recording: Data) throws -> [Int16] {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
@@ -110,6 +109,7 @@ struct RealMacTests {
         return Resampler().heard(buffer, AVAudioTime(hostTime: 0)).samples
     }
 
+    /// What the microphone would deliver: a file of the Mac's own voice saying “Tell Sam I'm running late”.
     private func spoken() throws -> [Int16] {
         let file = try Data(contentsOf: URL(filePath: #require(environment["AURAFALL_SPEECH"])))
         let start = try #require(file.range(of: Data("data".utf8))).upperBound + 4

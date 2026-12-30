@@ -54,6 +54,9 @@ import UIKit
         }
     }
 
+    /// When the app last became active. What was said before that could be anybody's, because the iPhone may have been locked.
+    private var activeSince: TimeInterval = 0
+
     private let sound = Sound()
     private let island = Island()
     private var narrator = Narrator()
@@ -79,6 +82,7 @@ import UIKit
         readVault()
         sound.onLoss = { [weak self] in self?.loseSound(toOther: $0) }
         Task { for await _ in NWPathMonitor() { hurry() } }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.activeSince = uptime() } }
     }
 
     /// Not only at the start: between a restart of the iPhone and its first unlock, the Keychain can't be read yet.
@@ -598,7 +602,7 @@ import UIKit
             if Task.isCancelled { return }   // whoever cancelled it may be waiting for this to end
             await talking?.value
             if let id = line.speech, let mac {
-                let over = ui.handsFree && manner == .aloud ? interruption(of: id, mac) : nil
+                let over = ui.inConversation && manner == .aloud ? interruption(of: id, mac) : nil
                 if (try? await sound.stream(id, from: mac, lang: line.lang, manner: manner, over: over, begins: { self.begins(line, $0) })) == true { return }
             }
             if Task.isCancelled { return }
@@ -607,16 +611,13 @@ import UIKit
         }
     }
 
-    /// What happens if somebody talks over a reply. The Mac knows whether that was only the reply itself, or a voice it shouldn't listen to.
-    private func interruption(of id: String, _ mac: Mac) -> (judge: Ear.Judge, stop: @MainActor () -> Void) {
-        ({ [self] words, isSure in
+    /// Only during a conversation, because anybody in the room may talk outside one. The Mac knows whether that was only the reply itself, or a voice it shouldn't listen to.
+    private func interruption(of id: String, _ mac: Mac) -> Sound.Over {
+        ({ [self] in ui.inConversation }, { [self] words, isSure in
             let isTheirs = (try? await mac.overheard(words, over: id, lang: requestLanguage, isSure: isSure)) == true
             if !Task.isCancelled { diary.note(isTheirs ? .over : .notOver) }
             return isTheirs
-        }, { [self] in
-            if ui.handsFree { ui.inConversation = true }
-            hush()
-        })
+        }, hush)
     }
 
     /// The line can be heard, or a sentence of it. Marks that never played are reported when the sound stops, so they must not count for the next line.
@@ -702,7 +703,6 @@ extension Phone {
 
     private func handsFreeTurn(_ mac: Mac) async {
         let active = ui.inConversation, confirm = ui.state?.confirm
-        let background = UIApplication.shared.applicationState != .active
         let live = LiveAudio(mac: mac, lang: requestLanguage)
         defer { live.cancel(); level = 0 }
         do {
@@ -720,6 +720,7 @@ extension Phone {
             let samples = try await sound.record(withNotes: false, live: active ? live : nil, wake: wake) { volume in
                 if active { level = min(volume / 4000, 1) }
             }
+            let began = uptime() - Double(samples?.count ?? 0) / Double(sampleRate)   // maybe while a reply was still being read
             try Task.checkCancellation()
             if samples != nil { await wake.finish() }
             try Task.checkCancellation()
@@ -727,7 +728,7 @@ extension Phone {
             guard let samples else { return }
             let greeting = Greeting(wake.words)
             if greeting == .bye { diary.note(.heard, "Bye Jarvis"); (ui.inConversation, sound.isOverUntil) = (false, uptime() + 20); return }
-            guard ui.inConversation || greeting != .other else { return }   // it may have begun meanwhile, over a reply
+            guard active || greeting != .other else { return }
             lastInteraction = uptime()
             ui.inConversation = true
             if greeting != .other {
@@ -741,7 +742,7 @@ extension Phone {
             }
             var request = live.finish(samples, confirm: confirm)
             request.handsFree = true
-            request.locked = background || UIApplication.shared.applicationState != .active
+            request.locked = began < activeSince || UIApplication.shared.applicationState != .active
             if greeting == .continuation { request.nameEnds = wake.end }
             send(request)
         } catch {
