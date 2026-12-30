@@ -201,6 +201,7 @@ final class PhoneLink: ObservableObject {
         "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/wake": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
         "/v1/audio": ("POST", 96_000), "/v1/called": ("POST", 0),
         "/v1/agent-alert/ack": ("POST", 512),
+        "/v1/voice": ("GET", 0), "/v1/voice/begin": ("POST", 512), "/v1/voice/sentence": ("POST", Wave.maxBytes), "/v1/voice/learn": ("POST", 0),
         "/v1/events": ("GET", 0), "/v1/state": ("GET", 0), "/v1/screen": ("GET", 0), "/v1/screen/video": ("GET", 0),
     ]
     private static let speechPath = "/v1/speech/"
@@ -273,10 +274,16 @@ final class PhoneLink: ObservableObject {
         if r.path == "/v1/pair" { return pair(r.body, device: connection.device) }
         guard r.path.hasPrefix("/v1/") else { return PhoneApp.file(r.path) }
         guard let phone = phone(for: r) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed while its request was arriving
+        // Everything that listens to this recording knows which phone it is from, as a voice sounds different through each.
+        return await VoiceCheck.$phone.withValue(phone.name) { await answer(r, from: phone, on: connection) }
+    }
+
+    private func answer(_ r: HTTPRequest, from phone: PairedPhone, on connection: PhoneConnection) async -> PhoneAnswer? {
         phones.noteUse(of: phone.id)
         switch r.path {
         case "/v1/say": return await say(r, by: phone.id)
         case "/v1/called": return .json(["status": await isCalledToo() ? "mac" : "yes"])
+        case "/v1/voice", "/v1/voice/begin", "/v1/voice/sentence", "/v1/voice/learn": return await train(r, phone)
         case "/v1/audio":
             let named = isAuto(r) ? nil : language(of: r)
             return audio.append(r, from: phone.id, language: named) { [self] in try await transcribe($0, in: named) }
@@ -304,6 +311,9 @@ final class PhoneLink: ObservableObject {
             return if id.hasSuffix(Self.partsPath) { await pour(String(id.dropLast(Self.partsPath.count)), after: r.headers["x-from"], packed: r.headers["x-sound"] == "adpcm", for: phone.id, on: connection) } else { await speech(id, for: phone.id) }
         }
     }
+
+    /// Reading aloud that goes on, one for each phone. See `PhoneTraining.swift`.
+    var trainings: [UUID: VoiceTraining] = [:]
 
     private func pair(_ body: Data, device: String?) -> PhoneAnswer {
         guard let json = Self.object(body), let code = json["code"] as? String else { return .error(400, "The code is missing.") }
@@ -772,5 +782,5 @@ final class PhoneLink: ObservableObject {
         for stream in streams where !stream.isStuck { Task { await stream.connection.send(Data(": \n\n".utf8)); update() } }
     }
 
-    private static func object(_ body: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] }
+    static func object(_ body: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] }
 }

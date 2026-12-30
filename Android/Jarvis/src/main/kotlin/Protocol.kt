@@ -70,6 +70,32 @@ data class MacState(
 /** The Mac's answer to a request: `accepted`, `stopped`, `nothing` or `notYou`, `bye`, and `mac` if the Mac heard it too and was quicker. */
 data class Answer(val status: String, val heard: String?)
 
+/** What the Mac knows about the user's voice. */
+data class VoiceState(/** It was recorded at the Mac, which comes first. */ val isReady: Boolean, /** The Mac goes by voices at all. */ val isUsed: Boolean, val mandarin: Boolean, val isKnown: Boolean) {
+    companion object { fun parse(json: JSONObject) = VoiceState(json.getString("status") == "ready", json.optBoolean("isUsed"), json.optBoolean("mandarin"), json.optBoolean("isKnown")) }
+}
+
+/** The sentences to read; those from [lessons] on are to try it out. */
+data class VoiceLessons(val id: String, val sentences: List<String>, val lessons: Int) {
+    companion object {
+        fun parse(json: JSONObject): VoiceLessons? = if (json.getString("status") != "ready") null else json.getJSONArray("sentences").let { all ->
+            VoiceLessons(json.getString("id"), List(all.length()) { all.getJSONObject(it).getString("text") }, json.getInt("lessons"))
+        }
+    }
+}
+
+/** What came of one sentence. [why] if it has to be read again: `quiet` or `words`. In the test: whether the voice was recognized, [now] and [before] this training. */
+data class ReadAloud(val why: String?, val now: Boolean, val before: Boolean) {
+    companion object { fun parse(json: JSONObject) = ReadAloud(if (json.getString("status") == "ok") null else json.text("why") ?: "quiet", json.optBoolean("now"), json.optBoolean("before")) }
+}
+
+/** Whether it has learned the voice; else which sentences to read [again]. [isDifferent]: it may be somebody else. */
+data class VoiceLearned(val again: List<Int>, val isDifferent: Boolean) {
+    companion object {
+        fun parse(json: JSONObject) = VoiceLearned(json.optJSONArray("which")?.let { which -> List(which.length(), which::getInt) }.orEmpty(), json.getString("status") == "different")
+    }
+}
+
 fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).trim().ifEmpty { null }
 
 /**

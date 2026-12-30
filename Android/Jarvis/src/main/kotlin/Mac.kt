@@ -92,6 +92,16 @@ class Mac(private val route: Route, private val token: String? = null) {
         answer(it) { json -> if (json.getString("status") == "mac") Call.MAC else Call.PHONE }
     }
 
+    // Reading aloud, so that the Mac knows the user's voice through this phone. See `PhoneTraining.swift`.
+
+    suspend fun voice(): VoiceState = call("GET", "/v1/voice") { answer(it, VoiceState::parse) }
+    /** Only once the phone knows that its owner is there. Null if the Mac doesn't know their voice itself yet. */
+    suspend fun beginVoice(mandarin: Boolean): VoiceLessons? =
+        call("POST", "/v1/voice/begin", JSON, JSONObject().put("owner", true).put("mandarin", mandarin).toString().toByteArray()) { answer(it, VoiceLessons::parse) }
+    suspend fun readAloud(id: String, index: Int, pcm: ByteArray): ReadAloud =
+        call("POST", "/v1/voice/sentence", WAV, wav(pcm), headers = mapOf("X-Training" to id, "X-Index" to "$index")) { answer(it, ReadAloud::parse) }
+    suspend fun learnVoice(id: String): VoiceLearned = call("POST", "/v1/voice/learn", headers = mapOf("X-Training" to id)) { answer(it, VoiceLearned::parse) }
+
     suspend fun say(request: Request, left: Long): Answer {
         fun result(reply: Reply) = answer(reply) { json -> Answer(json.getString("status"), json.text("heard")) }
         if (request.uploaded > 0) {
