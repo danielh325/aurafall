@@ -26,7 +26,7 @@ The [iOS companion](../iOS/README.md) is built locally. See the [mobile release 
 headphones ⇄ phone (web, iOS or Android app) ⇄ Tailscale ⇄ `tailscale serve` (HTTPS) ⇄ 127.0.0.1:47615 in Aurafall
 ```
 
-Without Tailscale, the Android app and `DirectLink` find each other with [iroh](https://github.com/n0-computer/iroh-ffi) by their public keys (protocol `aurafall-phone/1`). Each request is the same HTTP on a stream of its own; `Host` doesn't matter there, and there is no web app. The phone's key is kept with its pairing, and its token counts only together with it. A device that isn't paired gets one request, to pair. The code then reads `aurafall://pair?link=<iroh ticket>&code=<code>`, and the answer to `/v1/pair` also has `host`, the Mac's Tailscale name if it is there as well.
+Without Tailscale, the phone apps and `DirectLink` find each other with [iroh](https://github.com/n0-computer/iroh-ffi) by their public keys (protocol `aurafall-phone/1`). Each request is the same HTTP on a stream of its own; `Host` doesn't matter there, and there is no web app. The phone's key is kept with its pairing, and its token counts only together with it. A device that isn't paired gets one request, to pair. The code then reads `aurafall://pair?link=<iroh ticket>&code=<code>`, and the answer to `/v1/pair` also has `host`, the Mac's Tailscale name if it is there as well.
 
 The phone only records and plays. Turning speech into text, checking the voice, Claude and the spoken reply all happen on the Mac.
 

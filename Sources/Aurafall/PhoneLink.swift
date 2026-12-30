@@ -438,7 +438,7 @@ final class PhoneLink: ObservableObject {
             if r.headers["x-locked"] != nil, mayBeYes(text) { return .json(["status": "locked", "heard": text]) }
         }
         if let during { SaidOnce.shared.did(text, by: .phone(phone), during: during) }
-        if await settlesConfirm(text, from: phone, isLate: isLate) { return .json(["status": "accepted", "heard": text]) }
+        if await settlesConfirm(text, from: phone, isLate: isLate, isLocked: r.headers["x-locked"] != nil) { return .json(["status": "accepted", "heard": text]) }
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
         session.isPhoneLocked = r.headers["x-locked"] != nil
         session.submit(text, from: phone, note: note, byOwner: byOwner)
@@ -477,8 +477,8 @@ final class PhoneLink: ObservableObject {
     }
 
     /// While the Mac waits, what a phone says is an answer, a new request, or both unclear and asked again. True if the text was only an answer.
-    /// A phone that isn't shown what is waiting can't say yes to it, and neither can somebody who began to talk before it was (`isLate`).
-    func settlesConfirm(_ text: String, from phone: UUID, isLate: Bool = false) async -> Bool {
+    /// A phone that isn't shown what is waiting can't say yes to it, and neither can somebody who began to talk before it was (`isLate`), or who talks to a locked one.
+    func settlesConfirm(_ text: String, from phone: UUID, isLate: Bool = false, isLocked: Bool = false) async -> Bool {
         let session = Session.shared
         guard session.confirmID != nil, !session.asksToStop(text) else { return false }
         guard phone == origin else {
@@ -487,7 +487,7 @@ final class PhoneLink: ObservableObject {
         }
         if Voice.isGoodbye(text) { session.resolveConfirm(false); return false }
         if let isOnlyAnswer = session.settles(text) { return isOnlyAnswer }
-        if isLate || session.isReadingAnswer { session.resolveConfirm(false); return false }   // they went on talking, so it was more than an answer
+        if isLate || isLocked || session.isReadingAnswer { session.resolveConfirm(false); return false }   // they went on talking, so it was more than an answer
         return await session.settlesOnceUnderstood(text)
     }
     /// Phones send a little of what they heard before they noticed a voice, in seconds.
