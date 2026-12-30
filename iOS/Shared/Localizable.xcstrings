@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "App Language": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "应用语言"}}}},
     "Settings of %@": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 的设置"}}}},
     "Getting your Mac’s settings…": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在获取 Mac 的设置…"}}}},
     "Your Mac can’t be reached. You can change this once it is back.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "无法连接 Mac。恢复连接后才能修改。"}}}},

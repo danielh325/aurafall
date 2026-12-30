@@ -6,6 +6,7 @@ struct TalkScreen: View {
     @State private var isWatching = false
     @State private var asksToListen = false
     @State private var showsHelp = false
+    @Environment(\.openURL) private var openURL
     @State private var showsControls = false
     @State private var asksToRemove = false
     @Namespace private var screen
@@ -70,6 +71,7 @@ struct TalkScreen: View {
                 Button("Enable Completion Alerts", systemImage: "bell") { phone.enableNotifications() }
                 Button("Teach Your Mac Your Voice", systemImage: "person.wave.2") { phone.train() }.disabled(!phone.canTrain)
                 Button("Settings of \(phone.ui.macName ?? "")", systemImage: "slider.horizontal.3") { showsControls = true }
+                Button("App Language", systemImage: "globe") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
                 Button("Help", systemImage: "questionmark.circle") { showsHelp = true }
                 Divider()
                 Button("Remove This Mac…", systemImage: "trash", role: .destructive) { asksToRemove = true }

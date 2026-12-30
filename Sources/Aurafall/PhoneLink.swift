@@ -87,7 +87,7 @@ final class PhoneLink: ObservableObject {
         guard let code = phones.code, let ticket = direct.ticket else { return tailscaleLink }
         return "\(AppName.scheme)://pair?link=\(ticket)&code=\(code.text)"
     }
-    /// For iPhones and browsers, as only the Android app knows the direct way.
+    /// For browsers, and for phones that come through Tailscale.
     var tailscaleLink: String? {
         guard let code = phones.code, connection == .ready, let host = tailscale.host else { return nil }
         return "https://\(host)/#pair=\(code.text)"

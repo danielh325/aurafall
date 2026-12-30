@@ -32,6 +32,11 @@ A page can also open the app with `jarvis://pair?host=<mac>.<tailnet>.ts.net&cod
 - **Waiting for the reply:** iOS can suspend the app between recording and playback. Reopen it for delayed replies.
 - **Typed requests:** the reply is read out only if the iPhone isn't on silent. Lock the iPhone and it waits in the app instead.
 - **English and Mandarin** are detected automatically on compatible Macs. Enable **Understand Chinese** on the Mac. Choose a fixed language in **More** if needed.
+- **App language:** the texts follow the iPhone's language. **More › App Language** opens the app's page in the iPhone's Settings, where **Language** lets you choose another one. What you speak is a separate choice.
+- **The Mac's settings:** **More › Settings of** your Mac shows the pages that the Mac offers to phones, as on Android. Settings that guard the Mac need Face ID, Touch ID or your passcode first.
+- **Your voice:** in **More › Teach Your Mac Your Voice** you read 12 sentences aloud for the Mac to learn from, and 4 more to test it. Only the owner of the iPhone can begin.
+- **Countdowns:** what the Mac does by itself after a countdown shows the seconds left, and **No** stops it. A locked iPhone, or one with VoiceOver, gets an ordinary question instead.
+- **Quiet hours:** while they last on the Mac, nothing in the app makes a sound by itself.
 - **Hands-free** uses on-device English speech recognition. Tap the waveform and allow access, then say “Hi Jarvis” or “Hey Jarvis”. Anyone nearby can wake it. Say “Bye Jarvis” to return to standby, or tap the waveform to stop the microphone. Two quiet minutes while idle also return it to standby. Bring the app to the foreground to approve. Restart hands-free after a call.
 - **Live voice** sends fragments while you speak. The Mac can prepare a transcript during a pause. A 600 ms pause sends the request unless you hold the button. If streaming fails, the same request can be sent as a complete recording.
 - **Screen viewing** uses HEVC video on direct connections and individual pictures on older connections. Close private windows before watching.
