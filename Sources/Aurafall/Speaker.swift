@@ -25,7 +25,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     func say(_ text: String?, here: Bool = false, language: Language? = nil) {
         if !here, PhoneLink.shared.origin != nil { return PhoneLink.shared.say(text) }
         guard maySpeak, let text = text?.plainText, !text.isWordless else { return }
-        read(Script(text), in: language ?? Language.of(text))
+        let script = Script(text)
+        if !here { script.onSound = TimingLog.shared.reading() }
+        read(script, in: language ?? Language.of(text))
     }
 
     /// For what the user has asked for. In quiet hours a task they scheduled earlier says nothing.
@@ -77,6 +79,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         let text = text.plainText
         guard maySpeak, !text.isEmpty else { return nil }
         let script = Script()
+        script.onSound = TimingLog.shared.reading()
         script.add(text)
         read(script, in: Language.of(text))
         script.onMore = { [weak self, weak script] in if let script, self?.script === script { Voice.shared.replyGoesOn(script.text) } }
@@ -148,6 +151,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
                 utterance.rate = script.isBrief ? AVSpeechUtteranceDefaultSpeechRate : Tempo.rate(AppSettings.shared.speechSpeed, for: voice?.identifier ?? "")
                 left.append(utterance)
                 synthesizer.speak(utterance)   // right after the one before
+                script.soundBegins()
                 count += 1
             }
             // macOS may never say that it is done, such as when its speech service stops, and until then nobody would be listened to.

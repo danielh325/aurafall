@@ -302,3 +302,45 @@ extension SharedAgentTests {
     print("RELEARNED \(relearn.outcome?.text ?? "nil")\t\(session.reply ?? "nil")\t\(routines.all[0].summary())\t\(mac.log.map(\.name))")
     #expect(mac.shell.isServing && routines.all.count == 1 && routines.all[0].phrase == "Start the dev server" && relearn.outcome?.isGood == true)
 }
+
+// MARK: Other words for the same
+
+private func opensApp(_ app: String) -> [[String: Any]] { [step("open_app", ["name": app])] }
+
+@MainActor @Test func otherWordsForTheSameStepsAreRemembered() throws {
+    let store = SavedRoutines(defaults: try #require(UserDefaults(suiteName: "routines-\(UUID())")))
+    func learn(_ request: String, _ app: String, _ say: String = "Done.") { store.learn(Routine(request: request, steps: opensApp(app), say: say)) }
+    learn("bring up my calendar thing", "Calendar")
+    learn("take me to what I have today", "Calendar")
+    #expect(store.all.count == 1 && store.all[0].others == ["take me to what I have today"])
+    #expect(store.replay("take me to, uh, what I have today")?.say == "Done." && store.replay("bring up my calendar thing") != nil)
+    #expect(store.replay("take me to what I have tomorrow") == nil)   // nothing is guessed
+    learn("把我的日历拿出来", "Calendar", "好了。")   // or it would answer in English
+    learn("bring up my mail thing", "Mail")
+    #expect(store.all.count == 3)
+    // The words come to mean something else.
+    learn("take me to what I have today", "Mail")
+    #expect(store.all.count == 3 && store.with("bring up my calendar thing")?.others == [] && store.with("bring up my mail thing")?.others == ["take me to what I have today"])
+    store.forgetWording(Routine.words("take me to what I have today"))
+    #expect(store.all.count == 3 && store.replay("take me to what I have today") == nil && store.replay("bring up my mail thing") != nil)
+    store.forgetWording(Routine.words("bring up my mail thing"))
+    #expect(store.all.count == 2)
+}
+
+@MainActor @Test func olderRoutinesAreTidiedOnce() throws {
+    let defaults = try #require(UserDefaults(suiteName: "routines-\(UUID())"))
+    func old(_ words: String, _ app: String, _ say: String = "Done.") -> [String: String] { ["words": words, "steps": #"[{"tool":"open_app","args":{"name":"\#(app)"}}]"#, "say": say] }
+    defaults.set([old("go to my uh go to my planner", "Calendar"), old("back to the planner", "Calendar"), old("嗯 回到日历", "Calendar", "好了"), old("go to my planner", "Mail")], forKey: SavedRoutines.key)
+    let store = SavedRoutines(defaults: defaults)
+    store.tidy()
+    #expect(store.all.map(\.words) == ["back to the planner", "回到日历", "go to my planner"])   // said twice, the later one counts
+    #expect(store.replay("Go to my planner.")?.steps.first.flatMap { ($0["args"] as? [String: Any])?["name"] as? String } == "Mail")
+    let before = store.all
+    store.tidy()
+    #expect(store.all == before && SavedRoutines(defaults: defaults).all == before)
+}
+
+@Test func hesitatingChangesNoRoutine() {
+    for (said, meant) in [("go to my, uh, go to my Instagram", "go to my instagram"), ("Go to, go to Orca", "go to orca"), ("um open the the big one", "open the big one"), ("嗯 回到日历", "回到日历"), ("嗯，回到日历", "回到日历")] { #expect(Routine.words(said) == meant) }
+    for text in ["next page next page", "press tab tab", "type ha ha", "close tab close tab", "scroll down scroll down", "um"] { #expect(Routine.words(text) == text) }
+}

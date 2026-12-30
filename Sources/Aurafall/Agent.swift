@@ -174,6 +174,7 @@ final class Agent {
         joinedTurn = turnActive
         turnActive = true
         if joinedTurn { RoutineTrace.spoil() } else { RoutineTrace.begin() }
+        TimingLog.shared.asksAI(isJoined: joinedTurn, isEarly: early != nil)
         if warming {   // the user is quicker than the warm-up
             warming = false
             if hasBegun { stopReply() }   // cancelled before that, Claude would forget the conversation so far too
@@ -204,6 +205,7 @@ final class Agent {
             do {
                 let message = try Self.userMessage(full, screen: screen)
                 Performance.trace.emitEvent("ModelWrite")
+                TimingLog.shared.sentToAI(isEarly: early != nil)
                 target.send(message) { [self] in if id == turn { failToStart($0) } }
                 historyOwed = false
                 droppedEarly = false
@@ -448,6 +450,7 @@ final class Agent {
         turnActive = false
         beforeReply = true
         gone.calls.forEach { $0.go.resume(returning: false) }
+        TimingLog.shared.headStartDropped()
         guard gone.isSent else { return }
         droppedEarly = true
         if !gone.isOver {
@@ -461,6 +464,7 @@ final class Agent {
         guard let ready = early else { return false }
         guard ready.text == text else { cancelEarly(); return false }
         early = nil
+        TimingLog.shared.headStartCounts()
         ReactionLog.shared.willReply(ready.length)
         openFirst(of: text, isSeen: true)
         logRequest(text)
@@ -537,6 +541,7 @@ final class Agent {
     }
 
     func startOpening(_ places: [QuickRoute]) {
+        TimingLog.shared.opens(places)
         let id = UUID(), before = opening?.isOver == false ? opening?.problem : nil
         let request = Session.shared.input.isEmpty ? Session.shared.currentRequest : Session.shared.input   // the user may still be saying it
         opening = (id, Task {
@@ -882,6 +887,7 @@ final class Agent {
             return
         }
         if type == "stream_event", (e["event"] as? [String: Any])?["type"] as? String == "message_start" { beforeReply = false }
+        if type == "stream_event" { TimingLog.shared.aiEvent((e["event"] as? [String: Any])?["type"] as? String, isEarly: early != nil) }
         if early != nil { early?.events.append(e) } else { handle(e) }
     }
 

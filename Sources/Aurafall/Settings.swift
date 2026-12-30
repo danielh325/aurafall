@@ -88,6 +88,8 @@ final class AppSettings: ObservableObject {
         set { objectWillChange.send(); UserDefaults.app.set(newValue, forKey: "replyLengthShown") }
     }
     @AppStorage("briefReplies", store: .app) var briefReplies = Teaching.Brief.full.rawValue
+    @AppStorage("timingLog", store: .app) var timingLog = false                   // how long requests take, see `TimingLog`
+    @AppStorage("timingLogDays", store: .app) var timingLogDays = 90
     @AppStorage("logReactions", store: .app) var logReactions = false             // learn from what the user says about results, see `ReactionLog`
     @AppStorage("memory", store: .app) var memory = ""                            // notes the agent saved via `remember`
     @AppStorage("barAnchor", store: .app) var barAnchor = "center"               // left | center | right (top of screen)

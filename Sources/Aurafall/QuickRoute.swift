@@ -191,6 +191,9 @@ enum QuickRoute: Equatable {
     }
 
     var isSite: Bool { if case .openURL = self { true } else { false } }
+    /// Which kind of step it is, and nothing of what is in it.
+    var name: String { Mirror(reflecting: self).children.first?.label ?? "\(self)" }
+
     /// The app or site this opens.
     var place: String? {
         switch self {
