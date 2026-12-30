@@ -34,6 +34,10 @@ enum Interface {
     }
     @MainActor static func time(_ minutes: Int) -> String { StayAwakeRequest.spoken(minutes, inChinese: AppSettings.shared.ownLanguage.isChinese) }
     @MainActor static func clock(_ date: Date) -> String { ScheduledTask.clock(date, inChinese: AppSettings.shared.ownLanguage.isChinese) }
+    @MainActor static func rule(_ rule: TeachRule) -> String {
+        guard AppSettings.shared.ownLanguage.isChinese else { return rule.text }
+        return (rule.isAlways ? "始终" : "当\(rule.when)") + "：\(rule.wish)"
+    }
 
     /// After a change. What macOS adds itself, such as the Edit menu and file dialogs, follows once the app is opened again.
     @MainActor static func apply() {

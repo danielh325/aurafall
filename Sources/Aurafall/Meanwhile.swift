@@ -63,7 +63,7 @@ final class Meanwhile {
         let session = Session.shared
         switch session.phase { case .thinking, .acting: break; default: return false }
         return session.lastRequest == asked && !Agent.shared.hasReplied && (PhoneLink.shared.origin == nil || PhoneLink.shared.mayFillIn)
-            && AppSettings.shared.briefReplies != Teaching.Brief.silent.rawValue
+            && TeachRules.shared.quickBrief != .silent
     }
 
     /// Not while the user talks, nor when the reply is just being written.

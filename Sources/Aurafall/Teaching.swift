@@ -54,6 +54,11 @@ final class Teaching: ObservableObject {
         lessons = new
         return { self.lessons = old }
     }
+    /// It has become a rule.
+    func drop(_ correction: Correction) {
+        corrections.removeAll { $0 == correction }
+        Agent.shared.restartWhenIdle()
+    }
     func replace(corrections new: [Correction]) -> @MainActor () -> Void {
         let old = corrections
         corrections = new
