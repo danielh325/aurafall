@@ -40,14 +40,19 @@ The phone recognizes greetings locally. The Mac transcribes requests. The phone 
 
 Use the sound wave button to enable hands-free listening. The microphone stays on while the phone is locked. Calls suspend listening.
 
-- Say “Hi Jarvis” or “Hey Jarvis” to begin. Anyone can wake the phone. The phone glows and sends an empty `POST /v1/called` to coordinate the greeting. If the Mac heard you too, it takes over. If coordination times out, the phone answers. Keep talking to skip the greeting.
+- Say “Hi Jarvis” or “Hey Jarvis” to begin, also with a pause between the words. Anyone can wake the phone. The phone glows and sends an empty `POST /v1/called` to coordinate the greeting. If the Mac heard you too, it takes over. If coordination times out, the phone answers. Keep talking to skip the greeting.
 - The button and floating bar glow during a conversation and turn gray when inactive. A vibration confirms the Mac accepted the request. “Pending” covers thinking and working.
 - Say “Bye Jarvis” to end locally, or tap the button or bar. The conversation also ends after two quiet minutes when the Mac is idle. The phone pauses listening during playback.
 - The Mac applies its configured voice checks to requests. Unlock the phone before approving an action.
 
 Audio travels in 16 kHz mono PCM fragments to `POST /v1/audio`. During a conversation, the phone first buffers enough audio to check for a greeting or goodbye. Short requests can stay on the phone until 330 ms of quiet. A pause lets the Mac prepare a transcript. Speech that resumes invalidates the preview. After 600 ms of quiet, or a manual stop, `/v1/say` submits the request. If the stream fails, the phone can send the full recording with the same request ID.
 
-The build downloads and checks the [openWakeWord](https://github.com/dscripka/openWakeWord) models by David Scripka (CC BY-NC-SA 4.0, non-commercial use). The personal build also uses `assets/greetings.bin`, a three-class classifier trained on synthetic greetings, sound-alike phrases and LibriSpeech speech samples. It reads 16 successive 96-value embeddings. The file contains little-endian float32 weights and biases for a 48-unit ReLU layer and three output scores, in output-major order.
+The build downloads and checks the [openWakeWord](https://github.com/dscripka/openWakeWord) models by David Scripka (CC BY-NC-SA 4.0, non-commercial use). On top of them the app uses two small classifiers of its own, and either is enough:
+
+- `assets/greetings.bin` knows the greeting said in one go. It was trained on synthetic greetings, sound-alike phrases and [LibriSpeech](https://www.openslr.org/12) recordings (CC BY 4.0).
+- `assets/greetings-2.bin` also knows pauses between the words, more accents, and muffled sound. No person was recorded for it either: its greetings come from [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0) and macOS voices, with rooms, noise and pauses added by calculation, and its counterexamples from sound-alike phrases and LibriSpeech.
+
+Both read 16 successive 96-value embeddings and hold little-endian float32 weights and biases: a 48-unit ReLU layer, then three output scores (other speech, Hi/Hey, Bye), in output-major order. `GreetingTest` runs them on greetings and sound-alikes from voices neither was trained on.
 
 ## See the Mac's screen
 
