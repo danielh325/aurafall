@@ -118,7 +118,7 @@ The two find each other with [iroh](https://www.iroh.computer), and everything b
 
 Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked. **Stay awake** sees to that while you're out, and your voice can [unlock it](#unlocking-by-voice).
 
-**The Mac's settings on Android:** **⋮ › Mac settings** shows how your Mac is set up: AI and speeds, voices, alerts and quiet hours, waiting tasks and shortcuts, Stay awake, usage, and what it asks before doing. It follows changes at the Mac within a second, and is only to look at.
+**The Mac's settings on Android:** under **⋮ › Mac settings** you can see and change AI speeds, voices, alerts, quiet hours and Stay awake, and look at waiting tasks, shortcuts and usage. Your Mac checks every change by its own rules, and follows at once. Letting it listen for its name and anything about Stay awake take your fingerprint, face or PIN first, as they decide what a stranger could do. What it asks before doing, whose voice counts, unlocking, keys and permissions are only shown: those you change at the Mac. Nothing can be changed while the phone is locked.
 
 **Language of the app:** English, Chinese or the same as this Mac, in **Settings › General › Language**. The Android app has its own choice under **⋮ › App language**. It is for the texts you see, and for what is said where nothing tells which language you want, such as an alert. What you speak is separate: you are answered in the language you ask in.
 

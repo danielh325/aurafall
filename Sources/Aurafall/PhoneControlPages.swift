@@ -16,20 +16,14 @@ extension PhoneControls {
 
     // MARK: Rows
 
-    /// A setting with a value, as it is now, in words.
-    private func setting(_ key: String, _ type: String, _ title: String, _ t: Words, _ more: JSON = [:]) -> JSON? {
-        guard let item = SettingsFile.items.first(where: { $0.key == key }) else { return nil }
-        let value = more["value"] ?? item.get(settings), number = (value as? NSNumber)?.doubleValue ?? 0
-        let shown: String = switch type {
-        case "toggle": value as? Bool == true ? t("On", "开") : t("Off", "关")
-        case "choice": (more["options"] as? [JSON])?.first { "\($0["value"] ?? "")" == "\(value)" }?["title"] as? String ?? "\(value)"
-        case "slider": more["unit"] as? String == "%" ? "\(Int((number * 100).rounded()))%" : "\(number.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US"))))\(more["unit"] as? String ?? "")"
-        case "time": Self.time(Int(number))
-        default: (value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? more["hint"] as? String ?? ""
-        }
-        return info(title, shown)
+    /// A setting with a value, as it is now.
+    private func setting(_ key: String, _ type: String, _ title: String, detail: String? = nil, isOn: Bool = true, _ more: JSON = [:]) -> JSON? {
+        guard let item = SettingsFile.items.first(where: { $0.key == key }), let check = Self.open[key] else { return nil }
+        var row: JSON = ["key": key, "type": type, "title": title, "value": item.get(settings), "enabled": isOn]
+        row["detail"] = detail
+        row["owner"] = check?.rawValue
+        return row.merging(more) { $1 }
     }
-    private func option(_ value: Any, _ title: String) -> JSON { ["value": value, "title": title] }
     private func info(_ title: String, _ value: String) -> JSON { ["type": "info", "title": title, "value": value] }
     private func text(_ text: String) -> JSON { ["type": "note", "title": text] }
     private func item(_ title: String, _ detail: String, badge: String? = nil) -> JSON {
@@ -38,6 +32,15 @@ extension PhoneControls {
         return row
     }
 
+    private func button(_ action: JSON, isOn: Bool = true) -> JSON { ["type": "button", "title": action["title"] ?? "", "enabled": isOn, "actions": [action]] }
+    private func action(_ what: String, _ title: String, owner: Check? = nil) -> JSON {
+        var action: JSON = ["do": what, "title": title]
+        action["owner"] = owner?.rawValue
+        return action
+    }
+
+    private func option(_ value: Any, _ title: String) -> JSON { ["value": value, "title": title] }
+
     // MARK: Pages
 
     private func general(_ t: Words) -> JSON {
@@ -45,10 +48,11 @@ extension PhoneControls {
         let speeds = ActionSpeed.allCases.map { option($0.rawValue, ["Deliberate": t("Deliberate", "慢"), "Balanced": t("Balanced", "适中"), "Fast": t("Fast", "快")][$0.rawValue] ?? $0.rawValue) }
         let models = SpeedTier.allCases.map { option($0.rawValue, ($0 == .standard ? t("Default", "默认") : t("Smartest", "最聪明")) + " (\($0.model))") }
         return page("general", t("General", "通用"), t("AI and control", "AI 与操作"), [
-            section("AI", [info(t("Service", "服务"), ai), settings.provider == .claude && !settings.mustChooseAI ? setting("model", "choice", t("Model", "模型"), t, ["options": models]) : nil]),
+            section("AI", [info(t("Service", "服务"), ai), settings.provider == .claude && !settings.mustChooseAI ? setting("model", "choice", t("Model", "模型"), ["options": models]) : nil],
+                    note: t("The service and its key can only be changed on your Mac.", "服务和密钥只能在 Mac 上修改。")),
             section(t("Control", "操作"), [
-                setting("actionSpeed", "choice", t("Action speed", "操作速度"), t, ["options": speeds]),
-                setting("mouseSpeed", "slider", t("Mouse speed", "鼠标速度"), t, ["min": 0, "max": 1, "step": 0.05, "unit": "%"]),
+                setting("actionSpeed", "choice", t("Action speed", "操作速度"), ["options": speeds]),
+                setting("mouseSpeed", "slider", t("Mouse speed", "鼠标速度"), ["min": 0, "max": 1, "step": 0.05, "unit": "%"]),
             ]),
         ])
     }
@@ -75,33 +79,33 @@ extension PhoneControls {
         }
         return page("voice", t("Voice and language", "声音与语言"), t("Voices, speed, Chinese, listening", "声音、语速、中文、聆听"), [
             section(t("Spoken replies", "语音回复"), [
-                setting("readRepliesAloud", "toggle", t("Read replies aloud", "朗读回复"), t),
-                setting("voice", "choice", t("English voice", "英文声音"), t, ["options": options(NaturalVoice.voices, mac.english) { $0 }]),
-                setting("mandarinVoice", "choice", t("Mandarin voice", "普通话声音"), t, ["options": options(NaturalVoice.mandarinVoices, mac.mandarin) { $0 == "Female" ? t("Female", "女声") : t("Male", "男声") }]),
-                setting("speechSpeed", "slider", t("Speed", "语速"), t, ["min": Tempo.range.lowerBound, "max": Tempo.range.upperBound, "step": 0.1, "unit": "×"]),
+                setting("readRepliesAloud", "toggle", t("Read replies aloud", "朗读回复")),
+                setting("voice", "choice", t("English voice", "英文声音"), isOn: speaks, ["options": options(NaturalVoice.voices, mac.english) { $0 }]),
+                setting("mandarinVoice", "choice", t("Mandarin voice", "普通话声音"), isOn: speaks, ["options": options(NaturalVoice.mandarinVoices, mac.mandarin) { $0 == "Female" ? t("Female", "女声") : t("Male", "男声") }]),
+                setting("speechSpeed", "slider", t("Speed", "语速"), isOn: speaks, ["min": Tempo.range.lowerBound, "max": Tempo.range.upperBound, "step": 0.1, "unit": "×"]),
             ], note: t("Also for replies your Mac sends to this phone.", "也适用于 Mac 发送到这部手机的回复。")),
-            section(t("Chinese", "中文"), [setting("understandChinese", "toggle", t("Understand Chinese", "听懂中文"), t)]),
+            section(t("Chinese", "中文"), [setting("understandChinese", "toggle", t("Understand Chinese", "听懂中文"), detail: chinese)]),
             section(t("Listening on your Mac", "Mac 上的聆听"), [
-                setting("sendVoiceWhenIPause", "toggle", t("Send when I stop talking", "停顿后自动发送"), t),
-                setting("listeningSounds", "toggle", t("Listening sounds", "聆听提示音"), t),
-                setting("listenForName", "toggle", t("Listen for its name", "听到名字时唤醒"), t),
-                settings.wakeByName ? setting("name", "text", t("Name", "名字"), t, ["limit": 40, "hint": WakeName.standard]) : nil,
-                settings.wakeByName ? setting("sayHiBack", "toggle", t("Say hi and bye back", "打招呼和道别"), t) : nil,
+                setting("sendVoiceWhenIPause", "toggle", t("Send when I stop talking", "停顿后自动发送")),
+                setting("listeningSounds", "toggle", t("Listening sounds", "聆听提示音")),
+                setting("listenForName", "toggle", t("Listen for its name", "听到名字时唤醒"), detail: t("The microphone of your Mac then stays on.", "Mac 的麦克风会一直开着。")),
+                settings.wakeByName ? setting("name", "text", t("Name", "名字"), ["limit": 40, "hint": WakeName.standard]) : nil,
+                settings.wakeByName ? setting("sayHiBack", "toggle", t("Say hi and bye back", "打招呼和道别"), isOn: speaks) : nil,
             ]),
         ])
     }
 
     private func alerts(_ t: Words) -> JSON {
         let apps: [JSON?] = settings.watchChats ? ChatApp.allCases.map { app in
-            setting("chatAlertApps", "toggle", app == .terminal ? t(app.name, "终端里的 Claude Code 和 Codex") : app.name, t, ["key": "chatAlertApps/\(app.rawValue)", "value": settings.watchedChatApps.contains(app)])
+            setting("chatAlertApps", "toggle", app == .terminal ? t(app.name, "终端里的 Claude Code 和 Codex") : app.name, ["key": "chatAlertApps/\(app.rawValue)", "value": settings.watchedChatApps.contains(app)])
         } : []
         let quiet = settings.quietHours
         return page("alerts", t("Alerts and quiet hours", "提醒与安静时段"), quiet ? "\(Self.time(settings.quietFrom)) – \(Self.time(settings.quietTo))" : t("Quiet hours off", "安静时段已关闭"), [
-            section(t("AI alerts", "AI 提醒"), [setting("chatAlerts", "toggle", t("Tell me when AI chats finish or need input", "AI 聊天完成或需要我时告诉我"), t)] + apps
-                + [setting("usageAlerts", "toggle", t("Tell me when my ChatGPT or Claude usage has reset", "ChatGPT 或 Claude 用量重置时告诉我"), t)]),
+            section(t("AI alerts", "AI 提醒"), [setting("chatAlerts", "toggle", t("Tell me when AI chats finish or need input", "AI 聊天完成或需要我时告诉我"))] + apps
+                + [setting("usageAlerts", "toggle", t("Tell me when my ChatGPT or Claude usage has reset", "ChatGPT 或 Claude 用量重置时告诉我"))]),
             section(t("Quiet hours", "安静时段"), [
-                setting("quietHours", "toggle", t("Quiet hours", "安静时段"), t),
-                quiet ? setting("quietFrom", "time", t("From", "从"), t) : nil, quiet ? setting("quietTo", "time", t("To", "到"), t) : nil,
+                setting("quietHours", "toggle", t("Quiet hours", "安静时段")),
+                quiet ? setting("quietFrom", "time", t("From", "从")) : nil, quiet ? setting("quietTo", "time", t("To", "到")) : nil,
             ], note: t("Alerts and sounds wait then. If you ask for something, you get a quiet answer. Your Mac and your phone each go by their own clock.", "期间提醒和提示音都会等待。你主动提问时，会小声回答。Mac 和手机各按自己的时钟。")),
         ])
     }
@@ -152,13 +156,20 @@ extension PhoneControls {
         let isOn = away.isOn, minutes = settings.awakeMinutes
         let state = !isOn ? t("Off", "关闭") : away.timeLeft == nil ? t("On, no time limit", "已开启，不限时间") : t("On until \(t.clock(away.until))", "开启至 \(t.clock(away.until))")
         let times = (StayAwakeSettings.times + (StayAwakeSettings.times.contains(minutes) ? [] : [minutes])).map { option($0, $0 == 0 ? t("No limit", "不限时间") : t.time($0)) }
+        var now: [JSON] = [info(t("Stay awake", "保持唤醒"), state)]
+        if isOn {
+            if away.timeLeft != nil { now.append(button(action("awake.more", t("30 minutes more", "延长 30 分钟"), owner: .always))) }
+            now.append(button(action("awake.stop", t("Stop", "停止"))))
+        } else {
+            now.append(button(action("awake.start", t("Start", "开始"), owner: .always)))
+        }
         return page("awake", t("Stay awake", "保持唤醒"), state, [
-            section(t("Now", "现在"), [info(t("Stay awake", "保持唤醒"), state)]),
+            section(t("Now", "现在"), now, note: t("Your Mac and its screen stay on, so it doesn't lock by itself. This phone checks that it's you first.", "Mac 和屏幕会保持开启，不会自动锁定。手机会先确认是你本人。")),
             section(t("When it starts", "开始时"), [
-                setting("awakeMinutes", "choice", t("For", "时长"), t, ["options": times]),
-                setting("awakeWithLidClosed", "toggle", t("Keep running when I close the lid", "合盖后继续运行"), t),
-                setting("awakeBlackScreen", "toggle", t("Black screen when I start", "开始时黑屏"), t),
-                setting("awakeBattery", "choice", t("On battery, stops at", "使用电池时，停止于"), t, ["options": StayAwakeSettings.batteries.map { option($0, "\($0)%") }]),
+                setting("awakeMinutes", "choice", t("For", "时长"), isOn: !isOn, ["options": times]),
+                setting("awakeWithLidClosed", "toggle", t("Keep running when I close the lid", "合盖后继续运行"), detail: t("Locks when the lid is opened. Don't put it in a bag, it can overheat.", "打开盖子时会锁定。不要放进包里，可能过热。"), isOn: !isOn),
+                setting("awakeBlackScreen", "toggle", t("Black screen when I start", "开始时黑屏"), detail: t("After \(Int(Away.startGrace)) seconds, any touch locks your Mac.", "\(Int(Away.startGrace)) 秒后，任何触碰都会锁定 Mac。"), isOn: !isOn),
+                setting("awakeBattery", "choice", t("On battery, stops at", "使用电池时，停止于"), ["options": StayAwakeSettings.batteries.map { option($0, "\($0)%") }]),
             ]),
         ])
     }
@@ -173,7 +184,7 @@ extension PhoneControls {
         ])
     }
 
-    /// What it asks first, whom it listens to and what macOS allows it.
+    /// Whoever holds an unlocked phone must not be able to loosen these.
     private func protected(_ t: Words) -> JSON {
         func level(_ level: ConfirmKind.Level?) -> String { switch level ?? .ask { case .never: t("Don't ask", "不询问"); case .countdown: t("Countdown", "倒计时"); case .ask: t("Ask me", "询问我") } }
         func name(_ kind: ConfirmKind) -> String {
@@ -185,7 +196,7 @@ extension PhoneControls {
         let check = VoiceCheck.shared, here = settings.confirmLevels, far = settings.farConfirmLevels
         let who = !settings.onlyMyVoice ? t("Everyone", "所有人") : settings.alsoGuests ? t("People I add", "我添加的人") : t("Only me", "只有我")
         func allowed(_ isAllowed: Bool) -> String { isAllowed ? t("Allowed", "已允许") : t("Not allowed", "未允许") }
-        return page("safety", t("Safety", "安全"), t("Confirmations, voices, permissions", "确认、声音、权限"), [
+        return page("safety", t("Safety", "安全"), t("Can only be changed on your Mac", "只能在 Mac 上修改"), [
             section(t("Confirmations", "确认"), ConfirmKind.allCases.map { info(name($0), here[$0] == far[$0] ? level(here[$0]) : t("Mac: \(level(here[$0])) · Phone or away: \(level(far[$0]))", "Mac：\(level(here[$0])) · 手机或离开时：\(level(far[$0]))")) }
                 + [info(t("Countdown", "倒计时"), t("\(Int(settings.confirmSeconds)) s", "\(Int(settings.confirmSeconds)) 秒"))], note: t("Before it does something that matters.", "在执行重要操作之前。")),
             section(t("Whose voice counts", "听谁的声音"), [

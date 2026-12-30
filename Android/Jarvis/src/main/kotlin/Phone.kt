@@ -123,7 +123,8 @@ class Phone(private val context: Context) {
     private val narrator = Narrator()
 
     /** The Mac's settings, for as long as their page is open. */
-    val controls = Controls({ mac }, { AppLanguage.of(context).code })
+    val controls = Controls({ mac }, { AppLanguage.of(context).code }, { context.words(R.string.settings_unanswered) }, { isLocked })
+    fun change(work: suspend Controls.() -> Unit) { scope.launch { controls.work() } }
 
     private val alertPrefs = context.getSharedPreferences("agent-alerts", Context.MODE_PRIVATE)
     private val quietPrefs = context.getSharedPreferences("quiet", Context.MODE_PRIVATE)

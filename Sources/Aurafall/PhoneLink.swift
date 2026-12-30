@@ -205,7 +205,7 @@ final class PhoneLink: ObservableObject {
         "/v1/audio": ("POST", 96_000), "/v1/called": ("POST", 0),
         "/v1/agent-alert/ack": ("POST", 512),
         "/v1/voice": ("GET", 0), "/v1/voice/begin": ("POST", 512), "/v1/voice/sentence": ("POST", Wave.maxBytes), "/v1/voice/learn": ("POST", 0),
-        "/v1/settings": ("GET", 0),
+        "/v1/settings": ("GET", 0), "/v1/settings/change": ("POST", 64_000),
         "/v1/events": ("GET", 0), "/v1/state": ("GET", 0), "/v1/screen": ("GET", 0), "/v1/screen/video": ("GET", 0),
     ]
     private static let speechPath = "/v1/speech/"
@@ -293,6 +293,7 @@ final class PhoneLink: ObservableObject {
             return audio.append(r, from: phone.id, language: named) { [self] in try await transcribe($0, in: named) }
         case "/v1/wake": return await wake(r)
         case "/v1/settings": return await controls(r, on: connection, phone)
+        case "/v1/settings/change": return await change(r, by: phone.id)
         case "/v1/events": await follow(on: connection, phone.id); return nil
         case "/v1/state":
             if phone.id == origin { unseen = nil }
@@ -539,6 +540,19 @@ final class PhoneLink: ObservableObject {
         let pages = await PhoneControls.shared.next(after: r.headers["if-none-match"], in: language(of: r)) { isGone || !self.phones.contains(phone.id) }
         guard phones.contains(phone.id) else { return .error(401, "This phone isn't paired with this Mac any more.") }
         return pages.map(PhoneAnswer.json) ?? .done
+    }
+
+    /// One change. Like a request, the same one never runs twice.
+    private func change(_ r: HTTPRequest, by phone: UUID) async -> PhoneAnswer {
+        guard let id = r.headers["x-request-id"].flatMap(UUID.init) else { return .error(400, "The request has no number.") }
+        guard let body = Self.object(r.body) else { return .error(400, "That request isn't complete.") }
+        let key = "\(phone) \(id)"
+        answers = answers.filter { Date().timeIntervalSince($0.value.at) < Self.answersKept }
+        if let known = answers[key] { return await known.work.value }
+        let language = language(of: r), isLocked = r.headers["x-phone-locked"] != nil || r.headers["x-locked"] != nil
+        let work = Task { PhoneAnswer.json(await PhoneControls.shared.change(body, in: language, isPhoneLocked: isLocked)) }
+        answers[key] = (Date(), work)
+        return await work.value
     }
 
     private func screen(for phone: UUID) async -> PhoneAnswer {

@@ -194,9 +194,12 @@
     <string name="goes_ahead">%1$d 秒后自动执行。不要的话请说“取消”。</string>
     <string name="settings_mac">%1$s 的设置</string>
     <string name="settings_loading">正在获取 Mac 的设置…</string>
-    <string name="settings_offline">无法连接 Mac。显示的是之前的内容。</string>
+    <string name="settings_offline">无法连接 Mac。恢复连接后才能修改。</string>
     <string name="settings_too_old">Mac 上的 %1$s 版本太旧。请先在 Mac 上更新。</string>
     <string name="settings_asks">%1$s 有问题要问你。</string>
     <string name="settings_see">去看看</string>
     <string name="mac_settings">Mac 设置</string>
+    <string name="settings_unanswered">Mac 没有回应。请再看一下这里，确认是否已修改。</string>
+    <string name="settings_choose">请选择</string>
+    <string name="settings_save">保存</string>
 </resources>

@@ -162,6 +162,10 @@ class Mac(private val route: Route, private val token: String? = null) {
             if (c.status == 204) null else answer(c, MacSettings::parse)
         }
 
+    /** One change of them. The same [id] never counts twice. */
+    suspend fun change(body: JSONObject, id: String, lang: String, isLocked: Boolean, left: Long): Changed =
+        call("POST", "/v1/settings/change", JSON, body.toString().toByteArray(), left, headers = listOfNotNull("X-Request-ID" to id, "X-Language" to lang, if (isLocked) "X-Phone-Locked" to "1" else null).toMap()) { answer(it, Changed::parse) }
+
     /**
      * The screen as video until it is over; returns why, in the Mac's words. [onFrame] gets a function to call once the picture can be seen, and may hold the
      * thread. What is reported back tells the Mac how fast it may go. The parts are described in `ScreenVideo.swift`.

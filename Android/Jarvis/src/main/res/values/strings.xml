@@ -201,9 +201,12 @@
     <string name="goes_ahead">Goes ahead by itself in %1$d s, unless you say no.</string>
     <string name="settings_mac">Settings of %1$s</string>
     <string name="settings_loading">Getting your Mac\'s settings…</string>
-    <string name="settings_offline">Your Mac can\'t be reached. This is what it was before.</string>
+    <string name="settings_offline">Your Mac can\'t be reached. You can change this once it is back.</string>
     <string name="settings_too_old">%1$s on your Mac is too old for this. Update it there first.</string>
     <string name="settings_asks">%1$s is asking you something.</string>
     <string name="settings_see">Show me</string>
     <string name="mac_settings">Mac settings</string>
+    <string name="settings_unanswered">Your Mac didn\'t answer. Look here again to see whether it was changed.</string>
+    <string name="settings_choose">Choose</string>
+    <string name="settings_save">Save</string>
 </resources>
