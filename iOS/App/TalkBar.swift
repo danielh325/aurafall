@@ -66,7 +66,7 @@ struct TalkBar: View {
             .glassEffectID("type", in: glass)
         }
         .frame(maxWidth: 640)
-        .onChange(of: draft) { if draft.last?.isNewline == true { send() } }   // the return key says Send, but makes a new line in a field that grows
+        .onChange(of: draft) { old, new in if let text = sentByReturn(old, new) { draft = text; send() } }
         .onChange(of: isFocused) { if !isFocused && draft.isBlank { endTyping() } }
     }
 
@@ -93,7 +93,7 @@ private extension Label {
     func roomy() -> some View { labelStyle(.iconOnly).frame(minWidth: 22, minHeight: 22).contentShape(.rect.inset(by: -11)) }
 }
 
-private extension Button {
+extension Button {
     func round() -> some View {
         labelStyle(.iconOnly).font(.title3).buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.extraLarge)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityShowsLargeContentViewer()   // like the buttons in a toolbar
@@ -117,6 +117,10 @@ struct Status: View {
                 }
                 .frame(maxHeight: 240)
                 .fixedSize(horizontal: false, vertical: true)
+                if let left = confirm.secondsLeft {
+                    Text("Goes ahead by itself in \(left) s, unless you say no.").font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 HStack {
                     Button { phone.decide(confirm, false) } label: { Text("No").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
                     // Not at once, or a finger on its way to something else would approve what nobody has read.
@@ -163,17 +167,17 @@ struct TalkButton: View {
 
     var body: some View {
         let isListening = phone.ui.isListening || phone.ui.inConversation
-        Image(systemName: phone.ui.handsFree ? "waveform" : isListening ? "arrow.up" : "mic.fill")
+        Image(systemName: phone.isConversing ? "waveform" : phone.ui.isListening ? "arrow.up" : "mic.fill")
             .contentTransition(.symbolEffect(.replace))
             .font(.system(size: size * 0.38, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .glassEffect(.regular.tint(phone.ui.handsFree && !isListening ? .gray : .coral).interactive(), in: .circle)
+            .glassEffect(.regular.tint(.coral).interactive(), in: .circle)
             .background { Circle().fill(.coral.opacity(isListening ? 0.3 : 0)).scaleEffect(isStill ? 1.15 : 1.08 + phone.level * 0.4).animation(.smooth(duration: 0.15), value: phone.level) }
             .contentShape(.circle)
             .gesture(Touch(down: down, up: up))
             .accessibilityElement()
-            .accessibilityLabel(phone.ui.handsFree ? "Turn Off Hands-Free" : isListening ? "Finish Talking" : "Talk")
+            .accessibilityLabel(phone.isConversing ? "End the Conversation" : phone.ui.isListening ? "Finish Talking" : "Talk")
             .accessibilityAddTraits(isListening ? .isButton : [.isButton, .startsMediaSession])   // so VoiceOver doesn't talk into the recording
             .accessibilityAction { phone.press() }
     }

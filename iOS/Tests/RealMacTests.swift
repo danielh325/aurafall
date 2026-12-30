@@ -47,6 +47,13 @@ struct RealMacTests {
         try await Task.sleep(for: .seconds(2))
         #expect(said.isEmpty)
 
+        // In a pause, the Mac knows whether the sentence is whole.
+        let sound = try spoken().withUnsafeBytes { Data($0) }, id = UUID().uuidString
+        try await mac.audio(sound, id: id, lang: .en, offset: 0, preview: true)
+        var isWhole: Bool?
+        for _ in 0 ..< 20 where isWhole == nil { isWhole = try? await mac.isWhole(id, at: sound.count) }   // a busy Mac may need longer than the app waits
+        #expect(isWhole == true)
+
         // Spoken, and only done after a yes.
         #expect(try await ask(Request(spoken: spoken()))?.contains("Sam") == true)
         #expect(try await next().text == "Send “Running late, start without me” to Sam? Say yes or no.")
@@ -65,7 +72,15 @@ struct RealMacTests {
         try await mac.stop(within: 10)
         try await until { state?.phase == .idle }
 
+        // Something is done while the app is closed: a short look finds it, until it has been shown.
+        _ = try await ask(Request(typed: "Something in the background"))
+        #expect(try await next().text == "The tests are running.")
         events.cancel()
+        let closed = Mac(address, token: token), news = await closed.news()
+        #expect(news.map(\.text) == ["The tests passed."])
+        try await closed.acknowledge(#require(news.first).id)
+        #expect(await closed.news().isEmpty)
+
         try await mac.unpair()
         let removed = await #expect(throws: Refused.self) { try await mac.stop(within: 5) }
         #expect(removed?.status == 401)

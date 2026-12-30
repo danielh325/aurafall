@@ -126,6 +126,14 @@ struct MacTests {
 }
 
 extension MacTests {
+    /// Or the Mac would say something too.
+    @Test func tellsTheMacThatTheIPhoneAnswers() async throws {
+        let server = try await Server { _, _ in .reply(200, #"{"status":"yes"}"#) }
+        #expect(try await !Mac(server.address).called())
+        #expect(server.requests.map(\.path) == ["/v1/called"])
+        #expect(server.requests.first?.headers["x-answers"] == "1")
+    }
+
     @Test func streamedAudioFallsBackWithoutChangingIdentityOrApprovalContext() async throws {
         let server = try await Server { request, number in
             if request.path == "/v1/audio" { return .reply(200) }
@@ -146,14 +154,35 @@ extension MacTests {
         #expect(sent.map { $0.headers["x-offset"] } == ["0", "4", nil])
         #expect(sent.map { $0.headers["content-length"] } == ["4", "4", "52"])
         #expect(sent.dropFirst().allSatisfy { $0.headers["x-locked"] == "1" && $0.headers["x-by-itself"] == "1" })
+        #expect(sent.dropFirst().allSatisfy { $0.headers["x-knows"] == "aside" && $0.headers["x-called"] == nil })
+    }
+
+    @Test func onlyAsksForACountdownIfSomeoneCanSeeIt() async throws {
+        let server = try await Server { _, _ in .reply(200, #"{"status":"accepted"}"#) }
+        var request = Request(spoken: [1, 2])
+        _ = try await Mac(server.address).say(request, within: 10)
+        request.seesCountdown = true
+        _ = try await Mac(server.address).say(request, within: 10)
+        _ = try await Mac(server.address).say(Request(typed: "hi"), within: 10)
+        #expect(server.requests.map { $0.headers["x-knows"] } == ["aside", "aside, countdown", "aside"])
+        #expect(server.requests.map { $0.headers["x-called"] } == ["1", "1", nil])
     }
 
     @Test func playsSpeechPartsAndReturnsUnreadText() async throws {
-        let server = try await Server { _, _ in .reply(200, "\u{1}\0\0\0\u{2}ab\0\0\0\0\u{4}rest") }
-        var audio = Data()
-        let rest = try await Mac(server.address).speechParts("id", from: 2) { audio += $0 }
-        #expect(rest == "rest" && audio == Data("ab".utf8))
-        #expect(server.requests.first?.headers["x-from"] == "2")
+        let server = try await Server { _, _ in .reply(200, "\u{3}\0\0\0\u{3}Hi.\u{1}\0\0\0\u{2}ab\u{3}\0\0\0\u{4}Bye.\u{1}\0\0\0\u{2}cd\0\0\0\0\u{4}rest") }
+        var heard: [String] = []
+        let rest = try await Mac(server.address).speechParts("id", from: 2, says: { heard.append($0) }) { heard.append(String(decoding: $0, as: UTF8.self)) }
+        #expect(rest == "rest" && heard == ["Hi.", "ab", "Bye.", "cd"])
+        #expect(server.requests.first?.headers["x-from"] == "2" && server.requests.first?.headers["x-says"] == "1")
+    }
+
+    @Test func scrollsOnlyOnceEvenIfTheMacRefuses() async throws {
+        let server = try await Server { _, _ in .reply(409, #"{"error":"There is no window to scroll."}"#) }
+        let error = await #expect(throws: Refused.self) { try await Mac(server.address, token: "secret").scroll("view", by: -250) }
+        #expect(error?.status == 409 && error?.message == "There is no window to scroll.")
+        let request = try #require(server.requests.first), sent = try #require(JSONSerialization.jsonObject(with: Data(request.body)) as? [String: Int])
+        #expect(server.requests.count == 1 && request.path == "/v1/scroll" && request.headers["x-live"] == "view")
+        #expect(sent["by"] == -250 && (1 ... Int(UInt32.max)).contains(sent["id"] ?? 0))
     }
 
     @Test func coordinatesGreetingsAndAcknowledgesAlerts() async throws {
@@ -162,6 +191,19 @@ extension MacTests {
         #expect(try await mac.called())
         try await mac.acknowledge(UUID())
         #expect(server.requests.map(\.path) == ["/v1/called", "/v1/agent-alert/ack"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func looksForNewsAndLetsGoAgain() async throws {
+        let server = try await Server { _, _ in
+            .raw("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: state\ndata: {\"seq\":1,\"phase\":\"idle\",\"agentAlerts\":[{\"id\":\"0F0E0D0C-0B0A-4908-8706-050403020100\",\"text\":\"The tests pass.\",\"lang\":\"en\"}]}\n\n")
+        }
+        #expect(await Mac(server.address).news().map(\.text) == ["The tests pass."])
+        let gone = try await Server { _, _ in .hangUp }, silent = try await Server { _, _ in .silence }
+        #expect(await Mac(gone.address).news().isEmpty)
+        let look = Task { await Mac(silent.address).news() }
+        while silent.requests.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        look.cancel()
+        #expect(await look.value.isEmpty)
     }
 
     @Test func onlyAGreetingAtTheStartWakesJarvis() {

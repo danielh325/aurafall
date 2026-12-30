@@ -72,6 +72,29 @@ struct NarratorTests {
         #expect(narrator.next(MacState(seq: 9, reply: "Done.")) == Line(text: "Done."))   // the same words as last time
     }
 
+    @Test func aCountdownIsSilentButTheSameQuestionIsAskedIfItStopsCounting() {
+        var narrator = narrator()
+        narrator.sent()
+        let asked = MacState(seq: 6, phase: .confirming, heard: "send it", confirm: Confirm(id: "c1", what: "Send it", secondsLeft: 5))
+        #expect(narrator.next(asked) == nil)
+        #expect(narrator.next(with(asked) { $0.seq = 7; $0.confirm?.secondsLeft = 4 }) == nil)
+        #expect(narrator.next(with(asked) { $0.seq = 8; $0.confirm?.secondsLeft = nil }) == Line(text: "Send it? Say yes or no."))
+        #expect(narrator.next(MacState(seq: 9, heard: "send it", reply: "Sent.")) == Line(text: "Sent."))
+    }
+
+    @Test func saysARemarkOnceAndOnlyWhileTheReplyIsStillToCome() {
+        var narrator = narrator()
+        let busy = MacState(seq: 6, phase: .acting, heard: "open chrome", aside: Aside(id: "a1", text: "One moment.", speech: "s5"))
+        #expect(narrator.meanwhile(busy) == nil)   // nobody here waits
+        narrator.sent()
+        #expect(narrator.next(busy) == nil)
+        #expect(narrator.meanwhile(busy) == Line(text: "One moment.", speech: "s5"))
+        #expect(narrator.meanwhile(busy) == nil)
+        let done = MacState(seq: 7, heard: "open chrome", reply: "Chrome is open.", aside: Aside(id: "a2", text: "Nearly there."))
+        #expect(narrator.next(done) == Line(text: "Chrome is open."))
+        #expect(narrator.meanwhile(done) == nil)
+    }
+
     @Test func asksForAYesOnceThenSaysTheResult() {
         var narrator = narrator()
         narrator.sent()

@@ -7,6 +7,7 @@ nonisolated final class Server: Sendable {
     struct Request {
         var path: String
         var headers: [String: String]   // names in lower case
+        var body = Data()
         var connection: Int
     }
 
@@ -63,8 +64,8 @@ nonisolated final class Server: Sendable {
                 guard let more = await Self.read(connection) else { return }
                 received += more
             }
+            let request = Request(path: String(lines[0].split(separator: " ")[1]), headers: headers, body: received.prefix(length), connection: number)
             received = Data(received.dropFirst(length))
-            let request = Request(path: String(lines[0].split(separator: " ")[1]), headers: headers, connection: number)
             let count = seen.withLock { $0.append(request); return $0.count }
             switch answer(request, count) {
             case .reply(let status, let body, let extra):

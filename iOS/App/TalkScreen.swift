@@ -6,7 +6,11 @@ struct TalkScreen: View {
     @State private var isWatching = false
     @State private var asksToListen = false
     @State private var showsHelp = false
+    @Environment(\.openURL) private var openURL
+    @State private var showsControls = false
     @State private var asksToRemove = false
+    @AppStorage("scrollDistance") private var scrollDistance = LiveSize.medium
+    @AppStorage("captionSize") private var captionSize = LiveSize.medium
     @Namespace private var screen
 
     var body: some View {
@@ -25,6 +29,8 @@ struct TalkScreen: View {
         }
         .fullScreenCover(isPresented: $isWatching) { WatchScreen().navigationTransition(.zoom(sourceID: "screen", in: screen)) }
         .sheet(isPresented: $showsHelp) { HelpScreen() }
+        .sheet(isPresented: $showsControls) { if let controls = phone.controls { ControlsScreen(controls: controls) } }
+        .fullScreenCover(item: Binding(get: { phone.training }, set: { if $0 == nil { phone.endTraining() } })) { VoiceScreen(training: $0) }
         .sensoryFeedback(.success, trigger: phone.acceptedCount)
         .alert("Hands-Free", isPresented: $asksToListen) {
             Button("Cancel", role: .cancel) {}
@@ -37,6 +43,8 @@ struct TalkScreen: View {
         .onChange(of: ui.status) { if !ui.isListening && !ui.isSpeaking { AccessibilityNotification.Announcement(ui.status).post() } }
         .onChange(of: ui.notice) { if let text = ui.notice?.text, !ui.isSpeaking { AccessibilityNotification.Announcement(text).post() } }
     }
+
+    private var sizes: some View { ForEach(LiveSize.allCases, id: \.self) { Text($0.name) } }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         @Bindable var phone = phone
@@ -65,6 +73,13 @@ struct TalkScreen: View {
                 }
                 .pickerStyle(.menu)
                 Button("Enable Completion Alerts", systemImage: "bell") { phone.enableNotifications() }
+                Button("Teach Your Mac Your Voice", systemImage: "person.wave.2") { phone.train() }.disabled(!phone.canTrain)
+                Button("Settings of \(phone.ui.macName ?? "")", systemImage: "slider.horizontal.3") { showsControls = true }
+                Button("App Language", systemImage: "globe") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+                Menu("Live Screen", systemImage: "macbook") {
+                    Picker("Scroll Distance", selection: $scrollDistance) { sizes }.pickerStyle(.menu)
+                    Picker("Caption Size", selection: $captionSize) { sizes }.pickerStyle(.menu)
+                }
                 Button("Help", systemImage: "questionmark.circle") { showsHelp = true }
                 Divider()
                 Button("Remove This Mac…", systemImage: "trash", role: .destructive) { asksToRemove = true }
@@ -109,7 +124,7 @@ private struct Conversation: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Label(notice.text, systemImage: "info.circle.fill").font(.callout)
                     if let unsent = notice.unsent { Button("Send Again") { phone.sendAgain(unsent) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
-                    if notice.needsMicrophone { Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
+                    if notice.needsSettings { Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
                 }
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -121,12 +136,12 @@ private struct Conversation: View {
 }
 
 /// Light from below that follows the voice, for the glass to play with.
-private struct Glow: View {
+struct Glow: View {
     @Environment(Phone.self) private var phone
     @Environment(\.accessibilityReduceMotion) private var isStill
 
     var body: some View {
-        let isOn = phone.ui.isListening || phone.ui.inConversation, voice = isStill ? 0 : phone.level
+        let isOn = phone.ui.isListening || phone.ui.inConversation || phone.training?.isUnderway == true, voice = isStill ? 0 : phone.level
         EllipticalGradient(colors: [.coral.opacity(isOn ? 0.55 : 0.22), .clear], center: .bottom, startRadiusFraction: 0, endRadiusFraction: 0.9)
             .frame(height: 420)
             .scaleEffect(y: 1 + voice * 0.5, anchor: .bottom)

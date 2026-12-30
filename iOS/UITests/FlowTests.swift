@@ -65,6 +65,20 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.buttons["Stop Everything"].waitForNonExistence(timeout: 4))   // it would have taken 8 seconds
     }
 
+    @MainActor func testACountdownGoesAheadUnlessYouSayNo() async throws {
+        let app = try await open(), counts = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Goes ahead by itself in")).firstMatch
+        type("Send it soon", app)
+        app.keyboards.buttons["Send"].tap()
+        XCTAssert(counts.waitForExistence(timeout: 10))
+        shoot("countdown")
+        XCTAssert(app.staticTexts["Sent."].waitForExistence(timeout: 30))
+        type("Send it soon", app)
+        app.keyboards.buttons["Send"].tap()
+        XCTAssert(counts.waitForExistence(timeout: 10))
+        app.buttons["No"].tap()
+        XCTAssert(app.staticTexts["I didn't send it."].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testLookingAtTheMacsScreen() async throws {
         let app = try await open()
         app.buttons["See Your Mac’s Screen"].tap()
@@ -74,13 +88,69 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.buttons["Type"].waitForExistence(timeout: 10))
     }
 
+    @MainActor func testReadingAlongAndScrollingOnTheMacsScreen() async throws {
+        let app = try await open(), device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        app.buttons["See Your Mac’s Screen"].tap()
+        XCTAssert(app.images["The screen of Test Mac"].waitForExistence(timeout: 20))
+        let captions = app.buttons["Captions"]
+        if !captions.isSelected { captions.tap() }
+        XCTAssert(captions.isSelected)
+        let long = "The build is done. All of the tests pass, and nobody has to do anything else today. Tomorrow there is a new version to look at."
+        try await mock("later", long)
+        XCTAssert(app.buttons[long].waitForExistence(timeout: 10))
+        shoot("captions")
+        app.buttons[long].tap()
+        shoot("captions-whole")
+        device.orientation = .landscapeLeft
+        XCTAssert(app.buttons["Scroll down"].waitForExistence(timeout: 10))
+        shoot("captions-on-its-side")
+        try await mock("scroll", "There is no window to scroll.")
+        app.buttons["Scroll down"].tap()
+        XCTAssert(app.staticTexts["There is no window to scroll."].waitForExistence(timeout: 10))
+        try await mock("scroll", "")
+        captions.tap()
+        XCTAssert(app.buttons[long].waitForNonExistence(timeout: 10))
+    }
+
+    @MainActor func testAlertsArriveWhileTheAppIsClosed() async throws {
+        let app = try await open(["JARVIS_NEWS": "1"]), springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        app.buttons["More"].tap()
+        app.buttons["Enable Completion Alerts"].tap()
+        let allow = springboard.alerts.buttons.matching(NSPredicate(format: "label == %@", "Allow")).firstMatch
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        XCTAssert(app.staticTexts["Completion alerts are on."].waitForExistence(timeout: 10))
+        try await mock("alert", "The tests pass.")
+        XCUIDevice.shared.press(.home)
+        XCTAssert(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "The tests pass.")).firstMatch.waitForExistence(timeout: 20))
+        shoot("alert")
+        app.terminate()
+        app.launch()
+        let kept = app.staticTexts["The tests pass."]
+        XCTAssert(kept.waitForExistence(timeout: 10))
+        app.buttons["Clear Alerts"].tap()
+        XCTAssert(kept.waitForNonExistence(timeout: 5))
+    }
+
     @MainActor func testHelpAndRemoving() async throws {
         let app = try await open()
+        type("Open Chrome", app)
+        Self.send(app).tap()
+        XCTAssert(app.staticTexts["Chrome is open."].waitForExistence(timeout: 20))
         app.buttons["More"].tap()
         shoot("menu")
         app.buttons["Help"].tap()
         XCTAssert(app.staticTexts["Talking"].waitForExistence(timeout: 10))
         shoot("help")
+        let lately = app.buttons["What Happened Lately"]
+        for _ in 0 ..< 6 where !(lately.exists && lately.isHittable) { app.swipeUp(velocity: .slow) }
+        lately.tap()
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Request to your Mac'")).firstMatch.waitForExistence(timeout: 5))
+        shoot("help-lately")
+        app.buttons["Clear"].tap()
+        XCTAssert(app.staticTexts["Nothing yet."].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(app.buttons["Close"].waitForExistence(timeout: 5))
         app.buttons["Close"].tap()
         app.buttons["More"].tap()
         app.buttons["Remove This Mac…"].tap()
@@ -98,8 +168,84 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.staticTexts["Unclear. Try a clear yes or no."].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testTheMacLearnsTheVoice() async throws {
+        try await mock("voice", "ready")
+        let app = try await open(["JARVIS_OWNER": "yes"])
+        app.buttons["More"].tap()
+        app.buttons["Teach Your Mac Your Voice"].tap()
+        let begin = app.buttons.matching(NSPredicate(format: "label IN {'Begin', 'Train Again'} AND isEnabled == true")).firstMatch
+        XCTAssert(begin.waitForExistence(timeout: 10))
+        shoot("voice-before")
+        begin.tap()
+        XCTAssert(app.staticTexts["Good morning."].waitForExistence(timeout: 10))
+        XCTAssert(app.staticTexts["That didn’t sound like this sentence. Please read it once more."].waitForExistence(timeout: 20))
+        shoot("voice-sentence")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(app.alerts.buttons["Keep Going"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Keep Going"].tap()
+        XCTAssert(app.staticTexts["Your Mac recognized you in 1 of 1 new sentences."].waitForExistence(timeout: 60))
+        shoot("voice-over")
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Talk"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testTheMacsSettings() async throws {
+        guard FileManager.default.fileExists(atPath: "/tmp/jarvis-pages/settings-en.json") else { throw XCTSkip("Write the Mac's settings first, as Android/Jarvis/mock_mac.py says") }
+        let app = try await open(["JARVIS_OWNER": "yes"])
+        openSettings(app)
+        shoot("settings")
+        page("Voice and language", app).tap()
+        let aloud = app.switches["Read replies aloud"]
+        XCTAssert(aloud.waitForExistence(timeout: 5))
+        shoot("settings-voice")
+        let changed = aloud.value as? String == "1" ? "0" : "1"
+        aloud.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()   // the middle of the row does nothing
+        await fulfillment(of: [expectation(for: NSPredicate(format: "value == %@", changed), evaluatedWith: aloud)], timeout: 10)
+
+        app.terminate()
+        app.launch()   // now only the Mac can know what was changed
+        openSettings(app)
+        page("Voice and language", app).tap()
+        XCTAssert(aloud.waitForExistence(timeout: 5))
+        XCTAssertEqual(aloud.value as? String, changed)
+
+        app.navigationBars.buttons.firstMatch.tap()
+        page("Stay awake", app).tap()
+        app.buttons["Start"].firstMatch.tap()
+        XCTAssert(app.staticTexts["Saved."].waitForExistence(timeout: 10))
+        shoot("settings-saved")
+
+        app.navigationBars.buttons.firstMatch.tap()
+        page("Tasks and shortcuts", app).tap()
+        app.buttons["New task"].firstMatch.tap()
+        let start = app.navigationBars["New task"].buttons["Start"]
+        XCTAssert(start.waitForExistence(timeout: 5))
+        start.tap()
+        XCTAssert(app.staticTexts["Say what to do."].waitForExistence(timeout: 10))   // and what was filled in is still there
+        shoot("settings-form")
+        let kinds = [XCUIElement.ElementType.textField, .textView].map(\.rawValue)
+        let action = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Do this' AND elementType IN %@", kinds)).firstMatch
+        for _ in 0 ..< 4 where !action.isHittable { app.swipeUp(velocity: .slow) }
+        action.tap()
+        action.typeText("Open Mail")
+        start.tap()
+        XCTAssert(app.staticTexts["Saved."].waitForExistence(timeout: 10))
+        XCTAssertFalse(start.exists)
+    }
+
+    @MainActor private func openSettings(_ app: XCUIApplication) {
+        XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
+        app.buttons["More"].tap()
+        app.buttons["Settings of Test Mac"].tap()
+        XCTAssert(page("Voice and language", app).waitForExistence(timeout: 15))
+    }
+
+    @MainActor private func page(_ title: String, _ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+    }
+
     /// Opens the app, connected to the pretend Mac. Instead of the microphone it hears somebody talk for a second and a half.
-    @MainActor private func open() async throws -> XCUIApplication {
+    @MainActor private func open(_ environment: [String: String] = [:]) async throws -> XCUIApplication {
         do { try await mock("hear", "open chrome") } catch { throw XCTSkip("Start the pretend Mac first: python3 Android/Jarvis/mock_mac.py") }
         let file = FileManager.default.temporaryDirectory.appending(path: "voice.pcm")
         let voice = (0 ..< 24_000).map { i -> Int16 in
@@ -109,6 +255,7 @@ final class FlowTests: XCTestCase {
         try voice.withUnsafeBytes { try Data($0).write(to: file) }
         let app = XCUIApplication()
         app.launchEnvironment["JARVIS_HEARS"] = file.path
+        app.launchEnvironment.merge(environment) { $1 }
         app.launch()
         app.terminate()
         app.launch()   // the first time iOS may have been quicker, to update an old Live Activity, and then it would hear the real microphone

@@ -763,7 +763,7 @@
 "Which apps it tells you about" = "为哪些应用发送提醒";
 "Your answers, what it learned from them, and learning from reactions" = "你的回答、从中学到的内容，以及从反应中学习";
 "Say what to do." = "请说明要做什么。";
-"Alerts wait then, and there are no sounds. If you ask for something, you get a quiet answer. The Android app does the same." = "这段时间内提醒会等待，也没有任何声音。如果你提出请求，会得到安静的回答。Android 应用也一样。";
+"Alerts wait then, and there are no sounds. If you ask for something, you get a quiet answer. The phone apps do the same." = "这段时间内提醒会等待，也没有任何声音。如果你提出请求，会得到安静的回答。手机应用也一样。";
 "Corrected, stopped or repeated" = "被纠正、停止或重复";
 "%lld of 100 requests" = "每 100 个请求中有 %lld 个";
 "Delete this and what was learned from it" = "删除这一条以及从中学到的内容";

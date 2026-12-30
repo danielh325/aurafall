@@ -4,7 +4,13 @@ import Foundation
 nonisolated struct Notice: Equatable {
     var text: String
     var unsent: Request?
-    var needsMicrophone = false
+    var needsSettings = false
+}
+
+/// How hands-free has worked since it was last turned on.
+nonisolated struct Tally: Codable, Equatable {
+    var seconds: TimeInterval = 0
+    var greetings = 0, unanswered = 0
 }
 
 /// Everything the screen, the Lock Screen and the Dynamic Island show.
@@ -21,6 +27,7 @@ nonisolated struct Ui: Equatable {
     var isMacReady = true
     var isWaiting = false
     var isSpeaking = false
+    var saying: Saying?
     var notice: Notice?
     var canRepeat = false
 
@@ -44,7 +51,9 @@ nonisolated struct Ui: Equatable {
         if isListening { return (String(localized: "Listening"), "waveform") }
         if isRetrying { return (isMacReady ? String(localized: "No connection. Trying again") : String(localized: "Your Mac isn’t ready yet. Trying again"), nil) }
         if isSending { return (String(localized: "Sending"), nil) }
-        if state?.confirm != nil { return (String(localized: "Needs your yes or no"), "questionmark.bubble.fill") }
+        if let confirm = state?.confirm {
+            return confirm.secondsLeft == nil ? (String(localized: "Needs your yes or no"), "questionmark.bubble.fill") : (String(localized: "Pending"), nil)
+        }
         if state?.question != nil { return (String(localized: "Has a question for you"), "questionmark.bubble.fill") }
         if state?.phase == .error { return (label ?? String(localized: "Something went wrong"), "exclamationmark.triangle.fill") }
         if state?.phase == .thinking || state?.phase == .acting { return (String(localized: "Pending"), nil) }
@@ -60,7 +69,17 @@ nonisolated struct Ui: Equatable {
     var activity: TalkActivity.ContentState? {
         if handsFree && !isBusy { return .init(step: .listening, status: publicStatus) }
         guard isBusy else { return nil }
-        let asks = state?.confirm != nil || state?.question != nil
+        let asks = (state?.confirm).map { $0.secondsLeft == nil } ?? (state?.question != nil)
         return .init(step: isListening ? .listening : asks && !isSending ? .asking : .working, status: publicStatus)
     }
+}
+
+/// What to send if the return key was pressed. It says Send, but in a field that grows it makes a new line where the cursor is, and iOS
+/// may correct the word before it in the same moment. Pasted text waits, because there may be more to say about it.
+nonisolated func sentByReturn(_ old: String, _ new: String) -> String? {
+    let same = zip(old, new).prefix { $0 == $1 }.count, word = new.dropFirst(same).prefix { !$0.isNewline }
+    let end = same + word.count, rest = new.dropFirst(end + 1), before = old.dropFirst(same)
+    guard end < new.count, before.hasSuffix(rest), !before.dropLast(rest.count).contains(where: \.isNewline),
+          word.isEmpty || !old.isEmpty && !word.contains(" ") else { return nil }
+    return String(new.prefix(end) + rest)
 }

@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import Synchronization
 
@@ -16,12 +17,20 @@ final class Sound {
     /// Ends the recording, also if the microphone isn't on yet.
     var isFinished = false { didSet { if isFinished { microphone?.stop() } } }
     /// Something else took over the sound, or the headphones are gone.
-    var onLoss: () -> Void = {}
+    var onLoss: (_ toOther: Bool) -> Void = { _ in }
+    /// Somebody has begun to say something and may go on.
+    private(set) var isMidSentence = false
     /// The person talked through headphones or in the car, so the phone doesn't read the reply out to everyone if these are gone by then.
     var isPrivate = false
 
     /// Music, a podcast or a video in another app.
     var othersPlay: Bool { AVAudioSession.sharedInstance().isOtherAudioPlaying }
+
+    /// The user's quiet hours, set on the Mac and kept here because it can be out of reach.
+    var quiet: Quiet? = saved("quiet") { didSet { if quiet != oldValue { save(quiet, as: "quiet") } } }
+    var isQuiet: Bool { quiet?.isNow == true }
+    var mayInterrupt: Bool { !isQuiet && !othersPlay }
+    private var volume: Float { isQuiet ? 0.3 : 1 }
 
     private var isInUse = false
     private var resting: Task<Void, Never>?
@@ -33,14 +42,14 @@ final class Sound {
             let hasBegun = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if hasBegun { self.onLoss() } else if !self.isInUse { self.rest() }
+                if hasBegun { self.onLoss(true) } else if !self.isInUse { self.rest() }
             }
         }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             let isUnplugged = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
             MainActor.assumeIsolated {   // not out loud for everyone; it can still be read in the app
                 guard let self, isUnplugged, self.isInUse, self.microphone == nil else { return }
-                if Self.isOutLoud { self.onLoss() }
+                if Self.isOutLoud { self.onLoss(false) }
             }
         }
     }
@@ -51,10 +60,16 @@ final class Sound {
 
     /// Records until the person stops talking or `isFinished`. Nil if there was nothing to hear. The notes are for people who don't look at the phone.
     func record(withNotes: Bool, live: LiveAudio?, wake: WakePhrase? = nil, onLevel: (Double) -> Void) async throws -> [Int16]? {
+        isMidSentence = false
+        let isQuiet = isQuiet
+        if withNotes && isQuiet {   // before the microphone is on, because iOS doesn't vibrate while it is
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+            try await Task.sleep(for: .milliseconds(400))
+        }
         try await take(.recording)
         defer { giveBack() }
         isPrivate = !Self.isOutLoud
-        if withNotes { _ = await play(wav(tone(660, 880))) }
+        if withNotes && !isQuiet { _ = await play(wav(tone(660, 880))) }
         let microphone = try await Microphone.open()
         self.microphone = microphone
         defer {
@@ -65,7 +80,7 @@ final class Sound {
         let samples = await listen(to: microphone, live, wake, onLevel)
         microphone.stop()
         try Task.checkCancellation()
-        if withNotes { _ = await play(wav(tone(880, 660))) }
+        if withNotes && !isQuiet { _ = await play(wav(tone(880, 660))) }
         return samples
     }
 
@@ -79,7 +94,9 @@ final class Sound {
                 let level = loudness(all[heard ..< heard + frame])
                 heard += frame
                 onLevel(level)
+                end.patience = patience(live, wake)
                 let verdict = end.hear(level)
+                isMidSentence = end.heardSpeech
                 wake?.append(all[heard - frame ..< heard])
                 // Withhold short greetings and goodbyes until the local recognizer has classified them.
                 if let wake, !canUpload, !wake.words.isEmpty, Greeting(wake.words) == .other {
@@ -97,24 +114,34 @@ final class Sound {
         return all.count > sampleRate / 2 ? all : nil   // less than half a second is a double press, not a request
     }
 
+    /// How long a pause may last. What follows its name goes to the Mac only at the end, so the Mac can't judge that.
+    private func patience(_ live: LiveAudio?, _ wake: WakePhrase?) -> Int {
+        switch wake.map({ Greeting($0.words) }) {
+        case .hello, .bye: EndOfSpeech.pause
+        case .continuation: EndOfSpeech.unsure
+        case .other, nil: live?.patience ?? EndOfSpeech.pause
+        }
+    }
+
     // MARK: Playing
 
     /// Plays the Mac's recording, or says `text` with the phone's own voice for `lang`.
-    func say(_ text: String, _ recording: Data?, in lang: Lang, _ manner: Manner) async throws {
+    func say(_ text: String, _ recording: Data?, in lang: Lang, _ manner: Manner, begins: (String?) -> Void = { _ in }) async throws {
         try await take(.speaking(manner))
         defer { giveBack() }
         if isPrivate && Self.isOutLoud {
             try await Task.sleep(for: .milliseconds(400))   // headphones that are still there may take a moment
             if Self.isOutLoud { return }
         }
+        begins(nil)
         if let recording, await play(recording) { return }
-        let playing = Playing()
+        let playing = Playing(volume)
         await playing.say(text, in: lang)
         withExtendedLifetime(playing) {}
     }
 
     private func play(_ recording: Data) async -> Bool {
-        let playing = Playing()
+        let playing = Playing(volume)
         defer { withExtendedLifetime(playing) {} }   // whatever plays doesn't hold on to it
         return await playing.play(recording)
     }
@@ -252,11 +279,15 @@ nonisolated private final class Microphone: @unchecked Sendable {   // after ope
 /// Plays or says one thing to its end, or until the task is cancelled.
 private final class Playing: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
     private let (ended, end) = AsyncStream<Never>.makeStream()
+    private let volume: Float
+
+    init(_ volume: Float) { self.volume = volume }
 
     /// False if the phone can't play it.
     func play(_ recording: Data) async -> Bool {
         guard let player = try? AVAudioPlayer(data: recording) else { return false }
         player.delegate = self
+        player.volume = volume
         guard player.play() else { return false }
         for await _ in ended {}
         player.stop()
@@ -268,6 +299,7 @@ private final class Playing: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesize
         let language = lang == .zh ? "zh-CN" : isOther ? AVSpeechSynthesisVoice.currentLanguageCode() : "en-US"
         let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == language && !$0.voiceTraits.contains(.isNoveltyVoice) }
         let words = AVSpeechUtterance(string: text)
+        words.volume = volume
         words.voice = voices.max { $0.quality.rawValue < $1.quality.rawValue }
         let synthesizer = AVSpeechSynthesizer()
         synthesizer.delegate = self
@@ -284,13 +316,15 @@ private final class Playing: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesize
 
 extension Sound {
     /// Schedule each piece as soon as it arrives. A reconnect resumes at the first unscheduled byte.
-    func stream(_ id: String, from mac: Mac, lang: Lang, manner: Manner) async throws -> Bool {
+    /// `begins` gets nil once there is sound, and the words of each sentence when it can be heard.
+    func stream(_ id: String, from mac: Mac, lang: Lang, manner: Manner, begins: @escaping @MainActor (String?) -> Void = { _ in }) async throws -> Bool {
         try await take(.speaking(manner))
         defer { giveBack() }
         if isPrivate && Self.isOutLoud { return true }
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1) else { return false }
         engine.attach(player)
+        player.volume = volume
         engine.connect(player, to: engine.mainMixerNode, format: format)
         try engine.start()
         defer { player.stop(); engine.stop() }
@@ -298,7 +332,12 @@ extension Sound {
         let queued = Mutex(0)
         for attempt in 0..<2 {
             do {
-                rest = try await mac.speechParts(id, from: offset) { bytes in
+                rest = try await mac.speechParts(id, from: offset, says: { sentence in
+                    guard let mark = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1) else { return }   // one silent sample, which is over when the sentence begins
+                    mark.frameLength = 1
+                    mark.floatChannelData?[0][0] = 0
+                    player.scheduleBuffer(mark, completionCallbackType: .dataPlayedBack) { _ in Task { @MainActor in begins(sentence) } }
+                }) { bytes in
                     try Task.checkCancellation()
                     let count = AVAudioFrameCount(bytes.count / 2)
                     guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
@@ -311,7 +350,10 @@ extension Sound {
                     player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
                         queued.withLock { $0 -= 1 }
                     }
-                    if offset == 0 { player.play() }
+                    if offset == 0 {
+                        player.play()
+                        begins(nil)
+                    }
                     offset += bytes.count
                 }
                 break
@@ -324,7 +366,8 @@ extension Sound {
         let deadline = uptime() + Double(offset) / 48000 + 2
         while queued.withLock({ $0 > 0 }) && uptime() < deadline && engine.isRunning { try await Task.sleep(for: .milliseconds(25)) }
         if !rest.isEmpty {
-            let playing = Playing()
+            begins(nil)
+            let playing = Playing(volume)
             await playing.say(rest, in: lang)
             withExtendedLifetime(playing) {}
         }

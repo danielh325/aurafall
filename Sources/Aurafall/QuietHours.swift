@@ -30,7 +30,7 @@ struct QuietHoursSettings: View {
                 DatePicker("To", selection: time($settings.quietTo), displayedComponents: .hourAndMinute)
             }
         } header: { Text("Quiet hours") } footer: {
-            Hint("Alerts wait then, and there are no sounds. If you ask for something, you get a quiet answer. The Android app does the same.")
+            Hint("Alerts wait then, and there are no sounds. If you ask for something, you get a quiet answer. The phone apps do the same.")
         }
     }
 

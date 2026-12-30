@@ -24,6 +24,7 @@ nonisolated struct Request: Equatable {
     var handsFree = false
     var locked = false
     var nameEnds: Int?
+    var seesCountdown = false
     let type: String
     let body: Data
     let confirm: Confirm?
@@ -115,6 +116,8 @@ final class Mac {
     func say(_ request: Request, within left: TimeInterval) async throws -> Answer {
         var headers = ["X-Request-ID": request.id, "X-Language": request.lang.rawValue, "X-Spoken-Ago": String(request.spokenAgo())]
         headers["X-Parts"] = "1"
+        headers["X-Knows"] = request.seesCountdown ? "aside, countdown" : "aside"
+        if request.isSpoken && (!request.handsFree || request.nameEnds != nil) { headers["X-Called"] = "1" }   // surely meant for the Mac
         if request.handsFree { headers["X-By-Itself"] = "1" }
         if request.locked { headers["X-Locked"] = "1" }
         if let end = request.nameEnds { headers["X-Name-Ends"] = String(end) }
@@ -132,13 +135,29 @@ final class Mac {
 
     private static let pcm = "audio/x-jarvis-pcm"
 
+    /// False once this Mac has shown that it can't tell whether a sentence is whole.
+    private(set) var judges = true
+
     func audio(_ data: Data, id: String, lang: Lang, offset: Int, preview: Bool) async throws {
-        _ = try await post("audio", data, type: Self.pcm, headers: ["X-Request-ID": id, "X-Language": lang.rawValue,
-            "X-Offset": String(offset), "X-Preview": preview ? "1" : "0"], within: 1.5)
+        _ = try await live("audio", data, ["X-Request-ID": id, "X-Language": lang.rawValue, "X-Offset": String(offset), "X-Preview": preview ? "1" : "0"])
     }
 
+    /// Whether what was sent up to byte `offset` sounds like a whole sentence.
+    func isWhole(_ id: String, at offset: Int) async throws -> Bool {
+        struct Judged: Decodable { var whole: Bool }
+        return try JSONDecoder().decode(Judged.self, from: await live("audio/whole", Data(), ["X-Request-ID": id, "X-Offset": String(offset)])).whole
+    }
+
+    private func live(_ path: String, _ data: Data, _ headers: [String: String]) async throws -> Data {
+        do { return try await post(path, data, type: Self.pcm, headers: headers, within: 1.5) } catch let no as Refused where no.status == 404 {
+            judges = false   // an older Mac
+            throw no
+        }
+    }
+
+    /// Tells the Mac that this iPhone has heard its name and answers, so that the Mac doesn't. An older one may answer itself, and then this is true.
     func called() async throws -> Bool {
-        try JSONDecoder().decode(Answer.self, from: await post("called", within: 1.6)).status == "mac"
+        try JSONDecoder().decode(Answer.self, from: await post("called", headers: ["X-Answers": "1"], within: 1.6)).status == "mac"
     }
 
     func acknowledge(_ id: UUID) async throws { _ = try await post("agent-alert/ack", json(["id": id.uuidString])) }
@@ -146,6 +165,42 @@ final class Mac {
     func confirm(_ id: String, _ approve: Bool, within left: TimeInterval) async throws { _ = try await post("confirm", json(["id": id, "approve": approve]), within: left) }
     func stop(within left: TimeInterval) async throws { _ = try await post("stop", within: left) }
     func unpair() async throws { _ = try await post("unpair", within: 5) }
+
+    // MARK: Voice
+
+    func voice(within left: TimeInterval) async throws -> VoiceState {
+        try await prepare()
+        return try JSONDecoder().decode(VoiceState.self, from: await once { try await answer(to: ask("voice", within: left), on: $0).file })
+    }
+
+    /// Only after making sure that the owner of this iPhone holds it.
+    func beginVoice(mandarin: Bool, within left: TimeInterval) async throws -> VoiceLessons {
+        try JSONDecoder().decode(VoiceLessons.self, from: await post("voice/begin", json(["owner": true, "mandarin": mandarin]), within: left))
+    }
+
+    func readAloud(_ training: String, _ n: Int, _ samples: [Int16], within left: TimeInterval) async throws -> ReadAloud {
+        let headers = ["X-Training": training, "X-Index": String(n)]
+        return try JSONDecoder().decode(ReadAloud.self, from: await post("voice/sentence", wav(samples), type: "audio/wav", headers: headers, within: left))
+    }
+
+    func learnVoice(_ training: String, within left: TimeInterval) async throws -> VoiceLearned {
+        try JSONDecoder().decode(VoiceLearned.self, from: await post("voice/learn", headers: ["X-Training": training], within: left))
+    }
+
+    /// Waits up to 20 s for settings unlike those with this tag, nil if they stayed the same.
+    func settings(unlike tag: String?, language: String) async throws -> MacSettings? {
+        try await prepare()
+        var request = ask("settings", within: Self.patience)
+        request.setValue(language, forHTTPHeaderField: "X-Language")
+        request.setValue(tag, forHTTPHeaderField: "If-None-Match")
+        let body = try await once { try await answer(to: request, on: $0).file }
+        return body.isEmpty ? nil : try JSONDecoder().decode(MacSettings.self, from: body)
+    }
+
+    func change(_ fields: [String: Any], id: String, language: String, within left: TimeInterval) async throws -> ControlAnswer {
+        try JSONDecoder().decode(ControlAnswer.self, from: await post("settings/change", json(fields), headers: ["X-Request-ID": id, "X-Language": language], within: left))
+    }
+
     func speech(_ id: String) async throws -> Data {
         try await prepare()
         return try await once { try await answer(to: ask("speech/\(id)", within: 15), on: $0).file }
@@ -171,6 +226,11 @@ final class Mac {
             pictures = nil
             throw error
         }
+    }
+
+    /// Scrolls the Mac's active window at once, down if positive. Asked only once, or a slow answer would make it scroll twice.
+    func scroll(_ view: String, by pixels: Int) async throws {
+        _ = try await post("scroll", json(["id": Int(UInt32.random(in: 1 ... .max)), "by": pixels]), headers: ["X-Live": view], within: 3)
     }
 
     /// Follows the Mac's state, now and after every change, until the connection ends. `onSign` is called for every sign of life.
@@ -203,6 +263,18 @@ final class Mac {
                 }
             }
         }
+    }
+
+    /// The alerts that wait on the Mac, for a short look while the app is closed. None if the Mac doesn't answer.
+    func news() async -> [CompletionAlert] {
+        let (states, found) = AsyncStream.makeStream(of: MacState.self)
+        let look = Task {
+            try? await events(onSign: {}, show: { found.yield($0) })
+            found.finish()
+        }
+        defer { look.cancel() }
+        for await state in states { return state.agentAlerts }
+        return []
     }
 
     /// Ends every connection, because they may have died unnoticed.
@@ -350,10 +422,11 @@ extension Mac {
 
 extension Mac {
     /// Uncompressed 24 kHz mono chunks, followed by text for the phone to read if synthesis failed.
-    func speechParts(_ id: String, from offset: Int, play: @escaping (Data) throws -> Void) async throws -> String {
+    func speechParts(_ id: String, from offset: Int, says: @escaping (String) -> Void = { _ in }, play: @escaping (Data) throws -> Void) async throws -> String {
         try await prepare()
         var request = ask("speech/\(id)/parts", within: 15)
         request.setValue(String(offset), forHTTPHeaderField: "X-From")
+        request.setValue("1", forHTTPHeaderField: "X-Says")
         func read(_ take: (Int) async throws -> Data) async throws -> String {
             while true {
                 let header = try await take(5)
@@ -361,6 +434,10 @@ extension Mac {
                 guard size <= 1 << 20 else { throw URLError(.badServerResponse) }
                 let data = try await take(size)
                 if header[0] == 0 { return String(decoding: data, as: UTF8.self) }
+                if header[0] == 3 {   // the words of the sound that comes next
+                    says(String(decoding: data, as: UTF8.self))
+                    continue
+                }
                 guard header[0] == 1, size > 0, size.isMultiple(of: 2) else { throw URLError(.badServerResponse) }
                 try play(data)
             }

@@ -1,5 +1,8 @@
 import Speech
 
+/// This iPhone can't recognize English by itself, or not right now.
+nonisolated struct NoRecognition: Error {}
+
 /// Only local recognition is allowed. Standby audio never goes to either server.
 final class WakePhrase {
     private let recognizer: SFSpeechRecognizer
@@ -8,6 +11,8 @@ final class WakePhrase {
     private(set) var words = ""
     private(set) var end = 0
     private(set) var failed = false
+    /// Called while it seems to be the name, each time there are new words. The person may still be talking then.
+    var onName: () -> Void = {}
     private var done = false
 
     static func authorize() async -> Bool {
@@ -18,7 +23,7 @@ final class WakePhrase {
 
     init() throws {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
-              recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { throw SoundBusy() }
+              recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { throw NoRecognition() }
         self.recognizer = recognizer
         request.requiresOnDeviceRecognition = true
         request.contextualStrings = ["Hi Jarvis", "Hey Jarvis", "Bye Jarvis"]
@@ -31,6 +36,7 @@ final class WakePhrase {
             Task { @MainActor in
                 guard let self else { return }
                 if !words.isEmpty { self.words = words; self.end = end }
+                if [Greeting.hello, .continuation].contains(Greeting(words)) { self.onName() }
                 self.failed = unavailable
                 self.done = final || error != nil
             }

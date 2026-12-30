@@ -32,10 +32,15 @@ A page can also open the app with `jarvis://pair?host=<mac>.<tailnet>.ts.net&cod
 - **Waiting for the reply:** iOS can suspend the app between recording and playback. Reopen it for delayed replies.
 - **Typed requests:** the reply is read out only if the iPhone isn't on silent. Lock the iPhone and it waits in the app instead.
 - **English and Mandarin** are detected automatically on compatible Macs. Enable **Understand Chinese** on the Mac. Choose a fixed language in **More** if needed.
-- **Hands-free** uses on-device English speech recognition. Tap the waveform and allow access, then say “Hi Jarvis” or “Hey Jarvis”. Anyone nearby can wake it. Say “Bye Jarvis” to return to standby, or tap the waveform to stop the microphone. Two quiet minutes while idle also return it to standby. Bring the app to the foreground to approve. Restart hands-free after a call.
-- **Live voice** sends fragments while you speak. The Mac can prepare a transcript during a pause. A 600 ms pause sends the request unless you hold the button. If streaming fails, the same request can be sent as a complete recording.
+- **App language:** the texts follow the iPhone's language. **More › App Language** opens the app's page in the iPhone's Settings, where **Language** lets you choose another one. What you speak is a separate choice.
+- **The Mac's settings:** **More › Settings of** your Mac shows the pages that the Mac offers to phones, as on Android. Settings that guard the Mac need Face ID, Touch ID or your passcode first.
+- **Your voice:** in **More › Teach Your Mac Your Voice** you read 12 sentences aloud for the Mac to learn from, and 4 more to test it. Only the owner of the iPhone can begin.
+- **Countdowns:** what the Mac does by itself after a countdown shows the seconds left, and **No** stops it. A locked iPhone, or one with VoiceOver, gets an ordinary question instead.
+- **Quiet hours:** while they last on the Mac, nothing in the app makes a sound by itself.
+- **Hands-free** uses on-device English speech recognition. Tap the waveform and allow access, then say “Hi Jarvis” or “Hey Jarvis”. Anyone nearby can wake it. Say “Bye Jarvis” to return to standby, or tap the waveform to stop the microphone. Two quiet minutes while idle also return it to standby. The Talk button works too: it begins a conversation without the name, and during one a tap sends what you are saying, or ends the conversation if you are silent. Bring the app to the foreground to approve. Restart hands-free after a call. **More › Help › What Happened Lately** shows when it recognized its name, without sound or words.
+- **Live voice** sends fragments while you speak. In a pause, the Mac prepares a transcript and says whether the sentence is whole. A whole one is sent after 600 ms, an unfinished one after 2 seconds. If you hold the button, it is sent when you let go. If streaming fails, the same request can be sent as a complete recording.
 - **Screen viewing** uses HEVC video on direct connections and individual pictures on older connections. Close private windows before watching.
-- **Completion alerts** appear in the conversation. Use **More › Enable Completion Alerts** for a generic notification while the app is running in the background. If iOS suspends Jarvis, reopen it to receive queued alerts.
+- **Completion alerts** appear in the conversation until you clear them. Use **More › Enable Completion Alerts** to also get them as notifications with their full text. While Jarvis is closed, it looks for them whenever iOS allows it, which can take a while. If you swipe Jarvis away in the app switcher, it stops looking until you open it again.
 
 ## Work on it
 
