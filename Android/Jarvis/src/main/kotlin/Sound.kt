@@ -256,7 +256,8 @@ class Sound(private val context: Context) {
                     if (!read.fill(frame)) throw SoundBusy()
                     val chunk = bytes(frame, frame.size)
                     pcm.write(chunk)
-                    val phrase = if (checkingName) greeting() else null
+                    // People pause between the two words, so it goes on looking after the sound has begun to go to the Mac. A longer sentence that ends in "bye" is the Mac's.
+                    val phrase = if (nameEnds == null && pcm.size() / 32 < GREETING_MS) greeting() else null
                     if (phrase == Greeting.BYE) {
                         onVoice(false)
                         return@withMicrophone Said(byteArrayOf(), null, goodbye = true)
@@ -642,6 +643,8 @@ class Sound(private val context: Context) {
         const val BEFORE_MS = 450
         const val ONSET_FRAMES = 2
         const val SHORT_MS = EndOfSpeech.PAUSE_MS
+        /** As long as it takes to say "bye … Jarvis" with a pause in it, and to notice it. */
+        const val GREETING_MS = 2_600
         /** People breathe in the middle of a long sentence, and many read it to themselves first. */
         const val SENTENCE_PAUSE_MS = 900
         const val READS_FIRST_MS = 12_000

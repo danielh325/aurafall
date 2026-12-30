@@ -51,7 +51,7 @@ class Stir {
 
 /**
  * Notices "Hey Jarvis" (and "Hi", "Hello") on this phone. Nothing it hears is kept or leaves the phone unless it does.
- * openWakeWord's models: sound becomes a spectrum, that becomes [FEATURES] numbers every 80 ms, and from the last 16 of those the last model says how sure it is.
+ * openWakeWord's models: sound becomes a spectrum, that becomes [FEATURES] numbers every 80 ms, and from the last 16 of those [GreetingModel] says how sure it is.
  */
 class WakeWord private constructor(private val env: OrtEnvironment, private val spectrum: OrtSession, private val features: OrtSession, private val name: OrtSession, private val greetings: GreetingModel) : AutoCloseable {
     private val lately = Lately(LOOK_BACK * STEP + OVERLAP)
@@ -136,7 +136,8 @@ class WakeWord private constructor(private val env: OrtEnvironment, private val 
             val (spectrum, features, name) = listOf("melspectrogram", "embedding_model", "hey_jarvis").map { file ->
                 env.createSession(context.assets.open("wake/$file.onnx").use { it.readBytes() }, options)
             }
-            val greetings = GreetingModel(context.assets.open("greetings.bin").use { it.readBytes() })
+            val (first, second) = listOf("greetings.bin", "greetings-2.bin").map { file -> context.assets.open(file).use { it.readBytes() } }
+            val greetings = GreetingModel(first, second)
             WakeWord(env, spectrum, features, name, greetings).also { it.quiet }
         } catch (e: OrtException) { cannot(e) } catch (e: IOException) { cannot(e) } catch (e: LinkageError) { cannot(e) }
 
