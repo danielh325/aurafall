@@ -4,7 +4,7 @@ import Foundation
 /// What a phone shows under "Settings": the same as the Mac's own pages, as far as it is of use from afar.
 extension PhoneControls {
     func all(_ t: Words) -> [JSON] {
-        [general(t), voice(t), alerts(t), tasks(t), stayAwake(t), usage(t), protected(t)]
+        [general(t), voice(t), alerts(t), tasks(t), saved(t), teach(t), stayAwake(t), usage(t), protected(t)]
     }
 
     private func page(_ id: String, _ title: String, _ detail: String, _ sections: [JSON]) -> JSON { ["id": id, "title": title, "detail": detail, "sections": sections] }
@@ -26,20 +26,23 @@ extension PhoneControls {
     }
     private func info(_ title: String, _ value: String) -> JSON { ["type": "info", "title": title, "value": value] }
     private func text(_ text: String) -> JSON { ["type": "note", "title": text] }
-    private func item(_ title: String, _ detail: String, badge: String? = nil) -> JSON {
-        var row: JSON = ["type": "item", "title": title, "detail": detail]
+    private func item(_ title: String, _ detail: String, badge: String? = nil, _ actions: [JSON]) -> JSON {
+        var row: JSON = ["type": "item", "title": title, "detail": detail, "actions": actions]
         row["badge"] = badge
         return row
     }
-
     private func button(_ action: JSON, isOn: Bool = true) -> JSON { ["type": "button", "title": action["title"] ?? "", "enabled": isOn, "actions": [action]] }
-    private func action(_ what: String, _ title: String, owner: Check? = nil) -> JSON {
-        var action: JSON = ["do": what, "title": title]
+
+    /// `ask`: what the phone asks before it does it. `form`: what is filled in first, with `values` in it.
+    private func action(_ what: String, on id: String = "", _ title: String, ask: String? = nil, isDanger: Bool = false, owner: Check? = nil, form: String? = nil, values: JSON? = nil, isNew: Bool = false) -> JSON {
+        var action: JSON = ["do": what, "on": id, "title": title]
+        action["ask"] = ask
+        if isDanger { action["danger"] = true }
         action["owner"] = owner?.rawValue
+        if let form { (action["form"], action["values"]) = (form, values ?? [:]) }
+        if let values, !isNew { action["was"] = Self.stamp(values) }
         return action
     }
-
-    private func option(_ value: Any, _ title: String) -> JSON { ["value": value, "title": title] }
 
     // MARK: Pages
 
@@ -126,19 +129,30 @@ extension PhoneControls {
             let every = task.every.map { t("Checks every \(t.time($0))", "每 \(t.time($0))检查一次") + (task.place.map { t(" in \($0.name)", "（\($0.name)）") } ?? "") }
             let last = task.state != .waiting ? nil : task.lastLook.map { t("Last check \(t.clock($0)): ", "上次检查 \(t.clock($0))：") + (task.problem ?? task.seen ?? t("not yet", "尚未发生")) }
             let detail = [t("When: ", "当：") + when, sends(task.message), every, t("Gives up: ", "最晚：") + t.clock(task.giveUp), last].compactMap { $0 }.joined(separator: "\n")
-            return item(task.action, detail, badge: state(task))
+            let isWaiting = task.state == .waiting
+            return item(task.action, detail, badge: state(task), (isWaiting ? [
+                action("task.edit", on: "\(task.id)", t("Edit", "修改"), form: "taskEdit", values: Self.values(of: TaskDraft(task, asNew: false), task)),
+                action("task.run", on: "\(task.id)", t("Run now", "现在执行"), ask: t("Do it now, without waiting for its time or condition?", "不等时间或条件，现在就执行吗？")),
+            ] : []) + [action("task.cancel", on: "\(task.id)", isWaiting ? t("Cancel task", "取消任务") : t("Stop", "停止"), ask: isWaiting ? t("Cancel this task?", "取消这个任务吗？") : t("Stop this task?", "停止这个任务吗？"), isDanger: true)])
         }
         let numbered = shortcuts.all.map { shortcut in
             item("\(shortcut.number) · \(shortcut.action)", [Self.summary(shortcut, t), sends(shortcut.message)].compactMap { $0 }.joined(separator: "\n"),
-                 badge: shortcuts.started(shortcut).map { $0.state == .waiting ? t("Waiting", "等待中") : t("Running", "执行中") })
+                 badge: shortcuts.started(shortcut).map { $0.state == .waiting ? t("Waiting", "等待中") : t("Running", "执行中") }, [
+                action("shortcut.edit", on: shortcut.id.uuidString, t("Edit", "修改"), form: "shortcut", values: Self.values(of: TaskDraft(shortcut), nil)),
+                action("shortcut.delete", on: shortcut.id.uuidString, t("Delete", "删除"), ask: t("Delete shortcut \(shortcut.number)?", "删除 \(shortcut.number) 号快捷任务吗？"), isDanger: true),
+            ])
         }
         let finished = over.prefix(20).map { task in
-            item(task.action, [task.ended.map { t.clock($0) }, task.result].compactMap { $0 }.joined(separator: "\n"), badge: state(task))
+            item(task.action, [task.ended.map { t.clock($0) }, task.result].compactMap { $0 }.joined(separator: "\n"), badge: state(task), [
+                action("task.add", t("Again…", "再来一次…"), form: "task", values: Self.values(of: TaskDraft(task, asNew: true), nil), isNew: true),
+                action("task.remove", on: "\(task.id)", t("Remove from list", "从列表移除"), isDanger: true),
+            ])
         }
+        let new = Self.values(of: TaskDraft(), nil), free = shortcuts.free(), blank = Self.values(of: TaskDraft(shortcut: free), nil)
         return page("tasks", t("Tasks and shortcuts", "任务与快捷任务"), t("\(waiting.count) waiting, \(shortcuts.all.count) shortcut\(shortcuts.all.count == 1 ? "" : "s")", "\(waiting.count) 个等待中，\(shortcuts.all.count) 个快捷任务"), [
-            section(t("Waiting", "等待中"), (rows.isEmpty ? [text(t("Nothing is waiting.", "没有等待中的任务。"))] : rows),
+            section(t("Waiting", "等待中"), (rows.isEmpty ? [text(t("Nothing is waiting.", "没有等待中的任务。"))] : rows) + [button(action("task.add", t("New task", "新任务"), form: "task", values: new, isNew: true))],
                     note: t("Done once, at a set time or when something happens. Your Mac has to be unlocked then.", "在设定的时间或某件事发生时执行一次。届时 Mac 必须已解锁。")),
-            section(t("Shortcuts", "快捷任务"), numbered.isEmpty ? [text(t("No shortcuts yet.", "还没有快捷任务。"))] : numbered,
+            section(t("Shortcuts", "快捷任务"), numbered + [button(action("shortcut.add", t("New shortcut", "新快捷任务"), form: "shortcut", values: blank, isNew: true), isOn: free != nil)],
                     note: t("Say or type a shortcut's number to start it.", "说出或输入编号即可开始。")),
         ] + (finished.isEmpty ? [] : [section(t("Finished", "已结束"), finished)]))
     }
@@ -150,6 +164,46 @@ extension PhoneControls {
         case .at(let hour, let minute): "下一个 \(time(hour * 60 + minute))，之后最多再试 \(span)"
         case .condition(let text): "当 \(text)，每 \(t.time(shortcut.every ?? 5))检查一次，最多等 \(span)"
         }
+    }
+
+    private func saved(_ t: Words) -> JSON {
+        let relearn = Relearn.shared, all = routines.all
+        let few = 30   // the phone gets all of the page at once
+        let rows = routines.ranked.prefix(few).map { saved -> JSON in
+            let isRunning = relearn.running == saved.words, outcome = relearn.outcome.flatMap { $0.words == saved.words ? $0.text : nil }
+            let also = saved.others.isEmpty ? nil : t("Also: ", "也可以说：") + saved.others.map(saved.shown).joined(separator: " · ")
+            return item(saved.shown, [saved.summary(limit: 4, in: t.isChinese ? .zh : .en), also, outcome].compactMap { $0 }.joined(separator: "\n"), badge: isRunning ? t("Relearning…", "正在重新学习…") : nil, isRunning ? [] : [
+                action("routine.rename", on: saved.words, t("Edit phrase", "修改说法"), form: "phrase", values: ["phrase": saved.shown], isNew: true)] + (saved.blanks > 0 ? [] : [
+                action("routine.relearn", on: saved.words, t("Relearn", "重新学习"), form: "relearn", values: ["request": saved.request], isNew: true)]) + [
+                action("routine.forget", on: saved.words, t("Forget", "忘掉"), ask: t("Forget “\(saved.shown)”? It can be learned again when you next ask for it.", "忘掉“\(saved.shown)”吗？下次你再要求时可以重新学会。"), isDanger: true),
+            ])
+        }
+        return page("routines", t("Saved routines", "已保存的流程"), "\(all.count)", [
+            section(t("What it does without the AI", "不经过 AI 直接执行"), rows.isEmpty ? [text(t("No saved routines yet. \(AppName.current) saves repeatable actions automatically.", "还没有保存的流程。\(AppName.current) 会自动保存可以重复的操作。"))] : rows + (all.count > few ? [text(t("\(all.count - few) more are on your Mac, in Settings › General › Routines.", "另外 \(all.count - few) 个在 Mac 的“设置 › 通用 › 流程”里。"))] : [])),
+        ])
+    }
+
+    private func teach(_ t: Words) -> JSON {
+        let rules = TeachRules.shared
+        let sections = TeachRule.Section.allCases.flatMap { part -> [JSON] in
+            let id = part.rawValue, name = part == .say ? t("How to say things", "怎么说") : t("How to do things", "怎么做"), all = rules.rules(part)
+            let rows = all.map { rule in
+                item(rule.wish, rule.isAlways ? t("Always", "始终") : t("When \(rule.when)", "当\(rule.when)"), badge: rule.isPaused ? t("Paused", "已暂停") : nil, [
+                    action("rule.edit", on: rule.id.uuidString, t("Edit", "修改"), form: "rule", values: Self.values(of: rule)),
+                    action(rule.isPaused ? "rule.resume" : "rule.pause", on: rule.id.uuidString, rule.isPaused ? t("Resume", "恢复") : t("Pause", "暂停")),
+                    action("rule.delete", on: rule.id.uuidString, t("Delete", "删除"), ask: t("Delete this rule?", "删除这条规则吗？"), isDanger: true),
+                ])
+            }
+            let merged = TeachMerge.shared.done.filter { $0.kept.section == part }.reversed().map { one in
+                item(one.kept.text, t("Now also stands for: \(one.gone.text)", "现在也代表：\(one.gone.text)"), [action("merge.undo", on: one.id.uuidString, t("Undo", "撤销"))])
+            }
+            let blank = Self.values(of: TeachRule(section: part, when: "", wish: ""), isNew: true)
+            return [section(name, (rows.isEmpty ? [text(t("No rules yet", "还没有规则"))] : rows) + [button(action("rule.add", on: id, t("Add rule", "添加规则"), form: "rule", values: blank, isNew: true))])]
+                + (merged.isEmpty ? [] : [section(name + t(": merged, as they said the same", "：意思相同，已合并"), merged)])
+        }
+        return page("teach", t("Teach", "教学"), t(rules.all.count == 1 ? "1 rule" : "\(rules.all.count) rules", "\(rules.all.count) 条规则"), sections + [
+            section(t("What it has learned", "学到的内容"), [text(t("Feedback on replies, the 30 examples and custom instructions are on your Mac, in Settings.", "对回复的反馈、30 个示例和自定义说明在 Mac 的“设置”中。"))]),
+        ])
     }
 
     private func stayAwake(_ t: Words) -> JSON {
