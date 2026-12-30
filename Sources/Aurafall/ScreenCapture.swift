@@ -210,6 +210,12 @@ final class ScreenCapture {
         return content
     }
 
+    /// The same if the picture is still about this display; nil otherwise.
+    func pointNow(x: Double, y: Double) -> CGPoint? {
+        guard let mapping, let mappedDisplay, CGDisplayBounds(mappedDisplay) == mapping.displayBounds else { return nil }
+        return mapping.toScreen(x: x, y: y)
+    }
+
     /// Converts model coordinates to global points, capturing first if we have no mapping yet.
     func point(x: Double, y: Double) async throws -> CGPoint {
         if mapping == nil { _ = try await capture() }

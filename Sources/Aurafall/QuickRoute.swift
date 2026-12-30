@@ -199,6 +199,8 @@ enum QuickRoute: Equatable {
         default: nil
         }
     }
+    /// The same as people call it: "Instagram".
+    var placeName: String? { if case .openURL(let url) = self { url.host().map(Routine.siteName) } else { place } }
 
     /// "I'm leaving, keep working" and everything about staying awake.
     private static func away(_ s: String) -> QuickRoute? {
