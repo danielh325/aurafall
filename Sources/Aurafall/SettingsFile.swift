@@ -198,6 +198,7 @@ enum SettingsFile {
         /// Nil while none is chosen, or it isn't set up.
         @MainActor init?(_ settings: AppSettings) {
             guard !settings.mustChooseAI else { return nil }
+            if settings.provider == .openRouter { model = settings.openRouterModel }
             if settings.provider != .other { provider = settings.provider; return }
             guard let service = settings.service else { return nil }
             (provider, address, model) = (.other, service.url.absoluteString, service.model)
@@ -206,25 +207,36 @@ enum SettingsFile {
         @MainActor init?(_ saved: [String: Any]) {
             guard let provider = (saved["provider"] as? String).flatMap(Provider.init(rawValue:)) else { return nil }
             self.provider = provider
+            if provider == .openRouter {
+                guard let model = saved["model"] as? String, Provider.openRouterModels.contains(where: { $0.id == model }) else { return nil }
+                self.model = model
+            }
             guard provider == .other else { return }
             guard let address = saved["address"] as? String, let model = saved["model"] as? String, address.count <= 500, model.count <= 200, address == cleaned(address), model == cleaned(model),
                   let service = Service(address: address, model: model) else { return nil }
             (self.address, self.model) = (service.url.absoluteString, service.model)
         }
 
-        var saved: [String: String] { provider == .other ? ["provider": provider.rawValue, "address": address, "model": model] : ["provider": provider.rawValue] }
-        var text: String { provider == .other ? "\(address) (\(model))" : provider.rawValue }
+        var saved: [String: String] { ["provider": provider.rawValue, "address": address, "model": model].filter { !$0.value.isEmpty } }
+        var text: String {
+            switch provider {
+            case .other: "\(address) (\(model))"
+            case .openRouter: "\(provider.rawValue) (\(Provider.openRouterModels.first { $0.id == model }?.name ?? model))"
+            default: provider.rawValue
+            }
+        }
         /// Pictures of the screen go there, so the user has to know.
         var note: String? {
             guard provider != .claude, let service = Service(address: provider.preset?.address ?? address, model: provider.preset?.model ?? model) else { return nil }
-            return service.isLocal ? "A model on this Mac. It has to be running here." : "Your requests and pictures of your screen then go to \(service.url.host() ?? address). Its key isn't in the file: add it in General."
+            return service.isLocal ? "A model on this Mac. It has to be running here." : "Your requests and pictures of your screen then go to \(service.url.host() ?? address)\(provider == .openRouter ? " and the maker of the model" : ""). Its key isn't in the file: add it in General."
         }
 
         @MainActor func use(_ settings: AppSettings) -> @MainActor () -> Void {
-            let old = (settings.providerRaw, settings.serviceAddress, settings.serviceModel, settings.mustChooseAI)
+            let old = (settings.providerRaw, settings.serviceAddress, settings.serviceModel, settings.openRouterModel, settings.mustChooseAI)
             (settings.providerRaw, settings.mustChooseAI) = (provider.rawValue, false)
             if provider == .other { (settings.serviceAddress, settings.serviceModel) = (address, model) }
-            return { (settings.providerRaw, settings.serviceAddress, settings.serviceModel, settings.mustChooseAI) = old }
+            if provider == .openRouter { settings.openRouterModel = model }
+            return { (settings.providerRaw, settings.serviceAddress, settings.serviceModel, settings.openRouterModel, settings.mustChooseAI) = old }
         }
     }
 

@@ -2,7 +2,7 @@ import Foundation
 
 /// Who answers. It is always Claude Code that runs; the others take the same requests as Anthropic, at their own address.
 enum Provider: String, CaseIterable, Identifiable {
-    case claude = "Claude", deepseek = "DeepSeek", kimi = "Kimi", other = "Other"
+    case claude = "Claude", deepseek = "DeepSeek", kimi = "Kimi", openRouter = "OpenRouter", other = "Other"
     var id: String { rawValue }
 
     /// Only models that take pictures inside tool results, which is how they get to see the screen.
@@ -10,15 +10,26 @@ enum Provider: String, CaseIterable, Identifiable {
         switch self {
         case .deepseek: ("https://api.deepseek.com/anthropic", "deepseek-flash", "https://platform.deepseek.com/api_keys")
         case .kimi: ("https://api.moonshot.ai/anthropic", "kimi-k3.1-pro", "https://platform.kimi.ai")
+        case .openRouter: ("https://openrouter.ai/api", Self.openRouterModels[0].id, "https://openrouter.ai/settings/keys")
         case .claude, .other: nil
         }
     }
+
+    /// Models that see pictures and use tools. Those with a ~ are always the newest of their kind; any other goes in under Other, with the same address.
+    static let openRouterModels: [(id: String, name: String)] = [
+        ("~anthropic/claude-sonnet-latest", "Claude Sonnet"), ("~anthropic/claude-opus-latest", "Claude Opus"),
+        ("~openai/gpt-sol-latest", "GPT Sol"), ("~openai/gpt-terra-latest", "GPT Terra"), ("~openai/gpt-luna-latest", "GPT Luna"),
+        ("~google/gemini-pro-latest", "Gemini Pro"), ("~google/gemini-flash-latest", "Gemini Flash"),
+        ("~x-ai/grok-latest", "Grok"), ("~z-ai/glm-latest", "GLM"), ("~moonshotai/kimi-latest", "Kimi"),
+        ("qwen/qwen4-max", "Qwen 4 Max"), ("minimax/minimax-m4", "MiniMax M4"), ("mistralai/mistral-large-4-0", "Mistral Large 4"),
+    ]
 
     /// What the user has to have for it.
     var needs: String {
         switch self {
         case .claude: "With your Claude plan. No API key."
         case .deepseek, .kimi: "With an API key. You pay \(rawValue) for what you use."
+        case .openRouter: "GPT, Gemini, Grok and more with one API key. You pay OpenRouter for what you use."
         case .other: "Another service that works like Anthropic's, or a model on this Mac."
         }
     }
@@ -55,9 +66,11 @@ struct Service: Equatable {
     /// One for each address, so a key never goes to a service it isn't for.
     var keyAccount: String {
         // Only the exact built-in endpoints can reuse their original host-based accounts.
-        if Provider.allCases.contains(where: { $0.preset?.address == url.absoluteString }), let host = url.host() { return host }
+        if Self.keptByHost.contains(where: { $0.preset?.address == url.absoluteString }), let host = url.host() { return host }
         return url.absoluteString
     }
+    /// Not OpenRouter: those who had it under Other have its key under the full address.
+    private static let keptByHost: [Provider] = [.deepseek, .kimi]
 
     private var keychain: Keychain { Keychain("service", account: keyAccount) }
     var hasKey: Bool { keychain.exists }
@@ -65,7 +78,7 @@ struct Service: Equatable {
     // Older custom services stored only a host. Never choose a destination for that key implicitly.
     var legacyKey: Keychain? {
         guard let host = url.host(), host != keyAccount,
-              !Provider.allCases.contains(where: { $0.preset.flatMap { URL(string: $0.address)?.host() } == host }) else { return nil }
+              !Self.keptByHost.contains(where: { $0.preset.flatMap { URL(string: $0.address)?.host() } == host }) else { return nil }
         return Keychain("service", account: host)
     }
 
@@ -86,7 +99,7 @@ extension AppSettings {
     /// Nil for Claude, and while the address or model of another service is missing or not allowed.
     var service: Service? {
         if provider == .claude { return nil }
-        return Service(address: provider.preset?.address ?? serviceAddress, model: provider.preset?.model ?? serviceModel)
+        return Service(address: provider.preset?.address ?? serviceAddress, model: provider == .openRouter ? openRouterModel : provider.preset?.model ?? serviceModel)
     }
 
     /// The environment for every `claude` Aurafall starts. Never falls back to Claude when another service was chosen.

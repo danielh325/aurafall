@@ -16,7 +16,7 @@ Review date 26 December 2026. Scope is the native iOS and Android companions in 
 |---|---|
 | Camera on iOS | Scans a code locally. Paste and links are alternatives. Android uses external scanning or sharing. |
 | Device name, host, pairing code and token | Mac registers the device. iOS Keychain or Android Keystore-backed storage protects its token. Remove on both devices when offline. Android also remembers the last used code to suppress replay. |
-| Voice, typed text, language and confirmations | Paired Mac transcribes audio. Aurafall can send requests, screenshots, files and tool output to the Mac’s configured provider (Anthropic, DeepSeek, Kimi or a custom endpoint) and optionally OpenAI. Confirm actual upstream storage and training settings by account. |
+| Voice, typed text, language and confirmations | Paired Mac transcribes audio. Aurafall can send requests, screenshots, files and tool output to the Mac’s configured provider (Anthropic, DeepSeek, Kimi, OpenRouter or a custom endpoint) and optionally OpenAI. Confirm actual upstream storage and training settings by account. |
 | Replies and screen images | Mac to phone. Check OS speech engines, caches, logs, recent-app previews and headset playback for sensitive material. Mac memory, history and external services have separate retention. |
 | Network | Tailscale transport and account metadata need separate review. Verify every processor and whether data is linked, shared, transient or user-directed under each store definition. |
 

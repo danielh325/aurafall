@@ -125,7 +125,7 @@
     <string name="unlock_first">Unlock your phone first to say yes.</string>
     <string name="automatic">Automatic</string>
     <string name="agree_connect">Agree and connect</string>
-    <string name="disclosure">Jarvis sends your device name, voice and typed requests to your Mac over an encrypted connection. The Mac app may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing.</string>
+    <string name="disclosure">Jarvis sends your device name, voice and typed requests to your Mac over an encrypted connection. The Mac app may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi, OpenRouter or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing.</string>
     <string name="privacy">Privacy Policy</string>
     <string name="retention">Replies and screen previews come from your Mac. Android speech services may read replies. The pairing token stays encrypted on this phone until removal. If offline, remove this phone on your Mac too. Manage history separately on your Mac and with your AI providers. Close private windows first.</string>
     <string name="headset">Enable headset session</string>
