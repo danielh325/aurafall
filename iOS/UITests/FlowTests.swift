@@ -134,7 +134,6 @@ final class FlowTests: XCTestCase {
 
     @MainActor func testHelpAndRemoving() async throws {
         let app = try await open()
-        app.buttons["Type"].tap()
         type("Open Chrome", app)
         Self.send(app).tap()
         XCTAssert(app.staticTexts["Chrome is open."].waitForExistence(timeout: 20))
