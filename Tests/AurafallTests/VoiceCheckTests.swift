@@ -124,10 +124,10 @@ extension SharedAgentTests {
         for who in [VoiceCheck.Verdict.someoneElse, .someoneElse, .unsure, .someoneElse] { check.turnedAway(who) }   // others can talk as much as they like
         #expect(session.reply == answer)
         check.turnedAway(.unsure)
-        #expect(session.reply == answer && session.notice != nil)
-        for _ in 0..<2 {   // it may have been the owner, who tries again
+        #expect(session.reply == answer && session.notice == VoiceCheck.unsure)
+        for _ in 0..<2 {   // it may have been the owner, who tries again: a hint, but never a reply, which would be read out
             check.turnedAway(.unsure)
-            #expect(session.reply == VoiceCheck.unsure + "\n\n" + answer)
+            #expect(session.reply == answer && session.notice == VoiceCheck.stillUnsure)
         }
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -102,6 +104,29 @@ fun NamePage(ui: Ui, phone: Phone, returns: Int, onName: (Boolean) -> Unit, onBa
                 val minutes = remember(returns, ui.waitsForName) { tally.time / 60_000 }
                 Body(stringResource(R.string.tally_text, minutes / 60, minutes % 60, tally.calls))
             }
+            DiaryList(phone.diary, returns to ui.waitsForName)
         }
     }
 }
+
+@Composable
+private fun DiaryList(diary: Diary, key: Any) {
+    val context = LocalContext.current
+    var round by remember { mutableIntStateOf(0) }
+    val entries = remember(key, round) { diary.all }
+    Topic(stringResource(R.string.diary_title))
+    Body(stringResource(R.string.diary_text))
+    if (entries.isEmpty()) return Body(stringResource(R.string.diary_empty))
+    Column(Modifier.padding(horizontal = 4.dp), Arrangement.spacedBy(4.dp)) {
+        for (entry in entries.take(SHOWN)) Text(Diary.line(entry, stringResource(entry.kind.text)), style = MaterialTheme.typography.bodyMedium,
+            color = if (entry.kind in setOf(Diary.Kind.NEARLY, Diary.Kind.BLOCKED, Diary.Kind.BUSY)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton({
+            val about = "Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}, app ${BuildConfig.VERSION_NAME}"
+            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, diary.text(about) { context.words(it.text) }), null))
+        }) { Text(stringResource(R.string.diary_share)) }
+        TextButton({ diary.clear(); round++ }) { Text(stringResource(R.string.diary_clear)) }
+    }
+}
+private const val SHOWN = 40

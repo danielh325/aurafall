@@ -515,6 +515,13 @@ class Phone(private val context: Context) {
     val listensForName = wantsName.asStateFlow()
     /** How well that works on this phone, since it was last switched on. */
     val tally = Tally(settings)
+    /** What happened to "Hey Jarvis" and "bye" on this phone, for when it doesn't work. */
+    val diary = Diary(context)
+    init {
+        WakeWord.onNear = { greeting, sure -> diary.note(Diary.Kind.NEARLY, "${greeting.name.lowercase()} ${(sure * 100).toInt()} %") }
+        WakeWord.onHeard = { greeting, sure -> diary.note(Diary.Kind.HEARD, "${greeting.name.lowercase()} ${(sure * 100).toInt()} %") }
+        sound.onSilenced = { isSilenced -> diary.note(if (isSilenced) Diary.Kind.BLOCKED else Diary.Kind.FREE) }
+    }
     private val isPressed = MutableStateFlow(false)
     /** Somebody reads aloud for the Mac, and nothing else listens. */
     private val isTeaching = MutableStateFlow(false)
@@ -620,10 +627,12 @@ class Phone(private val context: Context) {
         }
         @Suppress("WakelockTimeout") ear.acquire()   // for as long as the user wants it; the notification says so and turns it off
         val clock = scope.launch { while (true) { delay(60_000); tally.listened(60_000) } }
+        diary.listens(true)
         try {
             while (true) {
                 try { if (state.value.isActive) converse(word) else awaitName(word) } catch (_: SoundBusy) {
                     Log.i(TAG, "Can't listen now")
+                    diary.note(Diary.Kind.BUSY)
                     if (state.value.isActive) fallAsleep()   // a call: afterwards it takes the name again
                     hearsNobody()
                     delay(BUSY_MS)
@@ -632,6 +641,7 @@ class Phone(private val context: Context) {
         } finally {
             clock.cancel()
             ear.release()
+            if (!state.value.isSpeaking && !isPressed.value) diary.listens(false)
         }
     }
 
@@ -675,7 +685,7 @@ class Phone(private val context: Context) {
         freshen()
         scope.launch {
             try {
-                if (mac?.called() == Call.MAC) { voice.cancelChildren(); leaveToMac() }
+                if (mac?.called() == Call.MAC) { diary.note(Diary.Kind.MAC); voice.cancelChildren(); leaveToMac() }
             } catch (_: IOException) {
             } catch (e: Refused) { if (e.status == 401) forget(context.words(R.string.removed)) }
         }
@@ -684,6 +694,7 @@ class Phone(private val context: Context) {
     /** The Mac listens again to what this phone isn't sure of. Out of its reach it wasn't the name. */
     private suspend fun isName(pcm: ByteArray): Boolean {
         val status = try { withTimeoutOrNull(ASKS_MS) { mac?.isName(pcm) } } catch (_: IOException) { null } catch (_: Refused) { null }
+        diary.note(Diary.Kind.CHECKED, status ?: "no answer")
         return status == "yes"
     }
 
@@ -773,6 +784,7 @@ class Phone(private val context: Context) {
         // Whoever only spoke doesn't see that it is still trying, and a minute later it would come as a surprise.
         val answer = answered(if (request.byItself == null) request.timeLeft() else request.timeLeft().coerceAtMost(BY_ITSELF_LIMIT_MS + request.duration)) { left -> mac?.say(request, left) }
         if (underway === request) underway = null
+        diary.note(Diary.Kind.SENT, listOf(answer?.status ?: "no answer", "${request.duration / 1000} s", answer?.detail.orEmpty()).filter(String::isNotEmpty).joinToString())
         if (request.byItself != null) Log.i(TAG, "Said in the conversation: ${answer?.status}, name in it: ${request.byItself.nameEnds != null}, locked: ${request.isLocked}")
         if (request.byItself != null) lastTalk = if (answer?.status in UNHEARD) lastTalk else SystemClock.elapsedRealtime()
         if (answer == null) {
@@ -818,13 +830,14 @@ class Phone(private val context: Context) {
             "noise" -> {
                 if (confirm == null) narrator.takeBack()?.let(::speak)
                 if (request.byItself?.nameEnds != null && answer.status == "nothing") scope.launch(voice) { greet() }
-                else if (answer.status == "nothing" && (request.byItself?.isCalled == true || request.duration >= LONG_MS))   // more than a noise, so nobody should wait for an answer that never comes
-                    tell(context.words(R.string.not_caught), aloud = request.byItself?.isCalled == true)
+                else if (request.byItself?.isCalled == true || request.duration >= LONG_MS)   // more than a noise, so nobody should wait for an answer that never comes
+                    if (answer.status == "notYou") mention(context.words(R.string.not_you)) else tell(context.words(R.string.not_caught), aloud = request.byItself?.isCalled == true)
             }
             "nothing", "notYou" -> {
                 if (confirm == null) narrator.giveUp()
-                tell(context.words(if (answer.status == "notYou") R.string.not_you else R.string.not_caught), aloud = request.isSpoken)
-                if (confirm != null) askAgain(aloud = request.isSpoken)
+                val isTheirs = answer.status != "notYou"   // whoever it was, nothing is said about it aloud
+                if (isTheirs) tell(context.words(R.string.not_caught), aloud = request.isSpoken) else mention(context.words(R.string.not_you))
+                if (confirm != null) askAgain(aloud = request.isSpoken && isTheirs)
             }
             else -> if (confirm == null) narrator.accepted(answer.heard)?.let(::speak) else settle(confirm, answer.heard)
         }
@@ -924,6 +937,15 @@ class Phone(private val context: Context) {
     fun tell(text: String, aloud: Boolean = true) {
         update { copy(notice = text) }
         if (aloud) speak(Line(text, lang = Lang.written(text)))
+    }
+
+    /** Shows something for a moment, without a sound. */
+    private fun mention(text: String) {
+        update { copy(notice = text) }
+        scope.launch {
+            delay(MENTION_MS)
+            if (state.value.notice == text) update { copy(notice = null) }
+        }
     }
 
     private var lastReply: Line? = null
@@ -1039,7 +1061,7 @@ class Phone(private val context: Context) {
                 val word = withContext(Dispatchers.Default) { word() }?.takeUnless { "jarvis" in text.lowercase() }   // it would hear its own
                 LiveAudio(this, target, spokenCode).use { live ->
                     val isTheirs: suspend (ByteArray, Boolean, Boolean) -> Boolean = { pcm, isSure, isNamed ->
-                        try { target.isTheirs(speech.orEmpty(), pcm, isSure, isNamed, spokenCode) }
+                        try { target.isTheirs(speech.orEmpty(), pcm, isSure, isNamed, spokenCode).also { diary.note(if (it) Diary.Kind.OVER else Diary.Kind.NOT_OVER) } }
                         catch (_: IOException) { false } catch (_: Refused) { false }   // an older Mac doesn't know: then only the name counts
                     }
                     val said = sound.overhear(word, live, ::hears, { ear.isOver }, onlyNamed = !isAnswer, isTheirs) { found ->
@@ -1109,6 +1131,7 @@ class Phone(private val context: Context) {
         const val QUIET_MS = 120_000L
         const val BUSY_MS = 3_000L
         const val ASKS_MS = 2_000L
+        const val MENTION_MS = 6_000L
         const val BY_ITSELF_LIMIT_MS = 20_000L
         const val LONG_MS = 3_000
         val WORKING = setOf("thinking", "acting")

@@ -229,4 +229,22 @@
     <string name="lessons_title">Teach this phone “Hey Jarvis”</string>
     <string name="lessons_why">If it often misses you, say “Hey Jarvis”, “Hi Jarvis” and “Bye Jarvis”, 20 times in all. That takes about two minutes.</string>
     <string name="earlier_unsent">Your request before this one didn\'t reach your Mac. You can send it again.</string>
+    <string name="diary_title">What happened lately</string>
+    <string name="diary_text">If “Hey Jarvis” or “Bye Jarvis” doesn\'t work, look here right after. This list has no sound and no words, and it stays on this phone unless you share it.</string>
+    <string name="diary_empty">Nothing yet.</string>
+    <string name="diary_share">Share the list</string>
+    <string name="diary_clear">Clear</string>
+    <string name="diary_on">Listening</string>
+    <string name="diary_off">Stopped listening</string>
+    <string name="diary_heard">Recognized</string>
+    <string name="diary_nearly">Almost recognized</string>
+    <string name="diary_mac">Your Mac answered instead</string>
+    <string name="diary_sent">Request to your Mac</string>
+    <string name="diary_blocked">Another app took the microphone</string>
+    <string name="diary_free">The microphone is back</string>
+    <string name="diary_busy">The microphone wasn\'t available</string>
+    <string name="diary_over">You talked over the reply</string>
+    <string name="diary_not_over">Heard something over the reply, but went on</string>
+    <string name="diary_checked">Your Mac listened again</string>
+    <string name="diary_trained">Voice training</string>
 </resources>
