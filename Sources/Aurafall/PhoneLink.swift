@@ -202,7 +202,7 @@ final class PhoneLink: ObservableObject {
     /// What can be asked for, and how large its body may be.
     private static let routes: [String: (method: String, limit: Int)] = [
         "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/wake": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
-        "/v1/audio": ("POST", 96_000), "/v1/called": ("POST", 0),
+        "/v1/audio": ("POST", 96_000), "/v1/audio/whole": ("POST", 0), "/v1/called": ("POST", 0),
         "/v1/agent-alert/ack": ("POST", 512),
         "/v1/voice": ("GET", 0), "/v1/voice/begin": ("POST", 512), "/v1/voice/sentence": ("POST", Wave.maxBytes), "/v1/voice/learn": ("POST", 0),
         "/v1/settings": ("GET", 0), "/v1/settings/change": ("POST", 64_000),
@@ -291,6 +291,11 @@ final class PhoneLink: ObservableObject {
         case "/v1/audio":
             let named = isAuto(r) ? nil : language(of: r)
             return audio.append(r, from: phone.id, language: named) { [self] in try await transcribe($0, in: named) }
+        case "/v1/audio/whole":
+            // Asked in a pause. The phone hears that it is quiet, and only the words tell whether somebody is only thinking.
+            guard let id = r.headers["x-request-id"].flatMap(UUID.init), let offset = r.headers["x-offset"].flatMap(Int.init),
+                  let preview = audio.preview(of: phone.id, id: id, at: offset), let text = try? await preview.text.value else { return PhoneAudio.missing }
+            return .json(["whole": Voice.soundsWhole(text)])
         case "/v1/wake": return await wake(r)
         case "/v1/settings": return await controls(r, on: connection, phone)
         case "/v1/settings/change": return await change(r, by: phone.id)

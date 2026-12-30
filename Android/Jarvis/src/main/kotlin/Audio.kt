@@ -30,7 +30,7 @@ fun voiceLevel(samples: ShortArray): Double {
 }
 
 /** Tells from loudness alone when someone has finished talking: well above the background and [atLeast], then quiet again. */
-class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter: Int = NOTHING_MS, private val atLeast: Double = 0.0, private val warmUp: Int = WARM_UP_MS, private val pause: Int = PAUSE_MS) {
+class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter: Int = NOTHING_MS, private val atLeast: Double = 0.0, private val warmUp: Int = WARM_UP_MS, /** How long a pause ends the request. See [LiveAudio.patience]. */ var patience: Int = PAUSE_MS) {
     enum class Verdict { LISTENING, FINISHED, NOTHING }
 
     private var total = 0
@@ -50,7 +50,7 @@ class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter
         if (loudness > maxOf(background * ABOVE_BACKGROUND, atLeast)) { speech += FRAME_MS; quiet = 0 } else quiet += FRAME_MS
         return when {
             total >= MAX_MS -> if (heardSpeech) Verdict.FINISHED else Verdict.NOTHING
-            heardSpeech && quiet >= pause -> Verdict.FINISHED
+            heardSpeech && quiet >= patience -> Verdict.FINISHED
             !heardSpeech && total >= nothingAfter -> Verdict.NOTHING
             else -> Verdict.LISTENING
         }
@@ -58,7 +58,12 @@ class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter
 
     companion object {
         const val MAX_MS = 60_000
+        /** Enough after a whole sentence … */
         const val PAUSE_MS = 600
+        /** … as long as nobody knows whether it was one … */
+        const val UNSURE_MS = 1_000
+        /** … and after "open Instagram and then". */
+        const val THINKS_MS = 2_000
         const val NOTHING_MS = 7_000
         const val MIN_SPEECH_MS = 150
         const val WARM_UP_MS = 150
