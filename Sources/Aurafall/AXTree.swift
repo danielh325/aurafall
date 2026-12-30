@@ -219,7 +219,10 @@ enum AXTree {
 
     /// What was in the front window when Claude last looked.
     static var seen: Found?
-    static func center(_ index: Int) -> CGPoint? { book[index]?.info.frame?.center }
+    /// Where the control with this number was then, as the page may have scrolled since it got the number.
+    static func center(_ index: Int) -> CGPoint? {
+        book[index].flatMap { one in seen?.all.first { CFEqual($0.element, one.element) }?.info.frame?.center }
+    }
     /// Where the control used last was then.
     private(set) static var used: CGPoint?
 
@@ -344,7 +347,8 @@ enum AXTree {
         }
         let around = AX.surroundings(of: element)
         func canBeSeen() -> Bool { AX.visibleFrame(element, in: around) != nil }
-        if !canBeSeen() {   // a click would land on whatever is there instead
+        let wasInView = canBeSeen()
+        if !wasInView {   // a click would land on whatever is there instead
             AXUIElementPerformAction(element, "AXScrollToVisible" as CFString)
             guard try await comes(within: 0.5, canBeSeen) else { throw ToolError.failed("Element #\(index) is out of view. Scroll to it first.") }
         }
@@ -358,8 +362,17 @@ enum AXTree {
         } while place != before && Date() < end
         guard let place, let before else { throw ToolError.failed("Element #\(index) cannot be pressed and has no frame") }
         guard before.contains(place.center) else { throw ToolError.failed("Element #\(index) keeps moving. Take a look first.") }
+        _ = try checked(index, mayHaveMoved: true)
+        guard wasInView || isOnTop(element, at: place.center) else { throw ToolError.failed("Something is in front of element #\(index). Take a look first.") }
         used = place.center
         return place.center
+    }
+
+    /// Whether a click there gets to it. Some pages keep a bar in place while all the rest scrolls.
+    private static func isOnTop(_ el: AXUIElement, at p: CGPoint) -> Bool {
+        guard let app = try? AppControl.find(nil), AppControl.owner(at: p) == app.processIdentifier else { return false }
+        guard let top = self.element(at: p) else { return true }   // not every app says
+        return [(top, el), (el, top)].contains { inner, outer in sequence(first: inner, next: AX.parent).prefix(30).contains { CFEqual($0, outer) } }
     }
 
     /// The same for something just found that Claude hasn't been shown. A click is what puts the cursor in a field.
@@ -422,6 +435,9 @@ enum AXTree {
         }
         let (outcome, fields) = try await Typist().fill(text)
         guard outcome != .doubtful else { throw ToolError.failed("#\(index) may not have taken \"\(text)\". \(fields)") }
+        // In some editors, select all takes only the part with the cursor.
+        let now = await Typist.look().value ?? ""
+        guard TypedText.isSame(text, now) else { throw ToolError.failed("Typed it into #\(index), which now reads \"\(UIElementInfo.trim(now))\". Take a look and put it right.") }
     }
 
     /// The last is a field for numbers in Chrome.

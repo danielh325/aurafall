@@ -185,9 +185,14 @@ extension SharedAgentTests {
 }
 
 @Test func anotherNumberIsNotTheSameEntry() {
-    for (typed, shown) in [("5551234567", "(555) 123-4567"), ("5551234567", "+1 555 123 4567"), ("1430", "14:30"), ("12.50", "$12.50"), ("1250", "1,250"), ("ada lovelace", "Ada Lovelace")] { #expect(TypedText.isSame(typed, shown), "\(typed) as \(shown)") }
+    for (typed, shown) in [("5551234567", "(555) 123-4567"), ("5551234567", "+1 555 123 4567"), ("1430", "14:30"), ("12.50", "$12.50"), ("1250", "1,250"), ("ada lovelace", "Ada Lovelace"),
+                           ("4111111111111111", "4111 1111 1111 1111"), ("+1 555 123 4567", "+1 (555) 123-4567"), ("12302026", "12/30/2026"), ("-50", "−50"), ("-50", "-$50.00"), ("Room 5 - it's upstairs", "Room 5 – it’s upstairs")] { #expect(TypedText.isSame(typed, shown), "\(typed) as \(shown)") }
     // Some pages count in cents.
     for (typed, shown) in [("12.50", "1250"), ("12.50", "1,250"), ("1250", "12.50"), ("5", "15"), ("Sam", "Dear Sam"), ("Hello", "")] { #expect(!TypedText.isSame(typed, shown), "\(typed) as \(shown)") }
+    // Others fill their own pattern from the left, or leave out what they don't know.
+    for (typed, shown) in [("1/12/2026", "11/22/026"), ("9:30", "93:0"), ("-50", "50"), ("1.250", "1250"), ("first_last", "firstlast"), ("first_last", "first last"), ("+1 555 123 4567", "555 123 4567"), ("5551234567", "15551234567"), ("a - b", "a b")] { #expect(!TypedText.isSame(typed, shown), "\(typed) as \(shown)") }
+    for (typed, shown) in [("1/12/2026", "11/22/026"), ("9:30", "93:0"), ("-50", "50")] { #expect(TypedText.state(of: typed, before: "", after: shown) == .other, "\(typed) as \(shown)") }
+    for (typed, before, after) in [("-50", "Total: ", "Total: -50"), ("Room 5 - upstairs", "", "Room 5 – upstairs"), ("- 5 eggs", "", "– 5 eggs"), ("1/12/2026", "Due ", "Due 1/12/2026"), ("1122026", "", "11/22/026")] { #expect(TypedText.state(of: typed, before: before, after: after) == .arrived, "\(typed) as \(after)") }
     #expect(TypedText.state(of: "12.50", before: "", after: "1250") == .other && TypedText.state(of: "1250", before: "", after: "$1,250.00") == .arrived)
 }
 
