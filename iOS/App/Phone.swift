@@ -309,7 +309,12 @@ nonisolated enum Watched {
                     level = min(loudness / 4_000, 1)
                     if !ui.isHearing { ui.isHearing = true }
                 }
-                if let samples { send(live.finish(samples, confirm: confirm)) } else { tell(String(localized: "I didn’t hear anything.")) }
+                if let samples {
+                    var request = live.finish(samples, confirm: confirm)
+                    // Anyone can press Talk on a locked phone, and only an open app is a sure sign that it's unlocked.
+                    request.locked = !isLookedAt || UIApplication.shared.applicationState != .active
+                    send(request)
+                } else { tell(String(localized: "I didn’t hear anything.")) }
             } catch {
                 if !(error is CancellationError) { ui.notice = Notice(text: String(localized: "Something else is using the sound right now.")) }
             }
@@ -373,8 +378,8 @@ nonisolated enum Watched {
             }
             switch answer.status {
             case "locked":
-                narrator.giveUp()
-                tell(String(localized: "Unlock your iPhone to approve."), aloud: false)
+                if request.confirm == nil { narrator.giveUp() }
+                tell(String(localized: "Open the app to say yes."), aloud: !request.handsFree)
             case "stopped":
                 narrator.giveUp()
                 tell(String(localized: "Stopped."), aloud: isAloud)
