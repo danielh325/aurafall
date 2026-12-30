@@ -67,6 +67,7 @@ State has `"quiet": {"from": 1380, "to": 540}`, in minutes since midnight, if th
 
 | Request | Body | Answer |
 |---|---|---|
+| `GET /v1/settings` with `X-Language: en` or `zh`, and the last `tag` in `If-None-Match` | | The Mac's settings to look at, as pages: `{"seq", "tag", "pages": [{"id", "title", "detail", "sections": [{"title", "note", "rows": [{"type", "title", "value", "detail", "badge"}]}]}]}`. Without a tag at once; with one as soon as something differs, or 204 after 20 s. A row is `info` (`title` and `value`), `note` (only `title`) or `item` (`title`, `detail`, `badge`). Leave out types you don't know. A higher `seq` is newer. An older Mac answers 404 |
 | `GET /v1/voice` | | `{"status", "isUsed", "mandarin", "isKnown"}`: `ready`, or `macFirst` if the Mac doesn't know the owner's voice itself yet |
 | `POST /v1/voice/begin` | `{"owner": true, "mandarin": false}`; `owner` only after checking who holds the phone | `{"status", "id", "lessons", "sentences": [{"text", "size"}]}`. The first `lessons` sentences are to learn from, the others to try it out |
 | `POST /v1/voice/sentence` with `X-Training: <id>`, `X-Index: <n>` | `audio/wav` | `{"status": "ok"}`, for the last ones with `now` and `before`: whether the voice was recognized, now and with what was known before. `again` with `why`: `quiet` or `words` |

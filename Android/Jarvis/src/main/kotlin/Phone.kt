@@ -122,6 +122,9 @@ class Phone(private val context: Context) {
     private val awake = Awake(context)
     private val narrator = Narrator()
 
+    /** The Mac's settings, for as long as their page is open. */
+    val controls = Controls({ mac }, { AppLanguage.of(context).code })
+
     private val alertPrefs = context.getSharedPreferences("agent-alerts", Context.MODE_PRIVATE)
     private val quietPrefs = context.getSharedPreferences("quiet", Context.MODE_PRIVATE)
     init { sound.quiet = Quiet.of(quietPrefs.getInt("from", -1), quietPrefs.getInt("to", -1)) }
@@ -173,6 +176,7 @@ class Phone(private val context: Context) {
     // MARK: Pairing
 
     private fun use(paired: Paired) {
+        controls.forget()
         mac = Mac(route(paired.host, paired.ticket), paired.token)
         update { Ui(macName = paired.name) }
     }
@@ -235,6 +239,7 @@ class Phone(private val context: Context) {
         vault.clear()
         disconnect()
         mac = null
+        controls.forget()
         update { Ui(notice = why) }
     }
 

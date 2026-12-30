@@ -16,6 +16,7 @@ What it "hears" in a recording is set by the test, and so is trouble:
     curl -d 'old'         localhost:47616/mock/lang      leave out "lang" and "auto", like an older Mac ('new': back to normal)
     curl -d 'still'       localhost:47616/mock/screen    the picture of the screen stops changing ('moving': the default; 'locked'; 'ended': Stop at the Mac)
     curl -d 'mac'         localhost:47616/mock/wake      who answers to "Hey Jarvis" ('yes': the phone, the default; 'mac'; 'noName'; 'notYou')
+Settings come from /tmp/jarvis-pages/settings-en.json and -zh.json, which the Mac's tests write: AURAFALL_PAGES=/tmp/jarvis-pages swift test --filter thePagesAreOnlyToLookAt
 Words it knows: "send" asks for a yes, "ask" asks a question, "slow" takes 8 s, "silent" replies without a recording.
 In Chinese: 发, 问, 慢, 安静. It answers in the language of X-Language, English without one.
 "bye" and 拜拜 end a conversation. The last recording is kept in /tmp/jarvis-last-said.wav.
@@ -134,8 +135,22 @@ class Mac(BaseHTTPRequestHandler):
         self.note("")
         if self.path == "/v1/state": return self.answer(200, shown())
         if self.path.startswith("/v1/speech/"): return self.answer(200, speech(), "audio/wav")
+        if self.path == "/v1/settings": return self.settings(self.headers.get("If-None-Match"))
         if self.path == "/v1/screen": return self.screen(self.headers.get("X-Live"), self.headers.get("If-None-Match"))
         self.answer(404, {"error": "Not found."})
+
+    def pages(self):
+        lang = "zh" if self.headers.get("X-Language") == "zh" else "en"
+        with open(f"/tmp/jarvis-pages/settings-{lang}.json") as file: pages = json.load(file)
+        return pages
+
+    def settings(self, tag):
+        until = time.time() + 10
+        while time.time() < until and not self.is_down():
+            pages = self.pages()
+            if pages["tag"] != tag: return self.answer(200, pages)
+            time.sleep(0.3)
+        self.answer(204)
 
     def screen(self, view, tag):
         if mock["screen"] == "ended": ended.add(view); mock["screen"] = "moving"

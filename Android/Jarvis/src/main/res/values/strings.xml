@@ -199,4 +199,11 @@
     <string name="voice_words">That didn\'t sound like this sentence. Please read it once more.</string>
     <string name="voice_saving">Saving your voice…</string>
     <string name="goes_ahead">Goes ahead by itself in %1$d s, unless you say no.</string>
+    <string name="settings_mac">Settings of %1$s</string>
+    <string name="settings_loading">Getting your Mac\'s settings…</string>
+    <string name="settings_offline">Your Mac can\'t be reached. This is what it was before.</string>
+    <string name="settings_too_old">%1$s on your Mac is too old for this. Update it there first.</string>
+    <string name="settings_asks">%1$s is asking you something.</string>
+    <string name="settings_see">Show me</string>
+    <string name="mac_settings">Mac settings</string>
 </resources>

@@ -103,6 +103,7 @@ fun Aurafall(
     ui: Ui, phone: Phone, link: String, returns: Int, onName: (Boolean) -> Unit, onLink: (String) -> Unit, onPaired: () -> Unit, onStay: (Boolean) -> Unit, onTalk: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit,
 ) {
     var showsHelp by rememberSaveable { mutableStateOf(false) }
+    var showsSettings by rememberSaveable { mutableStateOf(false) }
     var isWatching by rememberSaveable { mutableStateOf(false) }
     var showsName by rememberSaveable { mutableStateOf(false) }
     if (isWatching && ui.macName != null && link.isEmpty()) return Watching(ui, phone, onTalk) { isWatching = false }
@@ -113,7 +114,8 @@ fun Aurafall(
                     showsHelp -> Help { showsHelp = false }
                     ui.macName == null || link.isNotEmpty() -> Pair(ui, phone, link, onLink, onPaired) { showsHelp = true }
                     showsName -> NamePage(ui, phone, returns, onName) { showsName = false }
-                    else -> Talk(ui, phone, onTalk, onName = { showsName = true }, onHelp = { showsHelp = true }, onStay, onHeadset, onTurnOff, onWatch = { isWatching = true })
+                    showsSettings -> ControlsPage(ui, phone) { showsSettings = false }
+                    else -> Talk(ui, phone, onTalk, onName = { showsName = true }, onSettings = { showsSettings = true }, onHelp = { showsHelp = true }, onStay, onHeadset, onTurnOff, onWatch = { isWatching = true })
                 }
             }
         }
@@ -124,10 +126,10 @@ fun Aurafall(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onName: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
+private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onName: () -> Unit, onSettings: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
     val isLow = maxHeight < 480.dp
     Column(Modifier.fillMaxSize()) {
-        Header(ui, phone, onName, onHelp, onStay, onHeadset, onTurnOff, onWatch)
+        Header(ui, phone, onName, onSettings, onHelp, onStay, onHeadset, onTurnOff, onWatch)
         Conversation(ui, phone, Modifier.weight(1f))
         Text(LocalResources.current.let { texts -> ui.status { texts.getString(it, BuildConfig.NAME) } }, Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { if (!ui.isListening) liveRegion = LiveRegionMode.Polite },   // or TalkBack talks into the recording
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 2)
@@ -230,7 +232,7 @@ private fun StopButton(ui: Ui, onStop: () -> Unit) = Box(Modifier.size(56.dp)) {
 }
 
 @Composable
-private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
+private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onSettings: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
     var showsMenu by remember { mutableStateOf(false) }
     var asksHeadset by remember { mutableStateOf(false) }
     var asksToRemove by remember { mutableStateOf(false) }
@@ -256,6 +258,7 @@ private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onHelp: () -> Unit,
             DropdownMenu(showsMenu, { showsMenu = false }) {
                 if (ui.state?.isClever == true) DropdownMenuItem({ Text(stringResource(R.string.language)) }, { showsMenu = false; asksForLanguage = true })
                 DropdownMenuItem({ Text(stringResource(R.string.app_language)) }, { showsMenu = false; asksForAppLanguage = true })
+                DropdownMenuItem({ Text(stringResource(R.string.mac_settings)) }, { showsMenu = false; onSettings() })
                 DropdownMenuItem({ Text(stringResource(R.string.help)) }, { showsMenu = false; onHelp() })
                 DropdownMenuItem({ Text(stringResource(R.string.name_title)) }, { showsMenu = false; onName() })
                 val stays = phone.staysConnected
