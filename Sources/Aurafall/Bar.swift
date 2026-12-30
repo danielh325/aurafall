@@ -366,16 +366,16 @@ struct BarView: View {
                 ReplyCard(text: reply, size: session.replySize, isQuestion: isAsking, width: replyWidth(reply))
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
-        }
-        .onHover { isInside in
-            session.isPointerOnBar = isInside
-            if isInside, !isCompact { BarController.shared.pointerArrived() }
             if let preference = session.preference {
                 Text(preference).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
                     .padding(.horizontal, 8).padding(.vertical, 3).glassEffect(.regular, in: .rect(cornerRadius: 9))
                     .frame(maxWidth: BarController.widths.upperBound).help("From Settings › Teach")
                     .transition(.opacity)
             }
+        }
+        .onHover { isInside in
+            session.isPointerOnBar = isInside
+            if isInside, !isCompact { BarController.shared.pointerArrived() }
         }
         .padding(.vertical, 14).padding(.horizontal, Self.margin)
         .onDisappear { hovering = false }

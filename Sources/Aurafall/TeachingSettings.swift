@@ -148,7 +148,7 @@ struct TeachingSettings: View {
                 }
             }
         } header: { Text("Rules") } footer: {
-            Hint("Or just say it: \(section == .say ? tr("“When a task fails, tell me why in one sentence.”") : tr("“When I ask about invoices, look in Numbers first.”"))",
+            Hint("Or just say it: \(section == .say ? tr("“When a task fails, tell me why in one sentence.”") : tr("“When I ask for my Instagram DMs, use the tab that’s open.”"))",
                  more: "\(AppName.current) reads the rule back and saves it after your yes. What you say in a request always comes before a rule, and a rule for something specific before a general one. Rules go to your AI along with the requests they may matter for. They never change what \(AppName.current) asks you first.")
         }
     }

@@ -134,8 +134,9 @@ final class Agent {
 
     var isRunning: Bool { process?.isRunning == true }
 
-    func send(_ text: String, note: String? = nil) {
-        if confirmEarly(text) { return }
+    /// `relearn` hears once what came of this request, and only of this one.
+    func send(_ text: String, note: String? = nil, relearn: ((Relearn.Result) -> Void)? = nil) {
+        if relearn != nil { cancelEarly() } else if confirmEarly(text) { return }
         do {
             if isRunning, launchedConfig != currentConfig { interrupt() }   // tier or instructions changed
             if !isRunning { try launch() }
@@ -143,8 +144,10 @@ final class Agent {
             let length = turnActive ? nil : ReplyLength.shared.choose(for: text)
             ReactionLog.shared.willReply(length)
             deliver(text, note, length)
+            self.relearn = relearn
             logRequest(text)
         } catch {
+            relearn?(.stopped("The AI couldn't be started."))
             failToStart(error)
         }
     }
@@ -203,6 +206,7 @@ final class Agent {
     private func deliver(_ text: String, _ note: String?, _ length: ReplyLength.Choice?) {
         onNote?(note)
         dropCheck()
+        endRelearn(.stopped("You went on to something else."))
         turnStart = Date()
         requestFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         (request, callsInTurn, hasActed, routine, given, isFinished, wasConfirmed) = (text, 0, false, nil, nil, false, false)
@@ -215,12 +219,13 @@ final class Agent {
             warming = false
             if hasBegun { stopReply() }   // cancelled before that, Claude would forget the conversation so far too
         }
-        let taught = TeachRules.shared.guidance(for: text, front: NSWorkspace.shared.frontmostApplication?.localizedName ?? "")
+        let taught = TeachRules.shared.guidance(for: SavedRoutines.shared.source(of: text) ?? text, front: NSWorkspace.shared.frontmostApplication?.localizedName ?? "")
         supplied = taught
         let past = historyOwed ? Self.pastConversation : nil
         let id = turn, target = stdin
         let own = Self.openings(in: text, isSeen: early != nil), first = own + opened.filter { !own.contains($0) }, before = glance
         glance = nil
+        let note = SavedRoutines.shared.meaning(of: text).map { [$0, note].compactMap { $0 }.joined(separator: "\n\n") } ?? note
         let inChinese = early == nil ? PhoneLink.shared.language.noteForClaude : nil   // a head start is always from the Mac's microphone
         browserForm = nil
         let context = look && early == nil && first.isEmpty ? browserContext(text, front: requestFront) : nil
@@ -250,6 +255,14 @@ final class Agent {
                 early?.isSent = true
             } catch { failToStart(error) }
         }
+    }
+
+    /// Who waits for the steps of the request under way.
+    private var relearn: ((Relearn.Result) -> Void)?
+    private func endRelearn(_ result: Relearn.Result) {
+        guard let waiting = relearn else { return }
+        relearn = nil
+        waiting(result)
     }
 
     private var turnActive = false {
@@ -336,6 +349,7 @@ final class Agent {
     /// The user has moved on, so the check of the last request no longer matters.
     func dropCheck() {
         guard told != nil else { return }
+        endRelearn(.stopped("You went on before the result was checked."))
         told = nil
         turn += 1
         (turnActive, joinedTurn, isReplying) = (false, false, false)
@@ -568,6 +582,7 @@ final class Agent {
 
     func startOpening(_ places: [QuickRoute]) {
         let id = UUID(), before = opening?.isOver == false ? opening?.problem : nil
+        let request = Session.shared.input.isEmpty ? Session.shared.currentRequest : Session.shared.input   // the user may still be saying it
         opening = (id, Task {
             defer { if opening?.id == id { opening?.isOver = true } }
             if let problem = await before?.value { return problem }
@@ -575,6 +590,7 @@ final class Agent {
                 do {
                     switch place {
                     case .openApp(let name) where Tools.standIn != nil: _ = await Tools.standIn?("open_app", ["name": name])
+                    case .openURL(let url) where try await TabReuse.open(url, request: request, mayAsk: false) != nil: break
                     case .openURL(let url) where Tools.standIn != nil: _ = await Tools.standIn?("open_url", ["url": url.absoluteString])
                     default: _ = try await place.run()
                     }
@@ -611,6 +627,7 @@ final class Agent {
     }
 
     private func failToStart(_ error: Error) {
+        endRelearn(.stopped("The AI couldn't be reached."))
         turnActive = false
         if let problem = (error as? ToolError)?.message, [AppSettings.noServiceChosen, AppSettings.engineMissing, AppSettings.serviceIncomplete].contains(problem) {
             Session.shared.phase = .error(problem)
@@ -738,6 +755,7 @@ final class Agent {
     /// A fresh Claude has no turn under way and has seen no screenshots.
     private func forgetTurn() {
         browserForm = nil
+        endRelearn(.stopped("It was stopped."))
         early?.calls.forEach { $0.go.resume(returning: false) }
         early = nil
         (told, given, isFinished) = (nil, nil, false)
@@ -976,6 +994,11 @@ final class Agent {
             if told != nil, e["is_error"] as? Bool != true {   // checked, and right
                 aloud?.script?.end()
                 told = nil
+                if let waiting = relearn {
+                    relearn = nil   // the next line may start a fresh Claude, which ends whatever still waits
+                    defer { waiting(callsInTurn != 1 ? .unusable("It took more than one go, and only steps done in one go can be saved.") : routine.map { .steps($0, front: requestFront) } ?? .unusable("The AI expects to need other steps next time.")) }
+                    return recycleIfLarge()
+                }
                 if callsInTurn == 1, let routine { Routine.learn(routine, front: requestFront) }
                 recycleIfLarge()
                 return
@@ -983,6 +1006,9 @@ final class Agent {
             told = nil
             let isOffline = ["no_response", "connection_failed"].contains(e["api_error"] as? String)
             if isOffline, timesOffline < Self.offlineLimit { return carryOn() }
+            let waiting = relearn, didNothing = callsInTurn == 0
+            relearn = nil
+            defer { waiting?(.unusable(e["is_error"] as? Bool == true ? "It didn't work." : didNothing ? "The AI only answered, so there are no steps to save." : "The new steps didn't work out in one go.")) }   // last, once the reply is there
             if e["is_error"] as? Bool == true {
                 let problem = isOffline ? (AppSettings.shared.provider == .claude ? "I can't reach Claude. Check your internet connection, then ask again." : AppSettings.serviceUnreachable) : e["result"] as? String ?? "Something went wrong."
                 session.phase = .error(problem)

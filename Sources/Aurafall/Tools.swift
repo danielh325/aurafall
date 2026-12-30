@@ -155,6 +155,22 @@ enum Tools {
         return result
     }
 
+    /// A page the user has taught something about: a tab of it that is open, or a new one. Nil: nothing was taught, or the browser is there already.
+    private static func openTaught(_ name: String, _ a: [String: Any]) async throws -> ToolResult? {
+        guard let raw = a["url"] as? String, let url = URL(string: raw.contains("://") ? raw : "https://" + raw), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        var browser: Browser?
+        if name == "browser_navigate", TabReuse.stub == nil {
+            guard standIn == nil else { return nil }
+            browser = try BrowserControl.resolve(a["browser"] as? String)
+            // Going on in the tab in front, on the same site, needs no other one.
+            if a["new_tab"] as? Bool != true, let browser, let now = TabReuse.real.front(browser).flatMap(URL.init(string:))?.host(), now == url.host() { return nil }
+        }
+        guard let told = try await TabReuse.open(url, in: browser, request: Session.shared.currentRequest, mayAsk: true) else { return nil }
+        if standIn != nil { return ToolResult(text: told + ".") }
+        if let browser { _ = try await BrowserControl.waitForPage(browser) }
+        return try await actionResult(told + ".")
+    }
+
     private static let approved = "approved"
     /// The user has just agreed to these steps.
     @TaskLocal static var isApproved = false
@@ -203,6 +219,7 @@ enum Tools {
         if name == "type_text", let text = a["text"] as? String, text.contains("\n"), chatApps.contains(await frontApp()) {
             return try await typeMessage(text)
         }
+        if name == "open_url" || name == "browser_navigate", let told = try await openTaught(name, a) { return told }
         if name != "do_steps", name != "wait", let standIn {
             let app = name == "type_text" ? await frontApp() : nil
             let result = await standIn(name, a)

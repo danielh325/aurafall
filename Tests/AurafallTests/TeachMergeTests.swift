@@ -33,6 +33,7 @@ private func act(_ when: String, _ wish: String, _ changed: Double = 0) -> Teach
 @Test func onlyClearContradictionsAreShown() {
     #expect(TeachMerge.disagree(say("something quick is done", "Say nothing"), say("simple actions", "Just say done")))
     #expect(TeachMerge.disagree(say("I ask a question", "Answer in one sentence"), say("I ask a question", "Answer in detail")))
+    #expect(TeachMerge.disagree(act("I ask for GitHub", "Use the tab that's already open"), act("I ask for GitHub", "Always open a new tab")))
     for (a, b) in [(say("I ask a question", "Answer in one sentence"), say("a task fails", "Answer in detail")), (say("I ask a question", "Answer in one sentence"), say("I ask a question", "Be friendly")),
                    (say("a task is done", "Keep it short, without details"), say("a task is done", "Use one sentence"))] { #expect(!TeachMerge.disagree(a, b), "\(a.text) / \(b.text)") }
 }

@@ -480,7 +480,7 @@ final class TaskScheduler: ObservableObject {
     }
 
     /// "Instagram" is instagram.com, and no other address with that word in it.
-    static func isSite(_ host: String, _ wanted: String) -> Bool {
+    nonisolated static func isSite(_ host: String, _ wanted: String) -> Bool {
         let host = host.lowercased(), name = wanted.lowercased().filter { $0.isLetter || $0.isNumber }
         let known = ["gmail": "mail.google.com", "x": "x.com", "twitter": "x.com", "messenger": "messenger.com", "facebookmessenger": "messenger.com", "googlechat": "chat.google.com", "outlook": "outlook.live.com", "claude": "claude.ai", "telegram": "web.telegram.org"]
         guard let site = known[name] ?? (name.isEmpty ? nil : "\(name).com") else { return false }
