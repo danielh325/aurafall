@@ -23,7 +23,7 @@ final class PhoneLink: ObservableObject {
         didSet {
             if origin != oldValue { heard = nil }
             streams.indices.forEach { streams[$0].last = nil }   // a new request is news even if it ends just like the last one
-            reply = nil
+            (reply, isUnasked) = (nil, false)
         }
     }
     /// The language of the phone that asked last; English for requests made at the Mac.
@@ -31,6 +31,8 @@ final class PhoneLink: ObservableObject {
     private var heard: String?
     /// What the phone was told last. Without `speech`, it reads the text itself.
     private var reply: (text: String, speech: String?)? { didSet { unseen = reply?.text; update() } }
+    /// Nobody has just asked for that reply, as it comes from a task scheduled earlier. In quiet hours the phone then only shows it.
+    private var isUnasked = false
     /// What of that hasn't reached the phone yet, as its app is closed.
     private var unseen: String?
 
@@ -181,6 +183,7 @@ final class PhoneLink: ObservableObject {
         phones.remove(id)
         followers.remove(id)
         alertClients.remove(id)
+        knows[id] = nil
         if agentAlerts.removeValue(forKey: id) != nil { agentAlertsChanged() }
         server.drop(id)
         ScreenWatch.shared.end(id)
@@ -422,6 +425,7 @@ final class PhoneLink: ObservableObject {
         default: return .error(415, "Only speech or text can be sent.")
         }
         let trimmed = said.trimmingCharacters(in: .whitespacesAndNewlines), text = Self.names.lazy.compactMap { $0.rest(of: trimmed) }.first ?? trimmed
+        knows[phone] = Set((r.headers["x-knows"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         if r.headers["x-parts"] != nil { followers.insert(phone) } else { followers.remove(phone) }
         guard !text.isEmpty else { return .json(["status": "nothing", "heard": ""]) }
         guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed meanwhile
@@ -450,7 +454,7 @@ final class PhoneLink: ObservableObject {
         if let during { SaidOnce.shared.did(text, by: .phone(phone), during: during) }
         if await settlesConfirm(text, from: phone, isLate: isLate, isLocked: r.headers["x-locked"] != nil) { return .json(["status": "accepted", "heard": text]) }
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
-        session.isPhoneLocked = r.headers["x-locked"] != nil
+        session.isPhoneLocked = r.headers["x-locked"] != nil || r.headers["x-phone-locked"] != nil
         session.submit(text, from: phone, note: note, byOwner: byOwner)
         heard = text
         update()
@@ -587,6 +591,7 @@ final class PhoneLink: ObservableObject {
         guard let phone = origin, let text = (text?.plainText).map(language.own), !text.isWordless else { return }
         let speech = read(text, to: phone)
         speech?.script.end()
+        isUnasked = TaskScheduler.shared.isUnasked
         reply = (text, speech?.id)
     }
 
@@ -601,6 +606,11 @@ final class PhoneLink: ObservableObject {
         return speech
     }
 
+    /// What each phone's app can do, from `X-Knows`: `countdown`, showing a step that goes ahead by itself.
+    private var knows: [UUID: Set<String>] = [:]
+    /// Its app is connected, and shows how long is left.
+    func showsCountdown(_ phone: UUID) -> Bool { knows[phone]?.contains("countdown") == true && isListening(phone) }
+
     /// Phones whose app plays a reply as it is made. For any other, `reply` and `speech` only change together, once all is known.
     private var followers: Set<UUID> = []
     private var alertClients: Set<UUID> = []
@@ -608,6 +618,7 @@ final class PhoneLink: ObservableObject {
     /// The first sentences of a reply that Claude is still writing. See `Speaker.begin`.
     func begin(_ text: String) -> Script? {
         guard let phone = origin, followers.contains(phone), !text.isEmpty, let speech = read(text, to: phone) else { return nil }
+        isUnasked = TaskScheduler.shared.isUnasked
         reply = (text, speech.id)
         return speech.script
     }
@@ -725,7 +736,9 @@ final class PhoneLink: ObservableObject {
         case .thinking: phase = "thinking"
         case .acting: phase = "acting"
         case .asking(let what): (phase, question) = ("asking", what)
-        case .confirming(let what): (phase, label, waiting) = ("confirming", "Waiting for you", session.confirmID.map { ["id": $0.uuidString, "what": what] })
+        case .confirming(let what): (phase, label, waiting) = ("confirming", "Waiting for you", session.confirmID.map { id in
+            session.confirmNeedsYes ? ["id": id.uuidString, "what": what] : ["id": id.uuidString, "what": what, "secondsLeft": Int(session.confirmRemaining.rounded(.up))]
+        })
         case .paused: (phase, label) = ("paused", "Paused while someone uses your Mac")
         case .error: (phase, text) = ("error", reply?.text ?? session.reply)
         }
@@ -734,7 +747,10 @@ final class PhoneLink: ObservableObject {
         func mine(_ value: Any?) -> Any { isMine ? value ?? NSNull() : NSNull() }
         var state: [String: Any] = ["phase": phase, "label": own.own(label), "lang": mine(shown.map { Language.of($0, expecting: own).rawValue }), "heard": mine(heard), "reply": mine(text.map(own.own)), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isAway, "auto": true]
         if let moved = handedOver[phone] { state["macListens"] = moved }
-        if let alerts = agentAlerts[phone], !alerts.isEmpty {
+        // The phone goes by its own clock, so it is quiet too when it can't reach the Mac.
+        if let quiet = QuietHours.chosen { state["quiet"] = ["from": quiet.from, "to": quiet.to] }
+        if isMine, isUnasked { state["unasked"] = true }
+        if !QuietHours.isNow(), let alerts = agentAlerts[phone], !alerts.isEmpty {
             state["agentAlerts"] = alerts.map { $0.json(AgentJobs.shared.ongoing(for: phone)) }
             state["agentAlertsReady"] = session.canAnnounceAgentAlert
         }

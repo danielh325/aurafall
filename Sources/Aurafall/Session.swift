@@ -45,7 +45,7 @@ final class Session: ObservableObject {
     }
     private func chime() {
         defer { isWordEnough = false }
-        guard !isWordEnough, AppSettings.shared.listeningSounds else { return }
+        guard !isWordEnough, AppSettings.shared.listeningSounds, !QuietHours.isNow() else { return }
         Voice.shared.tap.expectChime()
         playChime(micOn)
     }
@@ -459,20 +459,27 @@ final class Session: ObservableObject {
     /// Whether what waits for a yes is a task to schedule, read back as a whole. See `TaskAnswer`.
     private(set) var confirmsTask = false
 
+    /// How strict a step is where the user is now: at the Mac, or on a phone or away.
+    func confirmLevel(for kinds: Set<ConfirmKind>) -> ConfirmKind.Level {
+        let isFar = phoneAsked || PhoneLink.shared.origin != nil || Away.isUserGone()
+        let level = kinds.isEmpty ? (isFar ? .ask : .countdown) : AppSettings.shared.confirmLevel(for: kinds, at: isFar ? .far : .mac, isLocked: isPhoneLocked)
+        return level == .countdown && !isCountdownSeen ? .ask : level
+    }
+    /// It goes ahead by itself, so somebody has to be able to say no.
+    private var isCountdownSeen: Bool { PhoneLink.shared.origin.map(PhoneLink.shared.showsCountdown) ?? !Away.isUserGone() }
+
     /// `takesYes`: true if only a yes will do, false if it may go ahead by itself, whoever asked. `spoken`: the question as it is said, if not "Should I go ahead?" and the description.
     /// `kinds`: what it is, so that the user's own choice in Settings › Confirmations counts.
     func confirm(_ description: String, kinds: Set<ConfirmKind> = [], seconds: Double, takesYes: Bool? = nil, asTask: Bool = false, spoken: String? = nil) async -> Bool {
-        let settings = AppSettings.shared, level = kinds.isEmpty ? .countdown : settings.confirmLevel(for: kinds)
+        let level = confirmLevel(for: kinds)
         if takesYes == nil, TaskScheduler.shared.isActing, await TaskScheduler.shared.isCovered(description) { return true }   // agreed to when it was scheduled
-        let mustAskFar = settings.confirmsAway || isPhoneLocked, isFar = phoneAsked || PhoneLink.shared.origin != nil || Away.isUserGone()
         // A task that has one agreed message may send no other, whatever is chosen.
-        if takesYes == nil, level == .never, TaskScheduler.shared.isActing ? !TaskScheduler.shared.hasMessage : !(isFar && mustAskFar) { return true }
+        if takesYes == nil, level == .never, !TaskScheduler.shared.isActing || !TaskScheduler.shared.hasMessage { return true }
         if takesYes == nil, TaskScheduler.shared.isActing, !isTalkedTo() { return false }   // nobody has woken it, so it doesn't start asking
         resolveConfirm(false)   // only one at a time
         confirmsTask = asTask
         let isTask = TaskScheduler.shared.isActing
-        let isUnseen = Away.isUserGone() && settings.confirmsAway
-        let needsYes = takesYes ?? (isTask || level == .ask || isFar && mustAskFar) || isUnseen, seconds = !needsYes ? seconds : isTask ? TaskScheduler.confirmSeconds : PhoneLink.confirmSeconds
+        let needsYes = takesYes ?? (isTask || level == .ask), seconds = !needsYes ? seconds : isTask ? TaskScheduler.confirmSeconds : PhoneLink.confirmSeconds
         (confirmLimit, confirmNeedsYes, confirmID, confirmAsked) = (seconds, needsYes, UUID(), Date())
         (confirmsStrictly, isReadingAnswer) = (kinds.contains(where: \.isStrict), false)
         phase = .confirming(description)
@@ -487,7 +494,7 @@ final class Session: ObservableObject {
                 if Task.isCancelled { return }
                 if !self.isReadingAnswer { self.confirmRemaining = max(0, self.confirmRemaining - 0.1) }
             }
-            self?.resolveConfirm(!needsYes && !(Away.isUserGone() && AppSettings.shared.confirmsAway))
+            self?.resolveConfirm(!needsYes && self?.isCountdownSeen == true)
         }
         return await withCheckedContinuation { confirmContinuation = $0 }
     }

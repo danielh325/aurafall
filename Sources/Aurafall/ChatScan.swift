@@ -49,6 +49,8 @@ final class ChatScan {
 
     private var ledgers: [Source: ChatLedger] = [:]
     private var told: [(app: ChatApp, title: String, needsInput: Bool, by: Source, at: Date)] = []
+    /// Those that seem to have finished, until the next look. A chat may go on by itself, as with a message that waited in line or a job in the background.
+    private var settling: [(ending: ChatLedger.Ending, source: Source)] = []
     private var loop: Task<Void, Never>?
     var recorded: [SeenChat] { ledgers.values.flatMap(\.running) }
 
@@ -56,7 +58,7 @@ final class ChatScan {
     func applySetting() {
         loop?.cancel()
         loop = nil
-        guard AppSettings.shared.watchChats, !AppSettings.shared.watchedChatApps.isEmpty else { ledgers = [:]; return }
+        guard AppSettings.shared.watchChats, !AppSettings.shared.watchedChatApps.isEmpty else { (ledgers, settling) = ([:], []); return }
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.step()
@@ -71,6 +73,7 @@ final class ChatScan {
             ledgers[source]?.forget { !apps.contains($0.app) }
             if source.apps.isDisjoint(with: apps) { ledgers[source] = nil }
         }
+        settling.removeAll { !apps.contains($0.ending.chat.app) }
         guard !apps.isEmpty else { return }
         // First the screen: what is read a moment later was on it then.
         let view = hands.isAtMac() ? await hands.view() : nil
@@ -88,7 +91,15 @@ final class ChatScan {
             }
             endings += ledgers[source, default: ChatLedger()].take(reading).map { ($0, source) }
         }
-        for (ending, source) in endings { tell(ending, by: source) }
+        let held = settling
+        settling = endings.filter { $0.0.outcome == .finished }.map { (ending: $0.0, source: $0.1) }
+        for (ending, source) in held {
+            if ledgers[source]?.running.contains(where: { $0.key == ending.chat.key && $0.state.isActive }) == true { continue }
+            var chat = ending.chat
+            chat.wasOnScreen = chat.wasOnScreen || view?.shows(chat) == true
+            tell(.init(chat: chat, outcome: ending.outcome), by: source)
+        }
+        for (ending, source) in endings where ending.outcome != .finished { tell(ending, by: source) }
     }
 
     private func tell(_ ending: ChatLedger.Ending, by source: Source) {
@@ -102,13 +113,14 @@ final class ChatScan {
         // Never a title.
         Self.log.notice("\(chat.app.rawValue, privacy: .public): \(String(describing: ending.outcome), privacy: .public), on screen \(chat.wasOnScreen), followed \(chat.isFollowed), twice \(isTwice)")
         guard !chat.isFollowed, !isTwice else { return }
+        guard ending.outcome != .unconfirmed else { return }   // the user asked for nothing here, and that it can't tell is no news
         told.append((chat.app, title, needsInput, source, now))
         guard needsInput || !chat.wasOnScreen else { return }
         hands.announce(AgentAlert(agent: chat.agent, place: chat.place, title: chat.title, language: Language.of(chat.title), outcome: ending.outcome), listener())
     }
 
     /// The phone if the user has left the Mac. If nobody has touched it for a while they may only be reading, so then only a phone in use counts.
-    private func listener() -> UUID? {
+    func listener() -> UUID? {
         guard let phone = hands.phone() else { return nil }
         return !hands.isAtMac() || phone.isListening && hands.lastTouch() > Self.untouched ? phone.id : nil
     }
@@ -310,11 +322,16 @@ final class ChatReaders {
         // Only for those that were at work a moment ago is it worth a look into the records.
         let over = agents.filter { $0.state == "done" && working.contains($0.orcaSessionId?.uuidString ?? $0.paneKey ?? "") }
         let records = claudeCode, codex = codex
+        let unanswered = Set(over.filter { one in
+            (one.orcaSessionId?.uuidString ?? one.paneKey).flatMap { firstReplies[$0] } == one.lastAssistantMessage.hashValue
+        }.compactMap { $0.orcaSessionId?.uuidString ?? $0.paneKey })
         let outcomes: [String: AgentAlert.Outcome] = over.isEmpty ? [:] : await Task.detached(priority: .utility) {
             var found: [String: AgentAlert.Outcome] = [:]
             for one in over {
                 guard let key = one.orcaSessionId?.uuidString ?? one.paneKey else { continue }
                 let time = Date(timeIntervalSince1970: (one.updatedAt ?? 0) / 1000)
+                // Orca also shows a chat at work while it is only made shorter.
+                if one.agent == "claude", unanswered.contains(key), records.wasCompacted(near: time) { found[key] = .unconfirmed; continue }
                 let endings = one.agent == "codex" ? codex.endings(from: "orca_desktop", near: time, within: 15)
                     : one.agent == "claude" ? (records.sessions() ?? []).filter { $0.entry == "orca" && $0.status == "idle" && abs($0.since.timeIntervalSince(time)) < 15 }.map { records.ending(of: $0.id) } : []
                 found[key] = Self.agreed(endings)

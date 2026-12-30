@@ -55,15 +55,15 @@ import Testing
 
 extension SharedAgentTests {
     @MainActor private func withConfirms(_ work: (Session, AppSettings) async throws -> Void) async rethrows {
-        let session = Session.shared, settings = AppSettings.shared, before = (settings.confirmSeconds, settings.confirmsAway, settings.speakReplies, Away.isUserGone, ConfirmAnswer.judge, PhoneLink.confirmSeconds), origin = PhoneLink.shared.origin
+        let session = Session.shared, settings = AppSettings.shared, before = (settings.confirmSeconds, settings.speakReplies, Away.isUserGone, ConfirmAnswer.judge, PhoneLink.confirmSeconds), origin = PhoneLink.shared.origin
         session.phoneWorkMayGoOn = .distantPast
         session.submit("stop")   // nothing is left of what a phone asked for in another test
         (settings.speakReplies, PhoneLink.shared.origin, session.phase) = (false, nil, .idle)
-        settings.confirmLevels = [:]
+        (settings.confirmLevels, settings.farConfirmLevels) = ([:], [:])
         defer {
             session.stop()
-            settings.confirmLevels = [:]
-            (settings.confirmSeconds, settings.confirmsAway, settings.speakReplies, Away.isUserGone, ConfirmAnswer.judge, PhoneLink.confirmSeconds) = before
+            (settings.confirmLevels, settings.farConfirmLevels) = ([:], [:])
+            (settings.confirmSeconds, settings.speakReplies, Away.isUserGone, ConfirmAnswer.judge, PhoneLink.confirmSeconds) = before
             (PhoneLink.shared.origin, session.phase, session.reply) = (origin, .idle, nil)
         }
         try await work(session, settings)
@@ -83,16 +83,127 @@ extension SharedAgentTests {
             #expect(await session.confirm("Send it", kinds: [.sending], seconds: 5) && Date().timeIntervalSince(start) < 1)
             #expect(await !session.confirm("Send $20", kinds: [.sending, .money], seconds: 0.1))
 
-            // With nobody at the Mac everything takes a yes, unless they chose otherwise.
+            // With nobody at the Mac the other column counts, and a countdown nobody could see takes a yes.
             Away.isUserGone = { true }
+            #expect(ConfirmKind.allCases.map { settings.farConfirmLevels[$0] } == [.ask, .ask, .ask, .ask, .ask, .never, .ask])
             #expect(await !session.confirm("Send it", kinds: [.sending], seconds: 0.1) && session.confirmNeedsYes)
-            #expect(await !session.confirm("Close it", kinds: [.closing], seconds: 0.1))
-            settings.confirmsAway = false
-            #expect(await session.confirm("Send it", kinds: [.sending], seconds: 0.1))
-            #expect(await session.confirm("Close it", kinds: [.closing], seconds: 0.1))
+            settings.farConfirmLevels[.sending] = .countdown
+            #expect(await !session.confirm("Send it", kinds: [.sending], seconds: 0.1) && session.confirmNeedsYes)
+            #expect(await session.confirm("Start it", kinds: [.shortcuts], seconds: 5))
+            settings.farConfirmLevels[.sending] = .never
+            #expect(await session.confirm("Send it", kinds: [.sending], seconds: 5))
             #expect(await !session.confirm("Buy it", kinds: [.money], seconds: 0.1))
+            #expect(await !session.confirm("Whatever", seconds: 0.1))
+            Away.isUserGone = { false }
+            // Whoever leaves while it counts down can't say no any more.
+            settings.confirmLevels[.sending] = .countdown
+            let answer = Task { await session.confirm("Send it", kinds: [.sending], seconds: 0.6) }
+            #expect(await AppControl.waitUntil(3) { session.confirmID != nil } && !session.confirmNeedsYes)
+            Away.isUserGone = { true }
+            #expect(await !answer.value)
         }
         #expect(AppSettings.shared.confirmLevels[.sending] == .countdown && UserDefaults.app.dictionary(forKey: "confirmLevels")?.isEmpty != false)
+    }
+
+    /// Only what can be taken back or stopped, and only with a yes.
+    @MainActor @Test func confirmationsAreChangedByVoiceButNotTheDangerousOnes() async throws {
+        let session = Session.shared, settings = AppSettings.shared, wait = PhoneLink.confirmSeconds, gone = Away.isUserGone
+        Away.isUserGone = { false }
+        PhoneLink.confirmSeconds = 20
+        (PhoneLink.shared.origin, session.transcript, session.isPhoneLocked, settings.confirmLevels, settings.farConfirmLevels) = (nil, [], false, [:], [:])
+        let speaks = settings.speakReplies
+        settings.speakReplies = false
+        defer { (PhoneLink.confirmSeconds, Away.isUserGone, settings.confirmLevels, settings.farConfirmLevels, session.isPhoneLocked, settings.speakReplies, session.phase, session.reply) = (wait, gone, [:], [:], false, speaks, .idle, nil) }
+        func call(_ levels: [String: Any], at place: String? = nil, answer: Bool = true) async -> (ToolResult, String?) {
+            let result = Task { await Tools.call(SettingsByName.toolName, ["confirmations": levels].merging(place.map { ["where": $0] } ?? [:]) { $1 }) }
+            var asked: String?
+            if await AppControl.waitUntil(1, { session.confirmID != nil }) {
+                if case .confirming(let what) = session.phase { asked = what }
+                #expect(session.confirmNeedsYes)
+                session.resolveConfirm(answer)
+            }
+            let done = await result.value
+            session.phase = .idle
+            return (done, asked)
+        }
+        #expect(await call(["sending": "never"], answer: false).0.isError && settings.confirmLevels[.sending] == .countdown)
+        let changed = await call(["sending": "never"])
+        #expect(!changed.0.isError && changed.1 == "Change “Sending, at your Mac” from Countdown to Don't ask?" && settings.confirmLevels[.sending] == .never && settings.farConfirmLevels[.sending] == .ask)
+        settings.farConfirmLevels[.agents] = .never
+        #expect(await call(["closing": "ask", "agents": "ask"], at: "both").1?.contains("on your phone or away") == true && settings.farConfirmLevels[.agents] == .ask && settings.confirmLevels[.closing] == .ask)
+        // Not the dangerous ones, neither stricter nor looser, nor along with others.
+        for kind in ["money", "deleting", "other"] {
+            for level in ["never", "ask"] {
+                let refused = await call([kind: level, "sending": "ask"])
+                #expect(refused.0.isError && refused.1 == nil && refused.0.text.contains("Settings › Confirmations"), "\(kind)")
+            }
+        }
+        #expect(settings.confirmLevels[.sending] == .never && settings.confirmLevels[.money] == .ask && settings.confirmLevels[.other] == .countdown)
+        #expect(await call(["sending": "sometimes"]).0.isError)
+        #expect(await call(["gossip": "never"]).0.isError)
+        session.isPhoneLocked = true
+        let locked = await call(["sending": "ask"])
+        #expect(locked.0.isError && locked.1 == nil && settings.confirmLevels[.sending] == .never)
+    }
+
+    /// Anyone could be talking to a locked phone, so it asks about everything, whatever the user has chosen.
+    @MainActor @Test func aLockedPhoneAlwaysAsks() {
+        let settings = AppSettings.shared
+        defer { settings.farConfirmLevels = [:] }
+        func level(_ kinds: Set<ConfirmKind>, _ isLocked: Bool) -> ConfirmKind.Level { settings.confirmLevel(for: kinds, at: .far, isLocked: isLocked) }
+        #expect(level([.sending], false) == .ask && level([.shortcuts], false) == .never)
+        settings.farConfirmLevels = Dictionary(uniqueKeysWithValues: ConfirmKind.allCases.map { ($0, .never) })
+        for kind in ConfirmKind.allCases { #expect(level([kind], false) == .never && level([kind], true) == .ask) }
+        settings.farConfirmLevels[.sending] = .countdown
+        #expect(level([.sending, .agents], false) == .countdown && level([.sending], true) == .ask)   // the strictest counts
+    }
+
+    /// There used to be one switch. On, as it was at first, asks about everything; off meant the same as at the Mac.
+    @MainActor @Test func theOldSwitchBecomesTheSecondColumn() {
+        let settings = AppSettings.shared
+        defer { (settings.confirmLevels, settings.farConfirmLevels) = ([:], [:]); UserDefaults.app.removeObject(forKey: "confirmsAway") }
+        settings.confirmLevels = [.sending: .never, .closing: .ask]
+        for (always, sending) in [(true, ConfirmKind.Level.ask), (false, .never)] {
+            settings.farConfirmLevels = [:]
+            UserDefaults.app.set(always, forKey: "confirmsAway")
+            settings.splitConfirmations()
+            #expect(settings.farConfirmLevels[.sending] == sending && UserDefaults.app.object(forKey: "confirmsAway") == nil)
+            settings.farConfirmLevels[.sending] = .countdown
+            settings.splitConfirmations()   // only once
+            #expect(settings.farConfirmLevels[.sending] == .countdown)
+        }
+    }
+
+    /// On an app that shows it, a countdown is silent and goes ahead. On any other, and if the phone is gone, it takes a yes.
+    @MainActor @Test func aPhoneSeesACountdown() async throws {
+        let scene = try await PhoneScene(), session = scene.session, settings = AppSettings.shared, before = PhoneLink.confirmSeconds
+        defer { PhoneLink.confirmSeconds = before; settings.farConfirmLevels = [:]; scene.end() }
+        PhoneLink.confirmSeconds = 20
+        settings.farConfirmLevels = [.sending: .countdown]
+        let phone = try scene.pair(), events = try scene.client()
+        events.send(scene.bytes("GET", "/v1/events", phone.token))
+        _ = await events.read(for: 2) { String(decoding: $0, as: UTF8.self).contains("\"phase\"") }
+        func ask(_ headers: [String: String], _ kinds: Set<ConfirmKind> = [.sending], seconds: Double = 1.2) async throws -> (needsYes: Bool, state: [String: Any]?, answer: Bool) {
+            _ = try await scene.ask("POST", "/v1/say", phone.token, ["X-Request-ID": UUID().uuidString].merging(headers) { $1 }, try JSONSerialization.data(withJSONObject: ["text": "tell Sam I'm late"]))
+            let answer = Task { await session.confirm("Send “I'm late” to Sam", kinds: kinds, seconds: seconds) }
+            #expect(await AppControl.waitUntil(3) { session.confirmID != nil })
+            let seen = (session.confirmNeedsYes, scene.link.state(for: phone.id))
+            if seen.0 { session.resolveConfirm(false) }
+            let isDone = await answer.value
+            session.stop()
+            return (seen.0, seen.1, isDone)
+        }
+        let knows = ["X-Knows": "countdown"]
+        let shown = try await ask(knows), confirm = shown.state?["confirm"] as? [String: Any]
+        #expect(!shown.needsYes && shown.answer && confirm?["secondsLeft"] as? Int == 2)
+        #expect(shown.state?["reply"] is NSNull && shown.state?["speech"] is NSNull)   // nothing is read out
+        let old = try await ask([:])
+        #expect(old.needsYes && (old.state?["confirm"] as? [String: Any])?["secondsLeft"] == nil)
+        for header in ["X-Phone-Locked", "X-Locked"] { #expect(try await ask(knows.merging([header: "1"]) { $1 }).needsYes) }
+        #expect(try await ask(knows, [.money]).needsYes)
+        scene.link.server.drop(phone.id)
+        #expect(await AppControl.waitUntil(3) { !scene.link.isListening(phone.id) })
+        #expect(try await ask(knows).needsYes)
     }
 
     /// "Cancel" at the Mac used to be a message for Claude, while the countdown went on and sent it.
@@ -167,18 +278,17 @@ extension SharedAgentTests {
     @MainActor @Test func confirmationsGoIntoABackup() throws {
         let settings = AppSettings.shared, importing = SettingsImport()
         importing.tell = { _ in }
-        defer { settings.confirmLevels = [:]; settings.confirmsAway = true }
+        defer { (settings.confirmLevels, settings.farConfirmLevels) = ([:], [:]) }
         settings.confirmLevels = [.sending: .never, .deleting: .ask, .closing: .ask]
-        settings.confirmsAway = false
+        settings.farConfirmLevels = [.sending: .countdown]
         let mine = settings.confirmLevels, saved = try SettingsFile.export([.general])
-        settings.confirmLevels = [:]
-        settings.confirmsAway = true
-        let found = try SettingsFile.read(saved), change = try #require(found.changes.first { $0.title == "Confirmations" })
+        (settings.confirmLevels, settings.farConfirmLevels) = ([:], [:])
+        let found = try SettingsFile.read(saved), change = try #require(found.changes.first { $0.title == "Confirmations at my Mac" })
         #expect(found.changes.count == 2 && change.new == "Sending: Don't ask, Closing with unsaved work: Ask me" && change.old == "Standard" && change.note != nil)
         try importing.make(found)
-        #expect(settings.confirmLevels == mine && !settings.confirmsAway)
+        #expect(settings.confirmLevels == mine && settings.farConfirmLevels[.sending] == .countdown)
         try importing.undo?()
-        #expect(settings.confirmLevels[.sending] == .countdown && settings.confirmsAway)
+        #expect(settings.confirmLevels[.sending] == .countdown && settings.farConfirmLevels[.sending] == .ask)
         let odd = try JSONSerialization.data(withJSONObject: ["kind": "aurafall-settings", "version": 1, "settings": ["confirmations": ["sending": "always", "x": "ask"]]])
         #expect(try SettingsFile.read(odd).changes.isEmpty)
         #expect(throws: ToolError.self) { try SettingsByName.changes(for: ["confirmations": ["sending": "never"]]) }

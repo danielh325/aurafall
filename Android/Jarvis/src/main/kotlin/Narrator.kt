@@ -57,7 +57,7 @@ class Narrator {
             return null
         }
         val speech = state.speech?.takeIf { it != saidSpeech }
-        val confirm = state.confirm?.takeIf { it.id != saidConfirm }
+        val confirm = state.confirm?.takeIf { it.id != saidConfirm && it.secondsLeft == null }   // a countdown is silent
         val text = text(state)
         if (text == null) saidText = null   // the Mac has moved on, so the same words again are news
         val isNewText = state.speech == null && text != null && if (mayRepeat) !state.isWorking || text != before?.reply else text != saidText
@@ -68,6 +68,13 @@ class Narrator {
         // The label of an error is the only thing said that isn't in the state's language.
         val lang = if (confirm == null && (state.question ?: state.reply) == null) Lang.written(text.orEmpty()) else state.lang
         return Line(confirm?.let { ask(it, state.lang) } ?: text.orEmpty(), speech, lang)
+    }
+
+    private var shownCountdown: String? = null
+    /** True once for each step that goes ahead by itself. */
+    fun beginsCountdown(state: MacState): Boolean {
+        val id = state.confirm?.takeIf { it.secondsLeft != null }?.id ?: return false
+        return (id != shownCountdown).also { shownCountdown = id }
     }
 
     private fun isAboutRequest(state: MacState): Boolean {

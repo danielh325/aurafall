@@ -282,8 +282,8 @@ extension SharedAgentTests {
         clear()
 
         // Whatever is chosen, what comes through a locked phone waits for its owner.
-        (AppSettings.shared.confirmLevels, AppSettings.shared.confirmsAway) = ([.sending: .never], false)
-        defer { (AppSettings.shared.confirmLevels, AppSettings.shared.confirmsAway) = ([:], true) }
+        (AppSettings.shared.confirmLevels, AppSettings.shared.farConfirmLevels) = ([.sending: .never], [.sending: .never])
+        defer { (AppSettings.shared.confirmLevels, AppSettings.shared.farConfirmLevels) = ([:], [:]) }
         for isLocked in [false, true] {
             _ = try await scene.ask("POST", "/v1/say", phone.token, ["X-Request-ID": UUID().uuidString, "X-Locked": isLocked ? "1" : ""], try JSONSerialization.data(withJSONObject: ["text": "tell Sam I'm late"]))
             let answer = Task { await session.confirm("Send “I'm late” to Sam", kinds: [.sending], seconds: 0.1) }

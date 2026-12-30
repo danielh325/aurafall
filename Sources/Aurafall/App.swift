@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkey.shared.register(AppSettings.shared.shortcut)
 
         AppSettings.shared.expectChoiceOfAI()
+        AppSettings.shared.splitConfirmations()
         Agent.shared.prewarm()
         if Self.needsSetup { showOnboarding() } else { showBarOrChoice() }
         Speaker.shared.warmUp()
@@ -105,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Voice.shared.updateStandby()
         ReactionLog.shared.applySetting()
         ChatScan.shared.applySetting()
+        UsageAlerts.shared.applySetting()
         ChineseSpeech.shared.applySetting()
         if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }

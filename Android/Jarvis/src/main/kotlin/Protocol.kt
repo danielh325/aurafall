@@ -4,7 +4,18 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** Something Aurafall won't do without a yes. */
-data class Confirm(val id: String, val what: String)
+data class Confirm(val id: String, val what: String, /** It goes ahead by itself after these, unless the user says no. Null if it waits for a yes. */ val secondsLeft: Int? = null)
+
+/** The hours in which nothing makes a sound by itself, and answers are quiet, in minutes since midnight. From 23:00 to 9:00 goes over midnight; the same twice is never. */
+data class Quiet(val from: Int, val to: Int) {
+    fun contains(minute: Int) = if (from <= to) minute in from until to else minute >= from || minute < to
+    /** By the phone's own clock, so it is quiet too when it can't reach the Mac. */
+    val isNow get() = java.time.LocalTime.now().let { contains(it.hour * 60 + it.minute) }
+
+    companion object {
+        fun of(from: Int, to: Int) = if (from in 0 until 1440 && to in 0 until 1440) Quiet(from, to) else null
+    }
+}
 
 data class AgentAlert(val id: String, val text: String, val lang: Lang)
 
@@ -26,6 +37,10 @@ data class MacState(
     val agentAlertsReady: Boolean = false,
     /** When the Mac last heard what this phone had sent, so that it goes on listening instead. */
     val macListens: Long? = null,
+    /** Null if the user wants no quiet hours, or the Mac doesn't know them. */
+    val quiet: Quiet? = null,
+    /** What it says comes from a task scheduled earlier, and nobody has just asked for it. */
+    val isUnasked: Boolean = false,
 ) {
     val isWorking get() = phase in setOf("thinking", "acting", "asking", "confirming", "paused")
     /** The Mac has gone on listening itself. The first state after connecting says nothing about that: it may be from an hour ago. */
@@ -45,7 +60,7 @@ data class MacState(
                 reply = text("reply"),
                 question = text("question"),
                 confirm = optJSONObject("confirm")?.let { c ->
-                    c.text("id")?.takeIf(ID::matches)?.let { Confirm(it, c.text("what") ?: if (lang.isChinese) "继续" else "Continue") }
+                    c.text("id")?.takeIf(ID::matches)?.let { Confirm(it, c.text("what") ?: if (lang.isChinese) "继续" else "Continue", c.optInt("secondsLeft", -1).takeIf { left -> left >= 0 }) }
                 },
                 speech = text("speech")?.takeIf(ID::matches),
                 lang = lang,
@@ -61,6 +76,8 @@ data class MacState(
                     }
                 }.orEmpty(),
                 agentAlertsReady = optBoolean("agentAlertsReady"),
+                isUnasked = optBoolean("unasked"),
+                quiet = optJSONObject("quiet")?.let { Quiet.of(it.optInt("from", -1), it.optInt("to", -1)) },
                 macListens = optLong("macListens").takeIf { it > 0 },
             )
         }

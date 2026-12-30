@@ -8,7 +8,7 @@ enum SettingsFile {
     private static let textLimit = 10_000
 
     /// What has to be told about a new value. The settings pages do this only while they are open.
-    enum Effect: Hashable { case shortcut, voice, chinese, bar, claude, wake, alerts, reactions, frames }
+    enum Effect: Hashable { case shortcut, voice, chinese, bar, claude, wake, alerts, usage, reactions, frames }
 
     /// What the user can choose to put in a file.
     enum Part: String, CaseIterable, Identifiable {
@@ -91,15 +91,8 @@ enum SettingsFile {
             guard let seconds = whole(raw), AppSettings.confirmRange.contains(Double(seconds)) else { return nil }
             return Double(seconds)
         },
-        item("confirmations", "Confirmations", \.confirmLevels, show: levels,
-             write: { levels in Dictionary(uniqueKeysWithValues: levels.map { ($0.key.rawValue, $0.value.rawValue) }) },
-             note: { old, new in ConfirmKind.allCases.contains { (new[$0] ?? .ask) < (old[$0] ?? .ask) } ? "It then asks you less than now." : nil }) { raw in
-            guard let given = raw as? [String: String] else { return nil }
-            let levels = given.compactMap { kind, level in ConfirmKind(rawValue: kind).flatMap { k in ConfirmKind.Level(rawValue: level).map { (k, $0) } } }
-            guard levels.count == given.count else { return nil }
-            return Dictionary(uniqueKeysWithValues: ConfirmKind.allCases.map { ($0, $0.usual) }).merging(Dictionary(uniqueKeysWithValues: levels)) { $1 }
-        },
-        flag("alwaysAskAway", "Always ask when I'm on my phone or away", \.confirmsAway),
+        confirmations("confirmations", "Confirmations at my Mac", \.confirmLevels, .mac),
+        confirmations("confirmationsAway", "Confirmations on my phone or away", \.farConfirmLevels, .far),
         flag("keepScreenFrame", "Keep a recent screen frame during tasks", \.liveFrames, .frames),
     ]) + items(.voice, [
         flag("sendVoiceWhenIPause", "Send voice requests when I pause", \.voiceAutoSend),
@@ -130,6 +123,10 @@ enum SettingsFile {
         item("awakeBattery", "Stay awake stops, on battery, at", \.awayBattery, show: { "\($0)%" }) { whole($0).flatMap { StayAwakeSettings.batteries.contains($0) ? $0 : nil } },
     ]) + items(.alerts, isByName: false, [
         flag("chatAlerts", "Tell me when any AI chat finishes", \.watchChats, .alerts),
+        flag("quietHours", "Quiet hours", \.quietHours),
+        item("quietFrom", "Quiet from", \.quietFrom, show: clock) { whole($0).flatMap { QuietHours.range.contains($0) ? $0 : nil } },
+        item("quietTo", "Quiet until", \.quietTo, show: clock) { whole($0).flatMap { QuietHours.range.contains($0) ? $0 : nil } },
+        flag("usageAlerts", "Tell me when my ChatGPT or Claude usage has reset", \.usageAlerts, .usage),
         item("chatAlertApps", "Apps it watches", \.watchedChatApps, .alerts, show: names, write: { apps in ChatApp.allCases.filter(apps.contains).map(\.rawValue) }) { raw in
             guard let given = raw as? [String] else { return nil }
             let apps = given.compactMap(ChatApp.init(rawValue:))
@@ -141,10 +138,21 @@ enum SettingsFile {
         items.map { var item = $0; (item.part, item.isByName) = (part, isByName); return item }
     }
     private static func names(_ apps: Set<ChatApp>) -> String { apps.isEmpty ? "None" : ChatApp.allCases.filter(apps.contains).map(\.name).joined(separator: ", ") }
-    private static func levels(_ levels: [ConfirmKind: ConfirmKind.Level]) -> String {
-        let own = ConfirmKind.allCases.filter { levels[$0] != $0.usual }.map { "\($0.title): \((levels[$0] ?? $0.usual).title)" }
+    private static func confirmations(_ key: String, _ title: String, _ path: ReferenceWritableKeyPath<AppSettings, [ConfirmKind: ConfirmKind.Level]>, _ place: ConfirmKind.Place) -> Item {
+        item(key, title, path, show: { levels($0, at: place) },
+             write: { levels in Dictionary(uniqueKeysWithValues: levels.map { ($0.key.rawValue, $0.value.rawValue) }) },
+             note: { old, new in ConfirmKind.allCases.contains { (new[$0] ?? .ask) < (old[$0] ?? .ask) } ? "It then asks you less than now." : nil }) { raw in
+            guard let given = raw as? [String: String] else { return nil }
+            let levels = given.compactMap { kind, level in ConfirmKind(rawValue: kind).flatMap { k in ConfirmKind.Level(rawValue: level).map { (k, $0) } } }
+            guard levels.count == given.count else { return nil }
+            return Dictionary(uniqueKeysWithValues: ConfirmKind.allCases.map { ($0, $0.usual(at: place)) }).merging(Dictionary(uniqueKeysWithValues: levels)) { $1 }
+        }
+    }
+    private static func levels(_ levels: [ConfirmKind: ConfirmKind.Level], at place: ConfirmKind.Place) -> String {
+        let own = ConfirmKind.allCases.filter { levels[$0] != $0.usual(at: place) }.map { "\($0.title): \((levels[$0] ?? .ask).title)" }
         return own.isEmpty ? "Standard" : own.joined(separator: ", ")
     }
+    private static func clock(_ minutes: Int) -> String { String(format: "%d:%02d", minutes / 60, minutes % 60) }
     private static func whole(_ raw: Any) -> Int? { bool(raw) == nil ? raw as? Int : nil }
 
     private static func isColor(_ text: String) -> Bool { text.isEmpty || text.count <= 20 && Color(hex: text) != nil }
@@ -411,6 +419,7 @@ final class SettingsImport: ObservableObject {
         if effects.contains(.bar) { BarController.shared.moveToAnchor() }
         if effects.contains(.wake) { Voice.shared.updateStandby() }
         if effects.contains(.alerts) { ChatScan.shared.applySetting() }
+        if effects.contains(.usage) { UsageAlerts.shared.applySetting() }
         if effects.contains(.reactions) { ReactionLog.shared.applySetting() }
         if effects.contains(.frames), !settings.liveFrames { ScreenCapture.shared.stopStream() }
         if effects.contains(.claude) { Agent.shared.restartWhenIdle() }

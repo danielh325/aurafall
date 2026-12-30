@@ -45,7 +45,6 @@ final class AppSettings: ObservableObject {
     @AppStorage("customInstructions", store: .app) var customInstructions = ""
     @AppStorage("confirmSeconds", store: .app) var confirmSeconds: Double = 10
     static let confirmRange = 2.0...15
-    @AppStorage("confirmsAway", store: .app) var confirmsAway = true           // on a phone or with nobody at the Mac, a countdown waits for a yes instead
     @AppStorage("replyBackground", store: .app) var replyBackgroundHex = ""      // empty = glass
     @AppStorage("replyText", store: .app) var replyTextHex = ""                  // empty = primary
     @AppStorage("voiceAutoSend", store: .app) var voiceAutoSend = true
@@ -68,6 +67,10 @@ final class AppSettings: ObservableObject {
     /// Those that were read aloud lately, so that the next round has others.
     var readSentences: [String] { get { readSentencesList.split(separator: "\n").map(String.init) } set { readSentencesList = newValue.joined(separator: "\n") } }
     @AppStorage("understandChinese", store: .app) var understandChinese = false   // speech from phones set to Chinese
+    @AppStorage("usageAlerts", store: .app) var usageAlerts = false               // tell when a used-up plan starts afresh, see `UsageAlerts`
+    @AppStorage("quietHours", store: .app) var quietHours = false                 // no sound by itself between these two, in minutes since midnight
+    @AppStorage("quietFrom", store: .app) var quietFrom = 23 * 60
+    @AppStorage("quietTo", store: .app) var quietTo = 9 * 60
     @AppStorage("watchChats", store: .app) var watchChats = false                 // tell when any AI chat on this Mac has finished, see `ChatScan`
     @AppStorage("watchedChatApps", store: .app) private var watchedChatAppsRaw = ""
     var watchedChatApps: Set<ChatApp> {

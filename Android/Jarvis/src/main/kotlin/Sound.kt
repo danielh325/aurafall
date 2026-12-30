@@ -79,7 +79,13 @@ class Sound(private val context: Context) {
     }
 
     /** News nobody is waiting for, as from a background agent, is only read out into headphones or if this phone may ring. */
-    val mayInterrupt get() = audio.ringerMode == AudioManager.RINGER_MODE_NORMAL || hasHeadphones
+    val mayInterrupt get() = !isQuiet && (audio.ringerMode == AudioManager.RINGER_MODE_NORMAL || hasHeadphones)
+
+    /** Nothing makes a sound by itself then, whatever the phone is set to; it vibrates where a sound would say something. Whoever asks gets a quiet answer. */
+    @Volatile var quiet: Quiet? = null
+    val isQuiet get() = quiet?.isNow == true
+    /** How loud a voice is. The Mac has the same. */
+    private val volume get() = if (isQuiet) 0.3f else 1f
     private val hasHeadphones get() = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in HEADPHONES }
 
     /** The headset button goes to the app that made the last sound, so this makes one nobody hears. Music keeps the button. */
@@ -461,6 +467,7 @@ class Sound(private val context: Context) {
     // MARK: Playing
 
     private suspend fun play(tone: Tone, inCall: Boolean) {
+        if (isQuiet) { if (tone == Tone.START) buzz(); return }
         val samples = tone.samples
         val track = try {
             AudioTrack.Builder().setAudioAttributes(attributes(inCall)).setTransferMode(AudioTrack.MODE_STATIC)
@@ -491,6 +498,7 @@ class Sound(private val context: Context) {
         return whilePluggedIn { isUnplugged ->
             withContext(Dispatchers.IO) {
                 try {
+                    track.setVolume(volume)
                     track.play()
                     var written = 0
                     var part: ByteArray? = first
@@ -557,6 +565,7 @@ class Sound(private val context: Context) {
         context.registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         try {
             player.setAudioAttributes(attributes(inCall = false))
+            player.setVolume(volume, volume)
             player.setOnPreparedListener { it.start() }
             player.setOnCompletionListener { isPlayed.complete(true) }
             player.setOnErrorListener { _, what, extra ->

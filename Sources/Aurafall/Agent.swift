@@ -985,6 +985,8 @@ final class Agent {
                 Speaker.shared.say(session.reply)
             }
             recycleIfLarge()
+        case "rate_limit_event" where AppSettings.shared.provider == .claude:
+            UsageAlerts.readings(e, at: Date()).forEach(UsageAlerts.shared.saw)
         case "system" where e["subtype"] as? String == "api_retry":
             if told == nil, turnActive { session.phase = Self.reconnecting }
         default:
