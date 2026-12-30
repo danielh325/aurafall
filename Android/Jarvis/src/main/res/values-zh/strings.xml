@@ -251,4 +251,7 @@
     <string name="diary_scroll">实时画面滚动</string>
     <string name="live_screen">实时画面</string>
     <string name="captions">字幕</string>
+    <string name="captions_more">显示全部</string>
+    <string name="captions_less">收起</string>
+    <string name="caption_size">字幕大小</string>
 </resources>

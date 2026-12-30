@@ -9,6 +9,10 @@ import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -81,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -210,7 +215,8 @@ fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
                     Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = SIDE.dp).padding(bottom = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                         if (told.isNotEmpty() && (showsControls || ui.isListening)) Text(told, Modifier.widthIn(max = 300.dp).glass(glass, RoundedCornerShape(16.dp), tint = 0.7f).padding(12.dp, 6.dp),
                             color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                        if (captions && !isOver) caption(ui)?.let { Captions(glass, it) }
+                        val size by phone.captionSize.collectAsState()
+                        FadingCaptions(glass, if (captions && !isOver) caption(ui) else null, ui.saying != null, ui.state?.question != null, size)
                     }
                     val step by phone.scrollSize.collectAsState()
                     Column(Modifier.align(Alignment.BottomEnd).padding(end = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -251,6 +257,26 @@ private fun LanguageButton(glass: Glass, phone: Phone) {
     }
 }
 
+/** The captions until some time after the last word, or until they can have been read. A question stays, and so does what somebody has opened. "CC" off and on brings them back. */
+@Composable
+private fun FadingCaptions(glass: Glass, caption: Caption?, isSaying: Boolean, isQuestion: Boolean, size: LiveSize) {
+    var isGone by remember { mutableStateOf(false) }
+    var isOpen by remember { mutableStateOf(false) }
+    var heard by remember { mutableStateOf(false) }
+    var last by remember { mutableStateOf<Caption?>(null) }
+    LaunchedEffect(caption?.text) { heard = false; isOpen = false }
+    LaunchedEffect(caption?.text, isSaying, isQuestion, isOpen) {
+        if (caption == null) return@LaunchedEffect
+        isGone = false
+        if (isSaying) heard = true
+        if (isSaying || isQuestion || isOpen) return@LaunchedEffect
+        delay(lingers(caption.text, heard))
+        isGone = true
+    }
+    if (caption != null) last = caption   // what fades out is still there
+    AnimatedVisibility(caption != null && !isGone, enter = fadeIn(), exit = fadeOut(tween(if (isGone) FADE_MS else 150))) { last?.let { Captions(glass, it, isOpen, size) { isOpen = !isOpen } } }
+}
+
 /** Up and down for the Mac's active window, just above the button that talks. Dimmed while the Mac works: then a tap gives null, as what the Mac is about to click would move away. */
 @Composable
 private fun ScrollButtons(glass: Glass, isOn: Boolean, onScroll: (way: Int?) -> Unit) = Column(Modifier.alpha(if (isOn) 1f else 0.4f), Arrangement.spacedBy(8.dp)) {
@@ -267,23 +293,23 @@ private fun CaptionSwitch(glass: Glass, isOn: Boolean, onChange: (Boolean) -> Un
     }
 }
 
-/** A few lines that follow what is being said. The rest can be scrolled. */
+/** A few lines that follow what is being said. A tap opens them, so that a long reply can be read, and closes them again. */
 @Composable
-private fun Captions(glass: Glass, caption: Caption) {
+private fun Captions(glass: Glass, caption: Caption, isOpen: Boolean, size: LiveSize, onOpen: () -> Unit) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val scroll = rememberScrollState()
     val screen = LocalConfiguration.current
     val isLow = screen.screenHeightDp < 480
-    val style = MaterialTheme.typography.bodyLarge
+    val style = MaterialTheme.typography.bodyLarge.copy(fontSize = size.text.sp, lineHeight = (size.text * 1.4f).sp)
     val line = with(LocalDensity.current) { style.lineHeight.toDp() }
     val now = caption.now
     // A long sentence gets more lines, so that all of it can be read while it is said.
     val needed = layout?.takeIf { now != null && it.layoutInput.text.length > now.last }?.let { it.getLineForOffset(now!!.last) - it.getLineForOffset(now.first) + 1 } ?: 0
-    val most = line * needed.coerceIn(if (isLow) 2 else 3, if (isLow) 3 else 6)
-    LaunchedEffect(now, layout) {
+    val most = if (isOpen) (screen.screenHeightDp * 0.45f).dp else line * needed.coerceIn(if (isLow) 2 else 3, if (isLow) 3 else 6)
+    LaunchedEffect(now, layout, isOpen) {
         val shown = layout ?: return@LaunchedEffect
-        if (now == null) scroll.animateScrollTo(0)   // to be read from the beginning
-        else if (shown.layoutInput.text.length > now.last) scroll.animateScrollTo(shown.getLineTop(shown.getLineForOffset(now.first)).toInt())
+        if (!isOpen && now == null) scroll.animateScrollTo(0)   // to be read from the beginning
+        else if (!isOpen && now != null && shown.layoutInput.text.length > now.last) scroll.animateScrollTo(shown.getLineTop(shown.getLineForOffset(now.first)).toInt())
     }
     val words = buildAnnotatedString {
         append(caption.text)
@@ -293,7 +319,8 @@ private fun Captions(glass: Glass, caption: Caption) {
             addStyle(dim, now.last + 1, caption.text.length)
         }
     }
-    Box(Modifier.widthIn(max = 640.dp).glass(glass, RoundedCornerShape(16.dp), tint = 0.82f).padding(14.dp, 10.dp)) {
+    val action = stringResource(if (isOpen) R.string.captions_less else R.string.captions_more)
+    Box(Modifier.widthIn(max = 640.dp).glass(glass, RoundedCornerShape(16.dp), tint = 0.82f).clickable(onClickLabel = action, onClick = onOpen).padding(14.dp, 10.dp)) {
         Text(words, Modifier.heightIn(max = most).verticalScroll(scroll), color = Color.White, style = style, onTextLayout = { layout = it })
     }
 }
@@ -391,5 +418,6 @@ private fun KeepPrivate(isOver: Boolean) {
 
 private const val UNTOUCHED_MS = 600_000L
 private const val NOTICE_MS = 7_000L
+private const val FADE_MS = 900
 /** As wide as the buttons at the side with some room, in dp. On the other side as well, so that the captions are in the middle. */
 private const val SIDE = 68

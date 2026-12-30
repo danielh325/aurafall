@@ -16,6 +16,13 @@ fun caption(ui: Ui): Caption? {
     return Caption(text, saying?.let { said(text, it.begun) })
 }
 
+/** How long a caption stays once nothing more is said of it, in ms. Whoever [heard] it only looks up a word; without sound it has to be read. */
+fun lingers(text: String, heard: Boolean): Long {
+    val chinese = text.count { Character.isIdeographic(it.code) }
+    val words = text.split(Regex("\\s+")).count { word -> word.any { it.isLetterOrDigit() && !Character.isIdeographic(it.code) } } + chinese / 2
+    return if (heard) (3_000L + words * 80L).coerceAtMost(10_000) else (3_500L + words * 330L).coerceAtMost(60_000)
+}
+
 /** Where the last of the sentences [begun] is in [text]. They come in order, and the same one can come twice. */
 private fun said(text: String, begun: List<String>): IntRange? {
     var end = 0

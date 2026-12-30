@@ -224,10 +224,11 @@ private fun ChooseAppLanguage(phone: Phone, onDone: () -> Unit) {
 @Composable
 private fun ChooseLive(phone: Phone, onDone: () -> Unit) {
     val scrolls by phone.scrollSize.collectAsState()
+    val captions by phone.captionSize.collectAsState()
     AlertDialog(
         onDismissRequest = onDone,
         title = { Text(stringResource(R.string.live_screen)) },
-        text = { Column { Sizes(stringResource(R.string.scroll_size), scrolls, phone::scrollBy) } },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) { Sizes(stringResource(R.string.caption_size), captions) { phone.showCaptions(it) }; Sizes(stringResource(R.string.scroll_size), scrolls, phone::scrollBy) } },
         confirmButton = { TextButton(onDone) { Text(stringResource(R.string.lessons_close)) } },
     )
 }

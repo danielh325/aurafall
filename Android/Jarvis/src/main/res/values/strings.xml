@@ -258,4 +258,7 @@
     <string name="diary_scroll">Scrolling on the live screen</string>
     <string name="live_screen">Live screen</string>
     <string name="captions">Captions</string>
+    <string name="captions_more">Show all of it</string>
+    <string name="captions_less">Show less</string>
+    <string name="caption_size">Caption size</string>
 </resources>
