@@ -25,7 +25,9 @@ enum SpeedTier: String, CaseIterable, Identifiable {
 extension UserDefaults {
     /// Everything the app remembers. Each test run has its own: those running at the same time would change each other's.
     static let app = Bundle.main.bundleIdentifier != nil ? standard
-        : UserDefaults(suiteName: NSTemporaryDirectory() + "aurafall-\(UUID())")!   // process numbers come round again, and with them the settings of an old run
+        : UserDefaults(suiteName: (onGitHub ? "" : NSTemporaryDirectory()) + "aurafall-\(UUID())")!   // process numbers come round again, and with them the settings of an old run
+    /// On GitHub's Macs a store in the temporary folder stops taking new values after about four minutes. One with a plain name doesn't, but leaves a file in Preferences.
+    private static let onGitHub = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] != nil
 }
 
 @MainActor
