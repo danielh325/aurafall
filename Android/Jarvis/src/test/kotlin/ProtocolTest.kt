@@ -51,6 +51,16 @@ class ProtocolTest {
         assertTrue(MacState.parse("""{"seq":4,"phase":"idle"}""").agentAlerts.isEmpty())
     }
 
+    @Test fun `the one button stops what is going on, and otherwise talks`() {
+        val idle = Ui(isConnected = true, state = MacState.parse("""{"seq":1,"phase":"idle"}"""))
+        assertFalse(idle.tapStops)
+        for (busy in listOf(idle.copy(isSending = true), idle.copy(isWaiting = true), idle.copy(isSpeaking = true), idle.copy(state = idle.state!!.copy(phase = "acting")))) assertTrue(busy.tapStops)
+        assertFalse(idle.copy(isListening = true).tapStops)   // that sends
+        // A question is answered by talking.
+        assertFalse(idle.copy(isWaiting = true, state = idle.state!!.copy(question = "Which Sam?")).tapStops)
+        assertFalse(idle.copy(isWaiting = true, state = idle.state!!.copy(confirm = Confirm("c", "Send it?"))).tapStops)
+    }
+
     @Test fun `only a question for this phone is shown as one`() {
         fun shown(state: MacState) = Ui(macName = "Mac", isConnected = true, state = state).run { status(Texts.english) to publicStatus(Texts.english) }
         assertEquals("Has a question for you" to "Has a question for you", shown(MacState(1, "asking", "Waiting for you", question = "Which Sam?")))

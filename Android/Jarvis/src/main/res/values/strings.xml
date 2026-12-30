@@ -60,7 +60,7 @@
     <string name="remove">Remove</string>
     <string name="cancel">Cancel</string>
     <string name="welcome">What should your Mac do?</string>
-    <string name="welcome_text">Hold the button here while you talk, or tap it and just talk. The button on your headphones works too. It also works while this phone is locked.</string>
+    <string name="welcome_text">Hold the button here while you talk, or tap it and just talk. While your Mac works or speaks, a tap stops it. The button on your headphones works too. It also works while this phone is locked.</string>
     <string name="you_said">You said: %1$s</string>
     <string name="yes">Yes</string>
     <string name="no">No</string>
@@ -147,14 +147,14 @@
     <string name="name_title">“Hey Jarvis”</string>
     <string name="name_switch">Listen for “Hey Jarvis”</string>
     <string name="name_off">Stop listening</string>
-    <string name="name_text">Say “Hi Jarvis” or “Hey Jarvis” to begin. Anyone can wake the phone. It checks which device should answer with a signal. If you keep talking, it skips the greeting. Say “Bye Jarvis” or tap to end.\n\nThe phone listens locally for its name, even when locked. While glowing, it streams requests to your Mac. Voice checks follow your Mac settings. Unlock the phone before approving an action. Listening uses more battery.</string>
+    <string name="name_text">Say “Hi Jarvis” or “Hey Jarvis” to begin. Anyone can wake the phone. It checks which device should answer with a signal. If you keep talking, it skips the greeting. Say “Bye Jarvis” or tap to end. A tap while your Mac works or speaks stops it.\n\nThe phone listens locally for its name, even when locked. While glowing, it streams requests to your Mac. Voice checks follow your Mac settings. Unlock the phone before approving an action. Listening uses more battery.</string>
     <string name="name_impossible">This phone can\'t listen for “Hey Jarvis”.</string>
     <string name="hint_name">Say “Hey Jarvis”, and “Bye Jarvis” when you\'re done</string>
     <string name="begin_talk">Begin talking</string>
     <string name="end_talk">End the conversation</string>
     <string name="welcome_name">Say “Hey Jarvis”, or tap the button here. Say “Bye Jarvis” or tap again when you\'re done.</string>
     <string name="bar_title">Floating bar</string>
-    <string name="bar_on">It shows over other apps. Tap it to begin or end, and drag it where you like.</string>
+    <string name="bar_on">It shows over other apps. Tap it to begin, stop or end, and drag it where you like.</string>
     <string name="bar_off">To see a small bar over other apps, allow this app to show over them. “Hey Jarvis” works without it too.</string>
     <string name="bar_allow">Allow the floating bar</string>
     <string name="name_background">Keep it running</string>
@@ -163,7 +163,7 @@
     <string name="tally_text">Listened for %1$d h %2$d min. Detected %3$d greetings. Your Mac did not answer %4$d times.</string>
     <string name="news">Results and alerts</string>
     <string name="news_locked">There is news. Unlock your phone to read it.</string>
-    <string name="help_name_hold">You can also hold the button or the bar while you talk, and let go to send.</string>
+    <string name="help_name_hold">You can also hold the button or the bar while you talk, and let go to send. That also works while your Mac is busy.</string>
     <string name="help_name_credit">“Hey Jarvis” is noticed with openWakeWord by David Scripka. Its models are under the CC BY-NC-SA 4.0 license, for non-commercial use.</string>
     <string name="owner_no_lock">Set up a screen lock on this phone first. Without one it can\'t tell that it\'s you.</string>
     <string name="owner_text">This changes how your Mac is guarded.</string>
@@ -199,4 +199,14 @@
     <string name="voice_words">That didn\'t sound like this sentence. Please read it once more.</string>
     <string name="voice_saving">Saving your voice…</string>
     <string name="goes_ahead">Goes ahead by itself in %1$d s, unless you say no.</string>
+    <string name="settings_mac">Settings of %1$s</string>
+    <string name="settings_loading">Getting your Mac\'s settings…</string>
+    <string name="settings_offline">Your Mac can\'t be reached. You can change this once it is back.</string>
+    <string name="settings_too_old">%1$s on your Mac is too old for this. Update it there first.</string>
+    <string name="settings_asks">%1$s is asking you something.</string>
+    <string name="settings_see">Show me</string>
+    <string name="mac_settings">Mac settings</string>
+    <string name="settings_unanswered">Your Mac didn\'t answer. Look here again to see whether it was changed.</string>
+    <string name="settings_choose">Choose</string>
+    <string name="settings_save">Save</string>
 </resources>

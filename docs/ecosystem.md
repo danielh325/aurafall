@@ -67,6 +67,8 @@ State has `"quiet": {"from": 1380, "to": 540}`, in minutes since midnight, if th
 
 | Request | Body | Answer |
 |---|---|---|
+| `GET /v1/settings` with `X-Language: en` or `zh`, and the last `tag` in `If-None-Match` | | The Mac's settings as pages, see below. Without a tag at once; with one as soon as something differs, or 204 after 20 s. An older Mac answers 404 |
+| `POST /v1/settings/change` with `X-Request-ID`, `X-Language`, and `X-Phone-Locked: 1` if it is | `{"set": {key: value}}` or `{"do": "awake.stop"}`, with `"owner": true` right after checking who holds the phone, and `"sure": true` after a yes to what it asked | `{"status", "message", "page"}`: `ok`; `refused` and why; `owner` if it takes that check first; `ask` with a question. `page` is what `GET` would say now |
 | `GET /v1/voice` | | `{"status", "isUsed", "mandarin", "isKnown"}`: `ready`, or `macFirst` if the Mac doesn't know the owner's voice itself yet |
 | `POST /v1/voice/begin` | `{"owner": true, "mandarin": false}`; `owner` only after checking who holds the phone | `{"status", "id", "lessons", "sentences": [{"text", "size"}]}`. The first `lessons` sentences are to learn from, the others to try it out |
 | `POST /v1/voice/sentence` with `X-Training: <id>`, `X-Index: <n>` | `audio/wav` | `{"status": "ok"}`, for the last ones with `now` and `before`: whether the voice was recognized, now and with what was known before. `again` with `why`: `quiet` or `words` |
@@ -108,6 +110,12 @@ Rules
   With several of them in one recording, `heard` has a line for each turn: `Me: …` for the owner, `Sam: …` for others.
 - "Too long" and the like while a confirmation waits is kept for later and answers nothing: the Mac keeps waiting.
 - Only the phone that asked sees `heard`, `lang`, `reply`, `question`, `confirm` and `speech`; for other phones they are null, and `phase` says whether the Mac is busy.
+
+**Settings on a phone.** `{"seq", "tag", "pages": [{"id", "title", "detail", "sections": [{"title", "note", "rows": […]}]}]}`; a higher `seq` is newer. The Mac describes the pages, checks every change by its own rules and has the only real settings; a phone draws them and asks. A row has a `type`; leave out those you don't know:
+- `toggle`, `choice` (`options`: `value` and `title`), `slider` (`min`, `max`, `step`, `unit`), `time` (minutes since midnight) and `text` (`limit`, `hint`) have a `key`, a `value`, and `enabled`. `info` has only a `title` and `value`, `note` only a `title`, `item` a `title`, `detail`, `badge` and `actions`.
+- `button` has one of the `actions`: what to send as `do` (and `on`), a `title`, perhaps a question to `ask` before, and `danger`.
+- `owner` means: check with the phone's fingerprint, face or PIN who is holding it. `on` only for switching it on, `always` for every change. The Mac answers `owner` if that is missing.
+- What can be changed, and what takes that check, is one list in `PhoneControls.swift`. What it asks first, whose voice counts, unlocking, keys, permissions and paired phones are never on it.
 
 ## Rules for the code
 

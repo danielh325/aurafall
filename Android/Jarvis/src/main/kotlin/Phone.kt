@@ -84,6 +84,8 @@ data class Ui(
     /** Only then is the phone kept awake. */
     val needsPhoneAwake get() = isListening || isSending || isWaiting || isSpeaking
     val canStop get() = needsPhoneAwake || state?.isWorking == true
+    /** Tapping the one button now ends what the Mac does or says; holding it still talks. A question is answered by talking, so there it talks. */
+    val tapStops get() = canStop && !isListening && state?.confirm == null && state?.question == null
     val isReadyForAgentAlert get() = isConnected && state?.agentAlertsReady == true &&
         !needsPhoneAwake && !state.isWorking
 
@@ -121,6 +123,10 @@ class Phone(private val context: Context) {
     val prefersAuto = spoken.isAuto
     private val awake = Awake(context)
     private val narrator = Narrator()
+
+    /** The Mac's settings, for as long as their page is open. */
+    val controls = Controls({ mac }, { AppLanguage.of(context).code }, { context.words(R.string.settings_unanswered) }, { isLocked })
+    fun change(work: suspend Controls.() -> Unit) { scope.launch { controls.work() } }
 
     private val alertPrefs = context.getSharedPreferences("agent-alerts", Context.MODE_PRIVATE)
     private val quietPrefs = context.getSharedPreferences("quiet", Context.MODE_PRIVATE)
@@ -173,6 +179,7 @@ class Phone(private val context: Context) {
     // MARK: Pairing
 
     private fun use(paired: Paired) {
+        controls.forget()
         mac = Mac(route(paired.host, paired.ticket), paired.token)
         update { Ui(macName = paired.name) }
     }
@@ -235,6 +242,7 @@ class Phone(private val context: Context) {
         vault.clear()
         disconnect()
         mac = null
+        controls.forget()
         update { Ui(notice = why) }
     }
 
@@ -533,8 +541,10 @@ class Phone(private val context: Context) {
         if (on) turnOnAgain() else if (state.value.isActive) fallAsleep()
     }
 
-    /** The bar and the big button: "Hey Jarvis" and "bye" with a finger. What has been sent already is still done. */
-    fun toggle() {
+    /** A tap on the bar or the big button: stops what is going on, or else is "Hey Jarvis" and "bye" with a finger. */
+    fun tap() { if (state.value.tapStops) stop() else toggle() }
+
+    private fun toggle() {
         if (!wantsName.value) return press()
         turnOnAgain()
         voice.cancelChildren()

@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
                     phone.staysConnected = on
                     if (on) stay() else if (!phone.headsetSession && !phone.listensForName.value) TalkService.turnOff(this)
                 }, onHeadset = { askThenStart(true) },
-                    onTalk = { if (phone.canRecord) phone.toggle() else askThenStart(false) }, onTurnOff = {
+                    onTalk = { if (phone.canRecord) phone.tap() else askThenStart(false) }, onTurnOff = {
                     TalkService.turnOff(this)
                     finish()
                 })
