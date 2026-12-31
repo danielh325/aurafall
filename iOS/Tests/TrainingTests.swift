@@ -136,3 +136,26 @@ import Testing
         #expect(training.stage == .failed("The disk is full.") && Self.steps(server) == ["begin", "0"])
     }
 }
+
+extension TrainingTests {
+    @Test func learningStatusIsOptionalAndPauseAppliesOnlyToAudio() async throws {
+        let old = try JSONDecoder().decode(VoiceState.self, from: Data(Self.ready.utf8))
+        #expect(old.learning == nil && old.learnedRequests == nil)
+        let server = try await Server { request, _ in
+            request.path == "/v1/voice" ? .reply(200, #"{"status":"ready","learning":true,"learnedRequests":4}"#) : .reply(200, #"{"status":"accepted"}"#)
+        }
+        let mac = Mac(server.address)
+        let state = try await mac.voice(within: 5)
+        #expect(state.learning == true && state.learnedRequests == 4)
+        let defaults = UserDefaults.standard, key = "pauseVoiceLearning", prior = defaults.object(forKey: key)
+        defer { defaults.set(prior, forKey: key) }
+        defaults.set(true, forKey: key)
+        _ = try await mac.say(Request(spoken: [1, 2, 3]), within: 5)
+        #expect(server.requests.last?.headers["x-pause-learning"] == "1")
+        _ = try await mac.say(Request(typed: "hello"), within: 5)
+        #expect(server.requests.last?.headers["x-pause-learning"] == nil)
+        defaults.set(false, forKey: key)
+        _ = try await mac.say(Request(spoken: [1, 2, 3]), within: 5)
+        #expect(server.requests.last?.headers["x-pause-learning"] == nil)
+    }
+}

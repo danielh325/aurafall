@@ -861,3 +861,8 @@
 "AI asked %lld×, %@" = "询问 AI %lld 次，%@";
 "First sound at %@" = "第一声在 %@";
 "Waited %@ for you" = "等你 %@";
+"Learn from voice requests" = "从语音请求中学习";
+"Requests learned across devices" = "所有设备已学习的请求数";
+"Reset voice learning" = "重置语音学习";
+"Couldn’t save voice learning changes." = "无法保存语音学习更改。";
+"With voice checks on, clear requests help recognition after three matches per input. Only averages stay on this Mac. Reset keeps your recordings. Unlocking always uses your original training." = "开启声音验证后，每个输入设备匹配三次后，清晰的请求就能帮助识别。本机仅保存声音特征均值。重置会保留原有录音。解锁始终使用最初的训练。";

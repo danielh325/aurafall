@@ -46,6 +46,10 @@ final class VoiceCheck: ObservableObject {
     @Published private(set) var state = State.idle
     @Published private(set) var profiles: [Profile]
     private let file: URL
+    var adaptationFile: URL { file.deletingLastPathComponent().appendingPathComponent("adaptation.json") }
+    @Published var adaptation = VoiceAdaptation()
+    @Published var adaptationError = false
+    var generation = UUID()
     private var model: VoiceModel?, filter: VoiceFilter?
     private var loading: Task<(VoiceModel, VoiceFilter?), Error>?
     private var keys: [Data: VoiceFilter.Key] = [:]
@@ -59,6 +63,7 @@ final class VoiceCheck: ObservableObject {
         do { profiles = try JSONDecoder().decode([Profile].self, from: saved).filter { $0.voice.count == VoiceModel.size && $0.voice.allSatisfy(\.isFinite) } } catch {
             NSLog("Aurafall voice check: can't read the saved voice: \(error)")
         }
+        if isOwnerKnown { adaptation = VoiceAdaptation.read(adaptationFile) }
     }
 
     /// The phone that what is looked at was said into; nil: this Mac.
@@ -323,6 +328,13 @@ final class VoiceCheck: ObservableObject {
 
     func save(_ new: [Profile]) throws {
         let own = file.deletingLastPathComponent(), files = FileManager.default
+        if new != profiles {
+            // Never inherit observations from a different enrollment.
+            if files.fileExists(atPath: adaptationFile.path) { try files.removeItem(at: adaptationFile) }
+            generation = UUID()
+            adaptation = VoiceAdaptation()
+            adaptationError = false
+        }
         if new.isEmpty {
             if files.fileExists(atPath: own.path) { try files.removeItem(at: own) }
         } else {

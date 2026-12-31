@@ -1,6 +1,11 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Pause learning on this iPhone": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "暂停在这台 iPhone 上学习"}}}},
+    "Requests learned on this iPhone": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "这台 iPhone 已学习的请求数"}}}},
+    "Your Mac learns from clear requests while both devices are unlocked. It keeps a voice average for this iPhone. Reset it in My voice on your Mac.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "两台设备均解锁时，Mac 会从清晰的请求中学习，并为此 iPhone 保存声音特征均值。可在 Mac 的“我的声音”中重置。"}}}},
+    "To learn from requests, turn on Learn from voice requests in My voice on your Mac.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "如需从请求中学习，请在 Mac 的“我的声音”中开启“从语音请求中学习”。"}}}},
+
     "Live Screen": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "实时画面"}}}},
     "Scroll Distance": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "滚动距离"}}}},
     "Small": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "小"}}}},

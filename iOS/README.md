@@ -33,6 +33,7 @@ A page can also open the app with `jarvis://pair?host=<mac>.<tailnet>.ts.net&cod
 - **Typed requests:** the reply is read out only if the iPhone isn't on silent. Lock the iPhone and it waits in the app instead.
 - **English and Mandarin** are detected automatically on compatible Macs. Enable **Understand Chinese** on the Mac. Choose a fixed language in **More** if needed.
 - **App language:** the texts follow the iPhone's language. **More › App Language** opens the app's page in the iPhone's Settings, where **Language** lets you choose another one. What you speak is a separate choice.
+- **Voice learning** is optional. Turn on **Learn from voice requests** in **My voice** on your Mac. Speak with Jarvis open and both devices unlocked. **More › Teach Your Mac Your Voice** shows how many requests counted and lets you pause. The Mac stores a separate average for this iPhone. **More › Settings of your Mac › Safety** shows the total across devices, even on earlier app versions that support Mac settings.
 - **The Mac's settings:** **More › Settings of** your Mac shows the pages that the Mac offers to phones, as on Android. Settings that guard the Mac need Face ID, Touch ID or your passcode first.
 - **Your voice:** in **More › Teach Your Mac Your Voice** you read 12 sentences aloud for the Mac to learn from, and 4 more to test it. Only the owner of the iPhone can begin.
 - **Countdowns:** what the Mac does by itself after a countdown shows the seconds left, and **No** stops it. A locked iPhone, or one with VoiceOver, gets an ordinary question instead.

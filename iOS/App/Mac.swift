@@ -120,6 +120,7 @@ final class Mac {
         if request.isSpoken && (!request.handsFree || request.nameEnds != nil) { headers["X-Called"] = "1" }   // surely meant for the Mac
         if request.handsFree { headers["X-By-Itself"] = "1" }
         if request.locked { headers["X-Locked"] = "1" }
+        if request.isSpoken && UserDefaults.standard.bool(forKey: "pauseVoiceLearning") { headers["X-Pause-Learning"] = "1" }
         if let end = request.nameEnds { headers["X-Name-Ends"] = String(end) }
         if request.uploaded > 0 {
             headers["X-Offset"] = String(request.uploaded)

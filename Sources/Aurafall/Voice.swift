@@ -656,7 +656,8 @@ final class Voice {
     /// The pause itself is used to transcribe and to let Claude begin; talking again takes that back.
     private func followRequest() async {
         let session = Session.shared, began = Date()
-        ear = OwnWords(isRest: began.timeIntervalSince(othersGoOnAt) < Self.breath)
+        ear = OwnWords(isRest: began.timeIntervalSince(othersGoOnAt) < Self.breath,
+                       request: session.confirmID == nil && !hasTalkedOver && !Away.isUserGone() && !Self.isScreenLocked())
         var isNameAlone = false
         var transcript: String?, isInstant = false, looked = 0, hasBegun = false, who = VoiceCheck.Verdict.off, nextEar = began + Self.earEvery, wentOnAt = Date.distantPast
         mandarin = nil
@@ -920,6 +921,10 @@ final class Voice {
             case .new: break
             }
             SaidOnce.shared.did(heard, by: .mac, during: during)
+            if who == .owner, !ear.isCut, !session.asksToStop(heard), session.confirmID == nil,
+               !Self.isScreenLocked(), !Away.isUserGone(), !Unlock.asks(heard), !Self.isGoodbye(heard) {
+                VoiceCheck.shared.accept(ear.observation)
+            }
             Agent.shared.opened = opened
             openedAt = nil
             TimingLog.shared.spoke(until: during.upperBound)

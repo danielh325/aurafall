@@ -46,6 +46,21 @@ struct VoiceCheckSettings: View {
                     }
                 }
             }
+            if check.isOwnerKnown {
+                Section {
+                    Toggle("Learn from voice requests", isOn: $settings.learnFromRequests)
+                        .disabled(!settings.onlyMyVoice)
+                    LabeledContent("Requests learned across devices") {
+                        Text(verbatim: String(check.adaptation.count))
+                    }
+                    if check.adaptation.count > 0 {
+                        Button("Reset voice learning", role: .destructive) { check.forgetAdaptation() }
+                    }
+                    if check.adaptationError { Text("Couldn’t save voice learning changes.").foregroundStyle(.red) }
+                } footer: {
+                    Text("With voice checks on, clear requests help recognition after three matches per input. Only averages stay on this Mac. Reset keeps your recordings. Unlocking always uses your original training.")
+                }
+            }
             UnlockSettings()
         }
         .settingsPage("My voice")

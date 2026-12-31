@@ -150,5 +150,7 @@ final class PhoneEar: @unchecked Sendable {   // used by one request, on the mai
     let name: String
     /// Part of what was said was taken for somebody else's words.
     var leftOut = false
-    init(_ name: String) { self.name = name }
+    let id: UUID?
+    var observation: VoiceCheck.Observation?
+    init(_ name: String, id: UUID? = nil) { self.name = name; self.id = id }
 }

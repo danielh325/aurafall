@@ -8,6 +8,7 @@ struct VoiceScreen: View {
     @Environment(Phone.self) private var phone
     @Environment(\.scenePhase) private var scenePhase
     @State private var asksToLeave = false
+    @AppStorage("pauseVoiceLearning") private var paused = false
 
     var body: some View {
         NavigationStack {
@@ -83,6 +84,17 @@ struct VoiceScreen: View {
         return VStack(spacing: 24) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if let state = training.state, let learning = state.learning {
+                        if learning {
+                            Toggle("Pause learning on this iPhone", isOn: $paused)
+                            LabeledContent("Requests learned on this iPhone") { Text(verbatim: String(state.learnedRequests ?? 0)) }
+                            Text("Your Mac learns from clear requests while both devices are unlocked. It keeps a voice average for this iPhone. Reset it in My voice on your Mac.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            Text("To learn from requests, turn on Learn from voice requests in My voice on your Mac.").foregroundStyle(.secondary)
+                        }
+                        Divider()
+                    }
                     if let trained = training.trained { TrainedLine(trained: trained) } else {
                         Text("A voice sounds different through a phone. Read some sentences aloud, about two minutes, so that your Mac knows yours here too.")
                     }
