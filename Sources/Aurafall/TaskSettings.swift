@@ -18,6 +18,7 @@ struct TaskSettings: View {
     var body: some View {
         let waiting = scheduler.waiting, over = Self.finished(scheduler.tasks)
         Form {
+            SettingsNote(.tasks, "Schedule a request for later or give it a number to run it on demand.")
             Section {
                 HStack {
                     if let problem { Text(Interface.text(problem)).font(.caption).foregroundStyle(.red) } else if waiting.isEmpty { Text("Nothing is waiting.").foregroundStyle(.secondary) } else { Text("\(waiting.count) waiting") }

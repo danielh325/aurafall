@@ -12,6 +12,7 @@ struct PairedPhone: Codable, Identifiable, Equatable {
     var language: Language?
     /// The key it proves to be itself with when it comes by `DirectLink`; nil if it was paired through Tailscale.
     var device: String?
+    var unlockKey: Data?
 }
 
 /// The phones that may control this Mac, and the code that lets one more in.
@@ -79,6 +80,13 @@ final class PairedPhones: ObservableObject {
     func noteLanguage(_ language: Language, of id: UUID) {
         guard self.language(of: id) != language else { return }
         save(all.map { var phone = $0; if phone.id == id { phone.language = language }; return phone })
+    }
+
+    func setUnlockKey(_ key: Data?, for id: UUID) {
+        guard let index = all.firstIndex(where: { $0.id == id }) else { return }
+        var updated = all
+        updated[index].unlockKey = key
+        save(updated)
     }
 
     func remove(_ id: UUID) { save(all.filter { $0.id != id }) }

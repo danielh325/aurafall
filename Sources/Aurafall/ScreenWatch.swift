@@ -10,7 +10,7 @@ final class ScreenWatch: ObservableObject {
     struct Picture { let tag: String, jpeg: Data, taken: ContinuousClock.Instant }
 
     /// Seconds between two pictures, how long a phone waits for a change, and how soon somebody who stopped asking has left. (Tests wait less.)
-    var every = 0.8, patience = 10.0, leavesAfter = 4.0
+    var every = 0.35, patience = 10.0, leavesAfter = 4.0
     /// Takes a picture. Tests replace it.
     var take: () async throws -> Data = {
         try await ScreenCapture.shared.capture(forPhone: true, quality: 0.5).jpeg
@@ -21,13 +21,16 @@ final class ScreenWatch: ObservableObject {
     private var watching: [String: (phone: UUID, until: Date)] = [:]
     /// Views that were ended here. The phone has to open a new one to go on.
     private var ended: Set<String> = []
-    private var latest: (picture: Picture, at: Date)?
+    private var latest: Picture?
+    private var lastChange = ContinuousClock.now - .seconds(60)
     /// Each view's scrolls.
     private var marks: [String: ScrollMarks] = [:]
     private var lastScroll = ContinuousClock.now - .seconds(60)
-    /// Seconds between two pictures just after a scroll, for so long.
-    private static let hurry = 0.12, hurries = Duration.seconds(1)
-    private var pace: Double { ContinuousClock.now - lastScroll < Self.hurries ? min(every, Self.hurry) : every }
+    // Check frequently during interaction, then back off on a still desktop.
+    private var pace: Double {
+        let active = ContinuousClock.now - max(lastChange, lastScroll) < .seconds(2)
+        return active || Session.shared.isWorking ? min(every, 0.10) : every
+    }
     private var leaving: Task<Void, Never>?, awake: NSObjectProtocol?, sign: NSPanel?
 
     enum Outcome { case picture(Picture), unchanged, ended }
@@ -44,8 +47,16 @@ final class ScreenWatch: ObservableObject {
             if ended.contains(view) { return .ended }
             if picture.taken < lastScroll { continue }   // somebody has scrolled meanwhile, so it is out of date
             if picture.tag != tag { return .picture(picture) }
-            let seen = lastScroll, next = Date() + pace
-            while Date() < next, lastScroll == seen { try await Task.sleep(for: .seconds(min(pace, 0.03))) }
+            // Count capture and network time towards the interval. A cached
+            // picture must never start a second full wait.
+            let seen = lastScroll
+            while lastScroll == seen, latest?.taken == picture.taken {
+                let remaining = picture.taken + .seconds(pace) - ContinuousClock.now
+                if remaining <= .zero { break }
+                try await Task.sleep(for: min(remaining, .milliseconds(30)))
+                if isGone() { return .unchanged }
+                if ended.contains(view) { return .ended }
+            }
         } while Date() < end && !isGone()
         return ended.contains(view) ? .ended : .unchanged
     }
@@ -53,7 +64,7 @@ final class ScreenWatch: ObservableObject {
     /// Several phones share a picture, and nobody can make the Mac take more than one at a time.
     private var taking: Task<Picture, Error>?
     private func picture() async throws -> Picture {
-        if let latest, latest.picture.taken >= lastScroll, Date().timeIntervalSince(latest.at) < pace * 0.9 { return latest.picture }
+        if let latest, latest.taken >= lastScroll, ContinuousClock.now - latest.taken < .seconds(pace) { return latest }
         if let taking { return try await taking.value }
         // Fan out the finished picture, including its tag. Only the originating
         // task may populate the cache, and only while its view is still live.
@@ -70,7 +81,10 @@ final class ScreenWatch: ObservableObject {
         taking = task
         defer { if taking == task { taking = nil } }
         let picture = try await task.value
-        if taking == task { latest = (picture, Date()) }
+        if taking == task {
+            if latest?.tag != picture.tag { lastChange = picture.taken }
+            latest = picture
+        }
         return picture
     }
 

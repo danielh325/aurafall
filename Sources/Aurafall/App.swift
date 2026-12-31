@@ -62,8 +62,12 @@ struct AurafallApp: App {
 
     var body: some Scene {
         Settings {
-            SettingsView().environmentObject(AppSettings.shared).tint(Brand.coral)
+            SettingsView().environmentObject(AppSettings.shared)
+                .background(SettingsWindowStyle())
         }
+        .windowToolbarStyle(.unifiedCompact)
+        .defaultSize(width: 880, height: 674)
+        .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Open \(AppName.current) Bar") { BarController.shared.show() }

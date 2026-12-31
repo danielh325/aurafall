@@ -11,7 +11,7 @@ struct VideoPace {
     private(set) var speed = 400_000.0
     static let slowest = 100_000.0, fastest = 8_000_000.0
     /// How much time's worth of pictures may be on the way.
-    static let ahead = 0.25
+    static let ahead = 0.16
 
     private var limit: Int { max(3_000, Int(speed * Self.ahead / 8)) }
     var mayGo: Bool { underway < limit && sent.count < 6 }

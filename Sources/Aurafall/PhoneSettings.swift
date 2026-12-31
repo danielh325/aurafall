@@ -12,6 +12,7 @@ struct PhoneSettings: View {
 
     var body: some View {
         Form {
+            PhonePreview(enabled: settings.phoneLink, ready: link.isReachable, paired: !link.phones.all.isEmpty)
             Section {
                 Toggle("Use \(AppName.current) from my phone", isOn: $settings.phoneLink)
                     .onChange(of: settings.phoneLink) { link.applySetting() }
@@ -31,14 +32,19 @@ struct PhoneSettings: View {
                     Hint("Your phone needs \(AppName.current) for iPhone or Android 2.2 or newer, and no other app or account.",
                          more: "The two find each other with iroh. Where there is no direct way between them, one of its free relays passes the encrypted data on. It can't read any of it, but sees addresses, times and amounts.")
                 }
-                if link.isReachable { Section("Pair a phone") { PairingCard(link: link, phones: link.phones) } }
-                ChineseSettings()
             }
             if !link.phones.all.isEmpty {
                 Section("Paired phones") {
-                    ForEach(link.phones.all) { row($0) }
+                    ForEach(link.phones.all) { phone in
+                        row(phone)
+                        if phone.platform == "ios" { PhoneUnlockRow(phone: phone, phones: link.phones, access: link.faceID) }
+                    }
                     if let handoff { Hint("\(handoff)") }
                 }.onChange(of: session.reply) { _, _ in handoff = nil }
+            }
+            if settings.phoneLink {
+                if link.isReachable { Section("Pair a phone") { PairingCard(link: link, phones: link.phones) } }
+                ChineseSettings()
             }
         }
         .settingsPage("Phone")

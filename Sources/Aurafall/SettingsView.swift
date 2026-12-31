@@ -3,39 +3,139 @@ import Combine
 import Speech
 import SwiftUI
 
-struct SettingsView: View {
-    var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") { GeneralSettings() }
-            Tab("Confirmations", systemImage: "checkmark.shield") { ConfirmSettings() }
-            Tab("My voice", systemImage: "person.wave.2") { VoiceCheckSettings() }
-            Tab("Teach", systemImage: "graduationcap") { TeachingSettings() }
-            Tab("Appearance", systemImage: "paintpalette") { AppearanceSettings() }
-            Tab("Phone", systemImage: "iphone") { PhoneSettings() }
-            Tab("Stay awake", systemImage: "cup.and.saucer") { StayAwakeSettings() }
-            Tab("Tasks", systemImage: "clock.badge.checkmark") { TaskSettings() }
-            Group {   // a view takes ten at most
-                Tab("Permissions", systemImage: "lock.shield") { ScrollView { PermissionsView().padding(20) }.settingsPage("Permissions") }
-                Tab("Usage", systemImage: "chart.bar") { UsageView() }
-                Tab("Backup", systemImage: "externaldrive") { Form { BackupSettings() }.settingsPage("Backup") }
-            }
+/// Keep titles, search terms and destinations together so both languages use the same navigation.
+enum SettingsPane: String, CaseIterable, Identifiable {
+    case general, appearance, notifications, speech, memory, teach, tasks
+    case phone, voice, confirmations, permissions, awake, usage, backup
+
+    var id: Self { self }
+
+    var item: (title: String, icon: String, color: Color, terms: String) {
+        switch self {
+        case .general: ("General", "gearshape.fill", .gray, "shortcut keyboard hotkey action pause cursor login startup language AI service model API key Claude Code live view mouse action speed control screen frame 快捷键 登录 语言 模型 密钥 鼠标 速度 操作 实时画面")
+        case .appearance: ("Appearance", "paintpalette.fill", .indigo, "replies color colour light dark glass contrast styles swatches 浅色 深色 对比度 background text preview default colors 配色 默认 颜色 背景 文字 预览")
+        case .notifications: ("Notifications", "bell.fill", .red, "alerts chat quiet hours schedule sound silence reset 通知 聊天 安静时段 提醒")
+        case .speech: ("Speech", "waveform", .orange, "voice wake listening microphone name Jarvis send sound replies read aloud Mandarin Chinese speed 声音 语音 唤醒 名字 麦克风 中文 朗读 语速")
+        case .memory: ("Memory", "brain", .pink, "history conversation custom instructions routines forget reset 记忆 对话 自定义指令 流程 忘记 重置")
+        case .teach: ("Teach", "graduationcap.fill", .blue, "practice rules learn training 教学 规则 练习")
+        case .tasks: ("Tasks", "calendar", .red, "schedule shortcut reminder automation 定时 快捷任务 提醒")
+        case .phone: ("Phone", "iphone", .green, "iPhone Android remote pair connect Tailscale Face ID FaceID unlock 手机 远程 配对 连接 面容 解锁")
+        case .voice: ("My voice", "person.wave.2.fill", .purple, "only me owner record learning train recognition unlock password 识别 录音 学习 解锁 密码")
+        case .confirmations: ("Confirmations", "checkmark.shield.fill", .blue, "ask approval safety countdown away 确认 批准 安全 倒计时")
+        case .permissions: ("Permissions", "hand.raised.fill", .blue, "privacy accessibility microphone screen recording access grant 隐私 辅助功能 麦克风 录屏 屏幕录制 授权")
+        case .awake: ("Stay awake", "cup.and.saucer.fill", .orange, "sleep lid away battery display 睡眠 合盖 离开 电池")
+        case .usage: ("Usage", "chart.bar.fill", .teal, "cost tokens timing log performance statistics 费用 时间 日志 性能 统计")
+        case .backup: ("Backup", "externaldrive.fill", .gray, "import export restore settings 导入 导出 恢复 设置")
         }
-        .tabViewStyle(.sidebarAdaptable)
-        .frame(width: 680, height: 480)
+    }
+
+    func matches(_ query: String, language: Language) -> Bool {
+        let index = [item.title, Interface.translate(item.title, language), item.terms].joined(separator: " ")
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { index.localizedStandardContains(String($0)) }
+    }
+
+    @MainActor @ViewBuilder var page: some View {
+        switch self {
+        case .general: GeneralSettings()
+        case .appearance: AppearanceSettings()
+        case .notifications: Form {
+            SettingsNote(.notifications, "Choose which chats to check and when alerts should wait.")
+            ChatScanSettings()
+            QuietHoursSettings()
+        }.settingsPage("Notifications")
+        case .speech: SpeechPreferences()
+        case .memory: MemoryPreferences()
+        case .teach: TeachingSettings()
+        case .tasks: TaskSettings()
+        case .phone: PhoneSettings()
+        case .voice: VoiceCheckSettings()
+        case .confirmations: ConfirmSettings()
+        case .permissions: ScrollView { PermissionsView().padding(20) }.settingsPage("Permissions")
+        case .awake: StayAwakeSettings()
+        case .usage: UsageView()
+        case .backup: Form {
+            SettingsNote(.backup, "Move preferences to another Mac. Pair phones and grant permissions again on that Mac.")
+            BackupSettings()
+        }.settingsPage("Backup")
+        }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject private var settings: AppSettings
+    @State private var selection: SettingsPane? = .general
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+
+    private var results: [SettingsPane] {
+        SettingsPane.allCases.filter { $0.matches(query, language: settings.ownLanguage) }
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                if query.isEmpty {
+                    rows([.general, .appearance, .notifications])
+                    Section("Assistant") { rows([.speech, .memory, .teach, .tasks]) }
+                    Section("Access") { rows([.phone, .voice, .confirmations, .permissions]) }
+                    Section("System") { rows([.awake, .usage, .backup]) }
+                } else {
+                    rows(results)
+                }
+            }
+            .listStyle(.sidebar)
+            .environment(\.defaultMinListRowHeight, 27)
+            .overlay { if !query.isEmpty && results.isEmpty { ContentUnavailableView.search(text: query) } }
+            .searchable(text: $query, placement: .sidebar, prompt: Text("Search settings"))
+            .searchFocused($searchFocused)
+            .background {
+                Button("Search settings") { searchFocused = true }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .hidden()
+            }
+            .onChange(of: query) { _, text in
+                guard !text.isEmpty, let first = results.first else { return }
+                if !results.contains(selection ?? .general) { selection = first }
+            }
+            .onSubmit(of: .search) { if let first = results.first { selection = first } }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 218, max: 280)
+        } detail: {
+            (selection ?? .general).page
+                .frame(maxWidth: 760, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .frame(minWidth: 754, idealWidth: 880, minHeight: 520, idealHeight: 674)
         .inOwnLanguage()
-        .containerBackground(.thinMaterial, for: .window)
+    }
+
+    private func rows(_ pages: [SettingsPane]) -> some View {
+        ForEach(pages) { page in
+            let item = page.item
+            Label {
+                Text(Interface.text(item.title)).lineLimit(1)
+            } icon: {
+                Image(systemName: item.icon)
+                    .resizable().scaledToFit()
+                    .fontWeight(.semibold)
+                    .frame(width: 14, height: 14)
+                    .foregroundStyle(.white)
+                    .frame(width: 21, height: 21)
+                    .background(item.color.gradient, in: .rect(cornerRadius: 6))
+                    .accessibilityHidden(true)
+            }
+            .tag(page)
+        }
     }
 }
 
 struct GeneralSettings: View {
     @EnvironmentObject var settings: AppSettings
-    @ObservedObject private var routines = SavedRoutines.shared
-    @State private var asksToReset = false
 
     var body: some View {
         Form {
-            InterfaceSettings()
             Section {
+                ShortcutPreview(shortcut: settings.shortcut)
                 Picker("Shortcut", selection: $settings.shortcutRaw) {
                     ForEach(ShortcutPreset.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 }
@@ -45,14 +145,7 @@ struct GeneralSettings: View {
                 }
                 LoginItem()
             }
-            Section("AI") {
-                if settings.mustChooseAI { Button("Choose your AI…") { AIChoice.shared.show() } } else { ServiceSettings() }
-                if settings.provider == .claude, !settings.mustChooseAI {
-                    Picker("Model", selection: $settings.speedTierRaw) {
-                        ForEach(SpeedTier.allCases) { Text("\(Interface.text($0.rawValue)) (\($0.model))").tag($0.rawValue) }
-                    }
-                }
-            }
+            InterfaceSettings()
             Section("Control") {
                 Picker("Action speed", selection: $settings.actionSpeedRaw) {
                     ForEach(ActionSpeed.allCases) { Text(Interface.text($0.rawValue)).tag($0.rawValue) }
@@ -61,9 +154,41 @@ struct GeneralSettings: View {
                 LabeledContent("Mouse speed") {
                     HStack { Image(systemName: "tortoise"); Slider(value: $settings.mouseSpeed, in: 0...1); Image(systemName: "hare") }
                 }
-                Toggle("Keep a recent screen frame during tasks", isOn: $settings.liveFrames)
+                ControlPreview(speed: settings.actionSpeed, glide: settings.mouseMoveDuration)
+                Toggle(isOn: $settings.liveFrames) {
+                    Text("Keep a recent screen frame during tasks")
+                    Text("Reuses a recent frame so the next screen check can start sooner.")
+                }
                     .onChange(of: settings.liveFrames) { _, on in if !on { ScreenCapture.shared.stopStream() } }
             }
+            Section("AI") {
+                if settings.mustChooseAI { Button("Choose your AI…") { AIChoice.shared.show() } } else { ServiceSettings() }
+                if settings.provider == .claude, !settings.mustChooseAI {
+                    Picker("Model", selection: $settings.speedTierRaw) {
+                        ForEach(SpeedTier.allCases) { Text("\(Interface.text($0.rawValue)) (\($0.model))").tag($0.rawValue) }
+                    }
+                }
+            }
+            LiveGuideSettings()
+            Section {
+                TextField("Path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
+            } header: { Text("Claude Code") } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Hint("The program that runs every AI you can choose. Only Claude itself needs a Claude account.")
+                    if AppName.isRenamed { Hint("Based on Aurafall by Eunchan (Daniel) Hwang, MIT License") }
+                }
+            }
+        }
+        .settingsPage("General")
+    }
+}
+
+private struct SpeechPreferences: View {
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        Form {
+            SpeechPreview()
             Section {
                 Toggle("Send when I stop talking", isOn: $settings.voiceAutoSend)
                 Toggle("Listening sounds", isOn: $settings.listeningSounds)
@@ -74,14 +199,24 @@ struct GeneralSettings: View {
                     Toggle("Say hi and bye back", isOn: $settings.greetsBack).disabled(!settings.speakReplies)
                 }
             } header: { Text("Voice") } footer: {
-                Hint("“Hi \(settings.wakeName.isEmpty ? WakeName.standard : settings.wakeName)” opens the bar, “bye” closes it.",
+                Hint("When name listening is on, the microphone stays active.",
                      more: "The microphone stays on, so macOS shows its orange dot. Until it hears the name, nothing leaves this Mac or is kept. To be heard from further away, turn up Input volume in System Settings › Sound › Input.")
             }
             ChineseSettings()
             SpeechSettings()
-            LiveGuideSettings()
-            ChatScanSettings()
-            QuietHoursSettings()
+        }
+        .settingsPage("Speech")
+    }
+}
+
+private struct MemoryPreferences: View {
+    @EnvironmentObject var settings: AppSettings
+    @ObservedObject private var routines = SavedRoutines.shared
+    @State private var asksToReset = false
+
+    var body: some View {
+        Form {
+            SettingsNote(.memory, "Instructions guide future replies. Saved routines repeat the steps of a task you already taught.")
             Section {
                 TextEditor(text: $settings.customInstructions).font(.system(size: 12)).scrollContentBackground(.hidden).frame(height: 64).accessibilityLabel("Custom instructions")
             } header: { Text("Custom instructions") } footer: { Hint("Like “Use Google Docs instead of Word.” Counts from the next session on.") }
@@ -100,17 +235,8 @@ struct GeneralSettings: View {
                 }
             }
             RoutineSettings()
-            TimingSettings()
-            Section {
-                TextField("Path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
-            } header: { Text("Claude Code") } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Hint("The program that runs every AI you can choose. Only Claude itself needs a Claude account.")
-                    if AppName.isRenamed { Hint("Based on Aurafall by Eunchan (Daniel) Hwang, MIT License") }
-                }
-            }
         }
-        .settingsPage("General")
+        .settingsPage("Memory")
     }
 }
 
@@ -281,13 +407,27 @@ struct AppearanceSettings: View {
 
     var body: some View {
         Form {
+            Section {
+                ReplyPreviewDesktop()
+            } header: { Text("Preview") } footer: {
+                Hint("Try a color below to see how replies will look above the bar.")
+            }
+            Section("Reply style") {
+                ReplyStyles()
+            }
             Section("Replies") {
                 row("Background", $settings.replyBackgroundHex)
                 row("Text", $settings.replyTextHex)
+                if !settings.replyBackgroundHex.isEmpty, settings.replyBackground == settings.replyText {
+                    Label("Choose different colors so the text is easier to read.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                }
+                Button("Restore default colors") {
+                    settings.replyBackgroundHex = ""
+                    settings.replyTextHex = ""
+                }
+                .disabled(settings.replyTextHex.isEmpty && settings.replyBackgroundHex.isEmpty)
             }
-            Section {
-                ReplyCard(text: "Click the blue Share button in the top right.").padding(.vertical, 8)
-            } header: { Text("Preview") } footer: { Hint("Or just ask: “make your text yellow on black.”") }
         }
         .settingsPage("Appearance")
     }
@@ -303,7 +443,9 @@ struct AppearanceSettings: View {
                             .frame(width: 20, height: 20)
                     }
                     .buttonStyle(.plain)
-                    .help(s.isEmpty ? tr("Glass (default)") : Interface.text(s))
+                    .help(s.isEmpty ? (title == "Text" ? tr("Default") : tr("Glass (default)")) : Interface.text(s))
+                    .accessibilityLabel(s.isEmpty ? tr("Default") : Interface.text(s))
+                    .accessibilityAddTraits(value.wrappedValue == s ? .isSelected : [])
                 }
             }
         }
@@ -314,6 +456,7 @@ struct UsageView: View {
     @EnvironmentObject var settings: AppSettings
     var body: some View {
         Form {
+            SettingsNote(.usage, "The cost estimate shows what the same Claude usage would cost at API rates. Check your provider for your bill.")
             Section {
                 LabeledContent("Active time", value: Duration.seconds(settings.usageWeekSeconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated)))
                 LabeledContent("Tokens", value: settings.usageWeekTokens.formatted())
@@ -323,6 +466,7 @@ struct UsageView: View {
                     Hint("Claude only. What \(settings.provider == .other ? tr("your AI service") : settings.provider.rawValue) charges is on its website.")
                 }
             }
+            TimingSettings()
         }
         .settingsPage("Usage")
     }

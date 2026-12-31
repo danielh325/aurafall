@@ -25,8 +25,27 @@ struct Hint: View {
 }
 
 extension View {
-    /// One page of the Settings window: cards and buttons of glass, with the window's own glass showing between them.
+    /// Use the system form background and control styles in the detail column.
     func settingsPage(_ title: String) -> some View {
-        formStyle(.grouped).scrollContentBackground(.hidden).buttonStyle(.glass).navigationTitle(title)
+        formStyle(.grouped).toggleStyle(.switch).navigationTitle(Interface.text(title))
     }
+}
+
+/// SwiftUI's Settings scene can override the toolbar and resize mask when it creates
+/// its window. Apply the same preferences once it has finished attaching the view.
+struct SettingsWindowStyle: NSViewRepresentable {
+    final class WindowView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let window, self?.window === window else { return }
+                if window.toolbarStyle != .unifiedCompact { window.toolbarStyle = .unifiedCompact }
+                if !window.styleMask.contains(.resizable) { window.styleMask.insert(.resizable) }
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> WindowView { WindowView() }
+    func updateNSView(_ view: WindowView, context: Context) {}
 }

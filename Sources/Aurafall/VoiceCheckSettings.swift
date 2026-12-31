@@ -20,6 +20,7 @@ struct VoiceCheckSettings: View {
 
     var body: some View {
         Form {
+            SettingsNote(.voice, "Choose whose requests to accept. To change the name you say to wake the assistant, go to Speech.")
             Section {
                 Picker("Listen to", selection: who) {
                     Text("Everyone").tag(Who.everyone)

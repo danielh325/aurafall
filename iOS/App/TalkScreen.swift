@@ -61,8 +61,11 @@ struct TalkScreen: View {
             }
             .disabled(!phone.ui.handsFree && phone.ui.isBusy)
         }
+        ToolbarItem(placement: .topBarTrailing) { FaceUnlockButton() }
         ToolbarItem(placement: .topBarTrailing) {
             Menu("More", systemImage: "ellipsis") {
+                Button("Settings", systemImage: "gearshape") { showsControls = true }
+                    .accessibilityIdentifier("jarvis.settings")
                 Picker("Spoken Language", systemImage: "character.bubble", selection: Binding(get: { phone.requestLanguage }, set: { choice in
                     phone.automatic = choice == .auto
                     if choice != .auto { phone.language = choice }
@@ -74,7 +77,6 @@ struct TalkScreen: View {
                 .pickerStyle(.menu)
                 Button("Enable Completion Alerts", systemImage: "bell") { phone.enableNotifications() }
                 Button("Teach Your Mac Your Voice", systemImage: "person.wave.2") { phone.train() }.disabled(!phone.canTrain)
-                Button("Settings of \(phone.ui.macName ?? "")", systemImage: "slider.horizontal.3") { showsControls = true }
                 Button("App Language", systemImage: "globe") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
                 Menu("Live Screen", systemImage: "macbook") {
                     Picker("Scroll Distance", selection: $scrollDistance) { sizes }.pickerStyle(.menu)

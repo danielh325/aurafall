@@ -60,7 +60,7 @@ actor ScreenVideo {
                 await send(Data([2]))
                 lastSent = now
             }
-            guard pace.mayGo, let picture = source.newest else { continue }
+            guard pace.mayGo, var picture = source.newest else { continue }
             let isNew = picture.number != last
             var look = ScreenEncoder.Look.normal
             if isNew { (again, pushed) = (0, 0) } else if pushed < Self.push, !taken.isEmpty, pace.isQuiet, now - max(lastSent, lastArrived) >= Self.patience { pushed += 1 } else if again < Self.polish, pace.isQuiet, now - lastSent >= Self.pause {
@@ -72,6 +72,10 @@ actor ScreenVideo {
                 size = new
                 // Starting one can take seconds and would hold up `watch`, so the phone would count as gone.
                 encoder = try await Task.detached(priority: .userInitiated) { try ScreenEncoder(width: new.width, height: new.height) }.value
+                // The desktop may have changed while VideoToolbox started.
+                guard !isOver, why == nil, !Task.isCancelled else { return }
+                guard let current = source.newest, current.size == new else { continue }
+                picture = current
                 last = 0
             }
             guard let encoder else { return }

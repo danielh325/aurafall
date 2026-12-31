@@ -7,22 +7,55 @@ struct ControlsScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(Phone.self) private var phone
 
+    @State private var query = ""
+
     var body: some View {
         let draft = controls.draft
+        let local = PhonePane.allCases.filter { $0.matches(query) }
+        let pages = (controls.settings?.pages ?? []).filter { $0.matches(query) }
         NavigationStack {
             List {
                 Notices(controls: controls, close: dismiss)
-                ForEach(controls.settings?.pages ?? []) { page in
-                    NavigationLink(value: page.id) { Described(title: page.title, detail: page.detail) }
+                if query.isEmpty { Section { PairedMacSummary() } }
+                if !local.isEmpty {
+                    Section("This iPhone") {
+                        ForEach(local) { pane in
+                            NavigationLink(value: pane) {
+                                Label { Text(pane.title) } icon: { SettingsTile(icon: pane.icon) }
+                            }
+                        }
+                    }
+                }
+                if !pages.isEmpty {
+                    Section {
+                        ForEach(pages) { page in
+                            NavigationLink(value: page.id) {
+                                Label {
+                                    Described(title: page.title, detail: page.detail)
+                                } icon: { SettingsTile(icon: page.icon) }
+                            }
+                        }
+                    } header: { Text(phone.ui.macName ?? "Mac") }
+                    footer: { Text("Changes here apply to your paired Mac.") }
+                }
+                if !query.isEmpty && local.isEmpty && pages.isEmpty && controls.settings != nil {
+                    ContentUnavailableView.search(text: query)
+                        .listRowBackground(Color.clear)
                 }
             }
-            .navigationTitle("Settings of \(phone.ui.macName ?? "")")
-            .toolbarTitleDisplayMode(.inline)
+            .listStyle(.insetGrouped)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search settings")
+            .navigationDestination(for: PhonePane.self) { pane in
+                PhonePreferences(pane: pane, controls: controls, close: dismiss)
+            }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } } }
             .navigationDestination(for: String.self) { id in
                 let page = controls.settings?.pages.first { $0.id == id }
                 List {
                     Notices(controls: controls, close: dismiss)
+                    if let page { MacPageGuide(page: page, controls: controls) }
                     ForEach(Array((page?.sections ?? []).enumerated()), id: \.offset) { ControlSectionView(section: $1, controls: controls) }
                 }
                 .navigationTitle(page?.title ?? "")
@@ -49,10 +82,11 @@ private extension View {
 }
 
 /// Stands above every page and form.
-private struct Notices: View {
+struct Notices: View {
     let controls: Controls
     /// Closes the settings.
     let close: DismissAction
+    var local = false
     @Environment(Phone.self) private var phone
 
     var body: some View {
@@ -62,10 +96,12 @@ private struct Notices: View {
                 Button("Show Me") { close() }
             }
         }
-        if let text = controls.message { Section { Text(text) } }
-        if controls.isTooOld { Section { Text("This needs the newest version on your Mac.") } }
-        else if controls.isOffline { Section { Text("Your Mac can’t be reached. You can change this once it is back.") } }
-        else if controls.settings == nil { Section { HStack(spacing: 12) { ProgressView(); Text("Getting your Mac’s settings…") } } }
+        if !local {
+            if let text = controls.message { Section { Text(text) } }
+            if controls.isTooOld { Section { Text("This needs the newest version on your Mac.") } }
+            else if controls.isOffline { Section { Text("Your Mac can’t be reached. You can change this once it is back.") } }
+            else if controls.settings == nil { Section { HStack(spacing: 12) { ProgressView(); Text("Getting your Mac’s settings…") } } }
+        }
     }
 }
 

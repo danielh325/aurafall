@@ -15,6 +15,7 @@ final class PhoneLink: ObservableObject {
 
     let server = PhoneServer(), tailscale = Tailscale(), direct = DirectLink()
     let phones = PairedPhones()
+    let faceID = PhoneUnlock()
     @Published private(set) var connection = Tailscale.State.checking
     @Published private(set) var problem: String?
 
@@ -167,6 +168,7 @@ final class PhoneLink: ObservableObject {
     }
 
     func close() {
+        faceID.reset()
         audio.close()
         server.stop()
         ScreenWatch.shared.end()
@@ -182,6 +184,7 @@ final class PhoneLink: ObservableObject {
     func remove(_ id: UUID) {
         if let device = phones.all.first(where: { $0.id == id })?.device { direct.drop(device) }
         audio.discard(id)
+        faceID.clear(id)
         phones.remove(id)
         VoiceCheck.shared.forgetAdaptation(on: id)
         followers.remove(id)
@@ -209,6 +212,7 @@ final class PhoneLink: ObservableObject {
     private static let routes: [String: (method: String, limit: Int)] = [
         "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/wake": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
         "/v1/audio": ("POST", 300_000), "/v1/overheard": ("POST", 300_000), "/v1/audio/whole": ("POST", 0), "/v1/called": ("POST", 0), "/v1/scroll": ("POST", 512),
+        "/v1/unlock": ("POST", 512),
         "/v1/agent-alert/ack": ("POST", 512),
         "/v1/voice": ("GET", 0), "/v1/voice/begin": ("POST", 512), "/v1/voice/sentence": ("POST", Wave.maxBytes), "/v1/voice/learn": ("POST", 0),
         "/v1/settings": ("GET", 0), "/v1/settings/change": ("POST", 64_000),
@@ -294,6 +298,7 @@ final class PhoneLink: ObservableObject {
     private func answer(_ r: HTTPRequest, from phone: PairedPhone, on connection: PhoneConnection) async -> PhoneAnswer? {
         phones.noteUse(of: phone.id)
         switch r.path {
+        case "/v1/unlock": return await faceID.answer(r.body, from: phone)
         case "/v1/say": return await say(r, by: phone.id)
         case "/v1/called": return .json(["status": await answers(r)])
         case "/v1/voice", "/v1/voice/begin", "/v1/voice/sentence", "/v1/voice/learn": return await train(r, phone)
@@ -672,8 +677,14 @@ final class PhoneLink: ObservableObject {
 
     private func screen(for phone: UUID) async -> PhoneAnswer {
         do {
-            let picture = if let standIn = Tools.standIn { await standIn("screenshot", [:]).imageBase64 } else { try await ScreenCapture.shared.capture(forPhone: true).jpegBase64 }
-            guard let image = picture.flatMap({ Data(base64Encoded: $0) }) else { return .error(503, "Your Mac couldn't take a picture of its screen.") }
+            let image: Data
+            if let standIn = Tools.standIn {
+                guard let encoded = await standIn("screenshot", [:]).imageBase64,
+                      let decoded = Data(base64Encoded: encoded) else { return .error(503, "Your Mac couldn't take a picture of its screen.") }
+                image = decoded
+            } else {
+                image = try await ScreenCapture.shared.capture(forPhone: true).jpeg
+            }
             guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }
             return PhoneAnswer(type: "image/jpeg", body: image)
         } catch { return Self.noPicture(error) }

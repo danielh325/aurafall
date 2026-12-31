@@ -17,7 +17,7 @@ struct UnlockSettings: View {
                     Spacer()
                     if isBusy { ProgressView().controlSize(.small) }
                     Button("Try it") { run { await unlock.tryOut() } done: { "It works." } }
-                    Button("Remove", role: .destructive) { run { try await unlock.save(""); return nil } done: { "Removed." } }
+                    Button("Remove", role: .destructive) { run { try await updatePassword(""); return nil } done: { "Removed." } }
                 }
                 .disabled(isBusy)
             } else if voice.isOn {
@@ -34,7 +34,7 @@ struct UnlockSettings: View {
                 if unlock.isOn, !voice.isOn { Hint("Nothing unlocks this Mac until you choose Only me or People I add.", icon: "exclamationmark.circle") }
                 if unlock.isOn || voice.isOn {
                     Hint(settings.wakeByName ? "Say “Hey \(settings.wakeName), unlock my Mac” here or into your paired phone." : "Say “Hey \(settings.wakeName), unlock my Mac” into your paired phone.",
-                         more: "Say it in one breath. At the Mac it also needs Listen for its name, in General. **Try it** locks the screen and unlocks it a few seconds later, so have your password at hand the first time. After a restart you have to sign in yourself once.")
+                         more: "Say it in one breath. At the Mac it also needs Listen for its name, in Speech. **Try it** locks the screen and unlocks it a few seconds later, so have your password at hand the first time. After a restart you have to sign in yourself once.")
                     Hint("A good recording or an AI copy of your voice can unlock it too.",
                          more: "The password stays in this Mac's Keychain, is only typed on the lock screen, and never goes to an AI.", icon: "exclamationmark.triangle")
                 }
@@ -42,11 +42,20 @@ struct UnlockSettings: View {
         }
     }
 
+    private func updatePassword(_ value: String) async throws {
+        try await unlock.save(value)
+        let link = PhoneLink.shared
+        link.faceID.reset()
+        for phone in link.phones.all where phone.unlockKey != nil {
+            link.phones.setUnlockKey(nil, for: phone.id)
+        }
+    }
+
     private func save() {
         guard !password.isEmpty else { return }
         let new = password
         password = ""
-        run { try await unlock.save(new); return nil } done: { "Saved. Now try it." }
+        run { try await updatePassword(new); return nil } done: { "Saved. Now try it." }
     }
 
     /// `work` returns what went wrong, or nil.

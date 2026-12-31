@@ -26,6 +26,15 @@ struct QuietHoursSettings: View {
         Section {
             Toggle("Quiet hours", isOn: $settings.quietHours)
             if settings.quietHours {
+                VStack(alignment: .leading, spacing: 8) {
+                    if settings.quietFrom == settings.quietTo {
+                        Text("Choose different times to schedule quiet hours.")
+                    } else {
+                        Label("Quiet hours are shaded below.", systemImage: "moon.fill")
+                            .foregroundStyle(.indigo)
+                    }
+                    QuietSchedule(hours: QuietHours(from: settings.quietFrom, to: settings.quietTo))
+                }
                 DatePicker("From", selection: time($settings.quietFrom), displayedComponents: .hourAndMinute)
                 DatePicker("To", selection: time($settings.quietTo), displayedComponents: .hourAndMinute)
             }
