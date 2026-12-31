@@ -122,7 +122,16 @@ final class LiveAudio {
         let preview = end.quiet >= 180
         guard previewAt == 0, preview || samples.count - queued >= 3840 else { return }
         let bytes = samples.dropFirst(queued).withUnsafeBytes { Data($0) }
-        guard bytes.count <= 96_000, case .enqueued = queue.yield((bytes, preview)) else { return cancel() }
+        guard bytes.count <= 96_000 else { return cancel() }
+        switch queue.yield((bytes, preview)) {
+        case .enqueued: break
+        case .dropped:
+            // bufferingOldest declined the newest chunk. Leave the offset unchanged:
+            // the next frame retries those bytes together, without losing the stream.
+            return
+        case .terminated: return cancel()
+        @unknown default: return cancel()
+        }
         queued = samples.count
         if preview { previewAt = queued }
     }
@@ -153,8 +162,22 @@ nonisolated enum Greeting: Equatable {
         guard parts.count >= 2, parts[1] == "jarvis" else { self = .other; return }
         switch parts[0] {
         case "hi", "hey": self = parts.count == 2 ? .hello : .continuation
-        case "bye", "buy", "by": self = parts.count == 2 ? .bye : .other
+        case "bye", "buy", "by", "goodbye": self = parts.count == 2 ? .bye : .other
         default: self = .other
         }
+    }
+}
+
+extension Greeting {
+    /// A near match can prompt a second opinion, never a command.
+    static func plausible(_ words: String, goodbye: Bool = false) -> Bool {
+        let parts = words.lowercased().split(whereSeparator: { !$0.isLetter })
+        let starts: [Substring] = goodbye ? ["bye", "buy", "by", "goodbye"] : ["hey", "hi", "hay", "high"]
+        guard parts.count == 2, starts.contains(parts[0]) else { return false }
+        return ["jarvis", "jervis", "jarvice", "jarviss", "jarvus", "jarves", "jarvys"].contains(parts[1])
+    }
+
+    static func canStream(samples: Int, quiet: Int) -> Bool {
+        samples >= sampleRate * 17 / 10 || quiet >= 330
     }
 }

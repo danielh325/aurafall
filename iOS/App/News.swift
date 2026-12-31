@@ -6,7 +6,7 @@ extension Phone {
     func notify(_ alert: CompletionAlert) async -> Bool {
         let center = UNUserNotificationCenter.current(), content = UNMutableNotificationContent()
         guard await center.notificationSettings().authorizationStatus == .authorized else { return false }
-        content.body = alert.text
+        content.body = String(localized: "A task finished on your Mac. Open Jarvis for details.")
         do { try await center.add(.init(identifier: alert.id.uuidString, content: content, trigger: nil)) } catch { return false }
         return true
     }

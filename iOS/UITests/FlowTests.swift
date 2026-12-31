@@ -7,6 +7,18 @@ final class FlowTests: XCTestCase {
 
     override func setUp() { continueAfterFailure = false }
 
+    @MainActor func testWakePracticeStartsPrivate() async throws {
+        let app = try await open()
+        app.buttons["More"].tap()
+        app.buttons["Teach This iPhone “Hey Jarvis”"].tap()
+        let check = app.switches["Check Uncertain Greetings on Mac"].firstMatch
+        XCTAssert(check.waitForExistence(timeout: 8))
+        XCTAssertEqual(check.value as? String, "0")
+        XCTAssert(app.buttons["Record Phrase"].exists)
+        app.buttons["Done"].tap()
+        XCTAssert(app.buttons["Talk"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testHandsFreeWaitsForConsent() async throws {
         let app = try await open()
         let handsFree = app.buttons["Hands-Free"]
@@ -149,7 +161,8 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.staticTexts["Completion alerts are on."].waitForExistence(timeout: 10))
         try await mock("alert", "The tests pass.")
         XCUIDevice.shared.press(.home)
-        XCTAssert(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "The tests pass.")).firstMatch.waitForExistence(timeout: 20))
+        XCTAssert(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "A task finished on your Mac.")).firstMatch.waitForExistence(timeout: 20))
+        XCTAssertFalse(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "The tests pass.")).firstMatch.exists)
         shoot("alert")
         app.terminate()
         app.launch()

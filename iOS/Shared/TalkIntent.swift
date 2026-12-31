@@ -34,7 +34,7 @@ nonisolated struct StopIntent: LiveActivityIntent {
 /// What the Lock Screen and the Dynamic Island show while the phone listens, waits for the Mac or speaks. Anyone can see it, so nothing of what was said.
 nonisolated struct TalkActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        enum Step: Codable { case listening, working, asking }
+        enum Step: Codable { case standby, conversation, listening, working, asking }
         var step: Step
         var status: String
     }

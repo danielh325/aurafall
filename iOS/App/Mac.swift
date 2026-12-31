@@ -156,6 +156,13 @@ final class Mac {
     }
 
     /// Tells the Mac that this iPhone has heard its name and answers, so that the Mac doesn't. An older one may answer itself, and then this is true.
+    func verifyGreeting(_ samples: [Int16]) async throws -> Bool {
+        let clip = Array(samples.suffix(2 * sampleRate))
+        let data = try await post("wake", wav(clip), type: "audio/wav",
+                                  headers: ["X-Nearly": "1", "X-Answers": "1"], within: 2)
+        return try JSONDecoder().decode(Answer.self, from: data).status == "yes"
+    }
+
     func called() async throws -> Bool {
         try JSONDecoder().decode(Answer.self, from: await post("called", headers: ["X-Answers": "1"], within: 1.6)).status == "mac"
     }

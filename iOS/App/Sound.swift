@@ -17,6 +17,7 @@ final class Sound {
     /// Ends the recording, also if the microphone isn't on yet.
     var isFinished = false { didSet { if isFinished { microphone?.stop() } } }
     /// Something else took over the sound, or the headphones are gone.
+    var onResume: () -> Void = {}
     var onLoss: (_ toOther: Bool) -> Void = { _ in }
     /// Somebody has begun to say something and may go on.
     private(set) var isMidSentence = false
@@ -49,9 +50,14 @@ final class Sound {
         let center = NotificationCenter.default
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let hasBegun = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+            let raw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if hasBegun { self.onLoss(true) } else if !self.isInUse { self.rest() }
+                if hasBegun { self.onLoss(true) }
+                else {
+                    if !self.isInUse { self.rest() }
+                    if AVAudioSession.InterruptionOptions(rawValue: raw).contains(.shouldResume) { self.onResume() }
+                }
             }
         }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
@@ -116,7 +122,7 @@ final class Sound {
                 wake?.append(all[heard - frame ..< heard])
                 // Withhold short greetings and goodbyes until the local recognizer has classified them.
                 if let wake, !canUpload, !wake.words.isEmpty, Greeting(wake.words) == .other {
-                    canUpload = end.quiet >= 330 || heard >= 2 * sampleRate
+                    canUpload = Greeting.canStream(samples: heard, quiet: end.quiet)
                 }
                 if canUpload { live?.write(all.prefix(heard), end: end) }
                 switch verdict {

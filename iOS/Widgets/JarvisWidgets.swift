@@ -6,6 +6,7 @@ import WidgetKit
 @main struct JarvisWidgets: WidgetBundle {
     var body: some Widget {
         TalkControl()
+        StopControl()
         TalkLiveActivity()
     }
 }
@@ -18,6 +19,16 @@ struct TalkControl: ControlWidget {
         }
         .displayName("Talk")
         .description("Tell your Mac what to do, and hear the reply.")
+    }
+}
+
+struct StopControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "stop") {
+            ControlWidgetButton(action: StopIntent()) { Label("Stop", systemImage: "stop.fill") }.tint(.coral)
+        }
+        .displayName("Stop Jarvis")
+        .description("Stop hands-free listening and the current task on your Mac.")
     }
 }
 
@@ -40,6 +51,11 @@ struct TalkLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) { Mark().frame(width: 36, height: 36).padding([.leading, .top], 6) }   // level with the text, which starts below the camera
                 DynamicIslandExpandedRegion(.center) { Text(context.shown).font(.headline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading) }
                 DynamicIslandExpandedRegion(.trailing) { if !context.isStale { StepButton(step: context.state.step).fixedSize().padding(.top, 6) } }
+                DynamicIslandExpandedRegion(.bottom) {
+                    if !context.isStale && context.state.step != .working {
+                        Button("Stop Jarvis", systemImage: "stop.fill", intent: StopIntent()).tint(.coral)
+                    }
+                }
             } compactLeading: { Mark().padding(2) } compactTrailing: { StepSymbol(step: context.state.step) } minimal: { StepSymbol(step: context.state.step) }
                 .keylineTint(.coral)
         }
@@ -60,6 +76,8 @@ private struct StepSymbol: View {
 
     var body: some View {
         switch step {
+        case .standby: Image(systemName: "mic").accessibilityLabel("Standby")
+        case .conversation: Image(systemName: "waveform").foregroundStyle(.coral).accessibilityLabel("In conversation")
         case .listening: Image(systemName: "waveform").foregroundStyle(.coral).accessibilityLabel("Listening")
         case .working: Image(systemName: "ellipsis").foregroundStyle(.coral).accessibilityLabel("Working")
         case .asking: Image(systemName: "questionmark").foregroundStyle(.coral).accessibilityLabel("Has a question for you")
@@ -72,6 +90,8 @@ private struct StepButton: View {
 
     var body: some View {
         switch step {
+        case .standby: Button("Talk", intent: TalkIntent())
+        case .conversation: Button("Done", intent: TalkIntent()).tint(.coral)
         case .listening: Button("Done", intent: TalkIntent()).tint(.coral)
         case .working: Button("Stop", intent: StopIntent()).tint(.coral)
         case .asking: Button("Answer", systemImage: "mic.fill", intent: TalkIntent()).tint(.coral)

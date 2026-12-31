@@ -27,6 +27,14 @@ import UIKit
         didSet { UserDefaults.standard.set(automatic, forKey: "automatic") }
     }
     var requestLanguage: Lang { automatic && ui.state?.auto == true ? .auto : language }
+    var sharedPair: PairingLink?
+    private(set) var personalWake = PersonalWake.load()
+    private(set) var practicingWake = false
+    private(set) var pausedForCall = false
+    var checkGreetings = false {
+        didSet { if !checkGreetings { checkingName?.cancel(); checkingName = nil } }
+    }
+    private var checkingName: Task<Void, Never>?
     private var listeningLoop: Task<Void, Never>?
     private var lastInteraction = uptime()
     private(set) var alerts: [CompletionAlert] = saved("alerts") ?? [] { didSet { save(alerts, as: "alerts") } }
@@ -80,9 +88,16 @@ import UIKit
 
     private init() {
         readVault()
+        sound.onResume = { [weak self] in
+            guard let self, self.pausedForCall else { return }
+            self.pausedForCall = false
+            guard self.mac != nil, !self.ui.isBusy else { return }
+            self.diary.note(.resumed)
+            self.startHandsFree()
+        }
         sound.onLoss = { [weak self] in self?.loseSound(toOther: $0) }
         Task { for await _ in NWPathMonitor() { hurry() } }
-        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.activeSince = uptime() } }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.activeSince = uptime(); self?.deliverAlerts() } }
     }
 
     /// Not only at the start: between a restart of the iPhone and its first unlock, the Keychain can't be read yet.
@@ -183,6 +198,8 @@ import UIKit
     }
 
     private func leave() {
+        checkGreetings = false
+        practicingWake = false
         endHandsFree()
         endTraining()
         UserDefaults.standard.removeObject(forKey: "trained")   // the next Mac doesn't know the voice
@@ -238,12 +255,12 @@ import UIKit
 
     private func follow(_ mac: Mac) async {
         let pause = pauser()
-        var wait = 1.0
+        var wait = 0.25
         while !Task.isCancelled {
             var isClosed = false
             do {
                 try await mac.events { [self] in lastSign = uptime() } show: { [self] in
-                    wait = 1
+                    wait = 0.25
                     show($0)
                 }
             } catch let no as Refused {
@@ -309,7 +326,7 @@ import UIKit
     }
 
     /// Not while the Mac may still ask something: the page would hide a question that goes ahead without a no.
-    var canTrain: Bool { training == nil && !ui.isSending && !ui.isWaiting && ui.state?.confirm == nil && (ui.handsFree || !ui.isBusy) }
+    var canTrain: Bool { !practicingWake && training == nil && !ui.isSending && !ui.isWaiting && ui.state?.confirm == nil && (ui.handsFree || !ui.isBusy) }
 
     /// Opens the page that teaches the Mac the voice.
     func train() {
@@ -335,6 +352,10 @@ import UIKit
 
     /// Starts listening, and ends early if it already does. In a conversation it sends what is being said, or else ends the conversation.
     func press() {
+        guard !practicingWake else { return }
+        checkingName?.cancel()
+        checkingName = nil
+        pausedForCall = false
         if ui.isListening { return sound.isFinished = true }
         if isConversing {
             if sound.isMidSentence { sound.isFinished = true } else { awaitName() }
@@ -581,8 +602,10 @@ import UIKit
     private func hush() { speaking?.cancel() }
 
     private func loseSound(toOther: Bool) {
-        if toOther && ui.handsFree { diary.note(.blocked) }
+        let resume = toOther && (ui.handsFree || pausedForCall)
+        if resume { diary.note(.blocked) }
         endHandsFree()
+        pausedForCall = resume
         training?.interrupt()
         if ui.isListening {
             talking?.cancel()
@@ -592,7 +615,7 @@ import UIKit
     }
 
     private func speak(_ line: Line, _ manner: Sound.Manner) {
-        if training != nil { return }   // the Mac would learn that voice; the line can still be read
+        if training != nil || practicingWake { return }   // the Mac would learn that voice; the line can still be read
         if ui.handsFree && !ui.isListening && !sound.isHeld && !sound.isTalkedOver { talking?.cancel() }   // what is said with the button or over a reply comes first
         lines += 1
         speaking = Task { [previous = speaking] in
@@ -634,7 +657,9 @@ import UIKit
 
 extension Phone {
     func startHandsFree() {
-        guard listeningLoop == nil, training == nil, !ui.isBusy, let mac else { return }
+        guard listeningLoop == nil, !practicingWake, training == nil, !ui.isBusy, let mac else { return }
+        pausedForCall = false
+        checkConnection()
         listeningLoop = Task {
             guard await AVAudioApplication.requestRecordPermission(), await WakePhrase.authorize() else {
                 if !Task.isCancelled { unavailable() }
@@ -691,6 +716,9 @@ extension Phone {
     }
 
     func endHandsFree() {
+        checkingName?.cancel()
+        checkingName = nil
+        pausedForCall = false
         listeningLoop?.cancel()
         listeningLoop = nil
         guard ui.handsFree else { return }
@@ -726,7 +754,23 @@ extension Phone {
             try Task.checkCancellation()
             if wake.failed { return unavailable() }
             guard let samples else { return }
-            let greeting = Greeting(wake.words)
+            var greeting = Greeting(wake.words)
+            if active, greeting == .other, Greeting.plausible(wake.words, goodbye: true),
+               personalWake?.matches(Array(samples.suffix(3 * sampleRate)), goodbye: true) == true {
+                greeting = .bye
+            }
+            if !active, greeting == .other {
+                let plausible = Greeting.plausible(wake.words)
+                let clip = Array(samples.suffix(3 * sampleRate))
+                let learned = personalWake?.matches(clip) == true
+                if plausible && learned {
+                    greeting = .hello
+                } else if checkGreetings && (plausible || learned) {
+                    verifyWhileListening(clip, on: mac)
+                    return
+                }
+            }
+            if greeting != .other { checkingName?.cancel(); checkingName = nil }
             if greeting == .bye { diary.note(.heard, "Bye Jarvis"); (ui.inConversation, sound.isOverUntil) = (false, uptime() + 20); return }
             guard active || greeting != .other else { return }
             lastInteraction = uptime()
@@ -748,6 +792,55 @@ extension Phone {
         } catch {
             if !Task.isCancelled { unavailable(error is SoundBusy ? .busy : .deaf) }
         }
+    }
+
+    /// Keep listening while the Mac checks a possible greeting. A delayed answer
+    /// cannot interrupt a new conversation, change Macs, or send a request.
+    private func verifyWhileListening(_ clip: [Int16], on mac: Mac) {
+        guard checkingName == nil else { return }
+        diary.note(.nearly)
+        checkingName = Task {
+            defer { if !Task.isCancelled { checkingName = nil } }
+            guard !Task.isCancelled, (try? await mac.verifyGreeting(clip)) == true,
+                  !Task.isCancelled, self.mac === mac, checkGreetings, ui.handsFree,
+                  !ui.inConversation, !ui.isBusy, !sound.isMidSentence else { return }
+            sound.caller = voiceLevel(clip)
+            tally.greetings += 1
+            lastInteraction = uptime()
+            ui.inConversation = true
+            isAloud = true
+            let reply = String(localized: "Yes?")
+            speak(Line(text: reply, lang: .written(reply)), .aloud)
+        }
+    }
+
+    func beginWakePractice() {
+        guard canTrain, !ui.isBusy else { return }
+        endHandsFree()
+        practicingWake = true
+    }
+
+    func endWakePractice() { practicingWake = false }
+
+    func recordExample() async throws -> PersonalWake.Shape? {
+        guard practicingWake, await AVAudioApplication.requestRecordPermission() else { throw SoundBusy() }
+        await talking?.value
+        try Task.checkCancellation()
+        guard practicingWake, UIApplication.shared.applicationState == .active else { return nil }
+        sound.isFinished = false
+        sound.isHeld = false
+        let clip = try await sound.record(withNotes: false, live: nil) { _ in }
+        try Task.checkCancellation()
+        return clip.flatMap(PersonalWake.shape)
+    }
+
+    func setPersonalWake(_ profile: PersonalWake?) throws {
+        if let profile {
+            try JSONEncoder().encode(profile).write(to: PersonalWake.file, options: [.atomic, .completeFileProtection])
+        } else if FileManager.default.fileExists(atPath: PersonalWake.file.path) {
+            try FileManager.default.removeItem(at: PersonalWake.file)
+        }
+        personalWake = profile
     }
 
     func enableNotifications() {
@@ -774,10 +867,10 @@ extension Phone {
         for alert in waiting {
             guard !Task.isCancelled, self.mac === mac else { return }
             if !alerts.contains(where: { $0.id == alert.id }) {
-                if !isInFront { guard await notify(alert) else { return } }
+                if UIApplication.shared.applicationState != .active { guard await notify(alert) else { return } }
                 guard !Task.isCancelled else { return }
                 alerts = Array((alerts + [alert]).suffix(24))
-                if isInFront && sound.mayInterrupt { speak(Line(text: alert.text, lang: alert.lang), .discreet) }
+                if UIApplication.shared.applicationState == .active && sound.mayInterrupt { speak(Line(text: alert.text, lang: alert.lang), .discreet) }
             }
             do { try await mac.acknowledge(alert.id) } catch { return }
         }
