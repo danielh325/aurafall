@@ -11,6 +11,10 @@
 		ABCD00000000000000000004 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (ABCD00000000000000000003,); runOnlyForDeploymentPostprocessing = 0; };
 
 /* Begin PBXBuildFile section */
+		1BFC584CD53358DBE6DCB785 /* SpeechDetector.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = D8435076615F353F8D5F9994 /* SpeechDetector.mlmodelc */; };
+		3D42D73647250EE81CF604E0 /* EchoCanceller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7474422A09320DDE29EFBF9C /* EchoCanceller.swift */; };
+		EAC13E824A65D01004651095 /* SpeechDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D1193E4BD83B875AF667043 /* SpeechDetector.swift */; };
+		2ACF1DF1283FA229403DFB92 /* TalkOver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7284040A024674863650A5F8 /* TalkOver.swift */; };
 		8BC55368D11EE47E0C49DCDD /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = BDEEA2813BD2FD274CE6B4B5 /* LICENSE */; };
 		D8E703A3745F34B32D72AC76 /* JarvisWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B246EA3463F17D6165106734 /* JarvisWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -57,6 +61,10 @@
 		0B499ABE24E87C4E15EA9B80 /* JarvisUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = JarvisUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F0D16F2437E4CFBBB842AD2 /* JarvisTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = JarvisTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B246EA3463F17D6165106734 /* JarvisWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = JarvisWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D8435076615F353F8D5F9994 /* SpeechDetector.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SpeechDetector.mlmodelc; path = Assets/SpeechDetector.mlmodelc; sourceTree = "<group>"; };
+		7474422A09320DDE29EFBF9C /* EchoCanceller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EchoCanceller.swift; path = Sources/Aurafall/EchoCanceller.swift; sourceTree = "<group>"; };
+		0D1193E4BD83B875AF667043 /* SpeechDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechDetector.swift; path = Sources/Aurafall/SpeechDetector.swift; sourceTree = "<group>"; };
+		7284040A024674863650A5F8 /* TalkOver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TalkOver.swift; path = Sources/Aurafall/TalkOver.swift; sourceTree = "<group>"; };
 		BDEEA2813BD2FD274CE6B4B5 /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
 		EFE581AD22AA2D38CC58DBBB /* Jarvis.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Jarvis.xcconfig; sourceTree = "<group>"; };
 		F2EA89B09E63D9954B6EA5A4 /* Jarvis.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Jarvis.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -115,6 +123,10 @@
 			isa = PBXGroup;
 			children = (
 				BDEEA2813BD2FD274CE6B4B5 /* LICENSE */,
+				D8435076615F353F8D5F9994 /* SpeechDetector.mlmodelc */,
+				7474422A09320DDE29EFBF9C /* EchoCanceller.swift */,
+				0D1193E4BD83B875AF667043 /* SpeechDetector.swift */,
+				7284040A024674863650A5F8 /* TalkOver.swift */,
 			);
 			name = ios;
 			path = ..;
@@ -321,6 +333,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8BC55368D11EE47E0C49DCDD /* LICENSE in Resources */,
+				1BFC584CD53358DBE6DCB785 /* SpeechDetector.mlmodelc in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -352,6 +365,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				3D42D73647250EE81CF604E0 /* EchoCanceller.swift in Sources */,
+				EAC13E824A65D01004651095 /* SpeechDetector.swift in Sources */,
+				2ACF1DF1283FA229403DFB92 /* TalkOver.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -3,7 +3,7 @@ import Foundation
 /// The last things that happened to hands-free and to requests from this iPhone. Never a sound or a word that was said.
 nonisolated struct Diary {
     enum Kind: String, Codable {
-        case on, off, heard, mac, sent, blocked, busy, deaf
+        case on, off, heard, mac, sent, over, notOver, blocked, busy, deaf
 
         var isTrouble: Bool { [.blocked, .busy, .deaf].contains(self) }
         var text: String {
@@ -13,6 +13,8 @@ nonisolated struct Diary {
             case .heard: String(localized: "Recognized")
             case .mac: String(localized: "Your Mac answered instead")
             case .sent: String(localized: "Request to your Mac")
+            case .over: String(localized: "You talked over the reply")
+            case .notOver: String(localized: "Heard something over the reply, but went on")
             case .blocked: String(localized: "Another app took the microphone")
             case .busy: String(localized: "The microphone wasn’t available")
             case .deaf: String(localized: "Speech recognition wasn’t available")

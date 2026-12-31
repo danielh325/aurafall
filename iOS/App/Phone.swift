@@ -1,5 +1,4 @@
 import AVFAudio
-import BackgroundTasks
 import Network
 import UserNotifications
 import UIKit
@@ -55,6 +54,9 @@ import UIKit
         }
     }
 
+    /// When the app last became active. What was said before that could be anybody's, because the iPhone may have been locked.
+    private var activeSince: TimeInterval = 0
+
     private let sound = Sound()
     private let island = Island()
     private var narrator = Narrator()
@@ -80,6 +82,7 @@ import UIKit
         readVault()
         sound.onLoss = { [weak self] in self?.loseSound(toOther: $0) }
         Task { for await _ in NWPathMonitor() { hurry() } }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.activeSince = uptime() } }
     }
 
     /// Not only at the start: between a restart of the iPhone and its first unlock, the Keychain can't be read yet.
@@ -455,6 +458,8 @@ import UIKit
                 ui.inConversation = false
                 if request.confirm == nil { narrator.giveUp() }
                 ui.notice = Notice(text: String(localized: "Your Mac heard this too, so it answers."))
+            case "quiet":   // "wait" over a reply: it has stopped, and that was all
+                if request.confirm == nil { narrator.giveUp() }
             default:
                 if answer.status == "accepted" { acceptedCount += 1 }
                 if request.locked && request.confirm != nil { return }
@@ -588,18 +593,31 @@ import UIKit
 
     private func speak(_ line: Line, _ manner: Sound.Manner) {
         if training != nil { return }   // the Mac would learn that voice; the line can still be read
-        if ui.handsFree && !ui.isListening && !sound.isHeld { talking?.cancel() }   // what is said with the button comes first
+        if ui.handsFree && !ui.isListening && !sound.isHeld && !sound.isTalkedOver { talking?.cancel() }   // what is said with the button or over a reply comes first
         lines += 1
         speaking = Task { [previous = speaking] in
             defer { ui.saying = nil; lines -= 1; lastInteraction = uptime(); deliverAlerts() }
             await withTaskCancellationHandler { await previous?.value } onCancel: { previous?.cancel() }
+            while sound.isTalkedOver && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }   // until that is recorded
             if Task.isCancelled { return }   // whoever cancelled it may be waiting for this to end
             await talking?.value
-            if let id = line.speech, let mac, (try? await sound.stream(id, from: mac, lang: line.lang, manner: manner, begins: { self.begins(line, $0) })) == true { return }
+            if let id = line.speech, let mac {
+                let over = ui.inConversation && manner == .aloud ? interruption(of: id, mac) : nil
+                if (try? await sound.stream(id, from: mac, lang: line.lang, manner: manner, over: over, begins: { self.begins(line, $0) })) == true { return }
+            }
             if Task.isCancelled { return }
             let recording = await recording(line.speech)
             try? await sound.say(line.text, recording, in: line.lang, manner, begins: { self.begins(line, $0) })   // if the sound belongs to a call, it can still be read
         }
+    }
+
+    /// Only during a conversation, because anybody in the room may talk outside one. The Mac knows whether that was only the reply itself, or a voice it shouldn't listen to.
+    private func interruption(of id: String, _ mac: Mac) -> Sound.Over {
+        ({ [self] in ui.inConversation }, { [self] words, isSure in
+            let isTheirs = (try? await mac.overheard(words, over: id, lang: requestLanguage, isSure: isSure)) == true
+            if !Task.isCancelled { diary.note(isTheirs ? .over : .notOver) }
+            return isTheirs
+        }, hush)
     }
 
     /// The line can be heard, or a sentence of it. Marks that never played are reported when the sound stops, so they must not count for the next line.
@@ -624,11 +642,12 @@ extension Phone {
             }
             guard !Task.isCancelled, self.mac === mac else { return }
             ui.handsFree = true
+            sound.caller = 0
             tally = Tally()
             diary.note(.on)
             if let activity = ui.activity { island.appear(activity) }
             while !Task.isCancelled {
-                if ui.isSpeaking || ui.isSending || ui.isListening {
+                if ui.isSpeaking && (sound.isInUse || !sound.isTalkedOver) || ui.isSending || ui.isListening {   // a new line waits for what was said over the last one
                     try? await Task.sleep(for: .milliseconds(100))
                     continue
                 }
@@ -677,13 +696,13 @@ extension Phone {
         guard ui.handsFree else { return }
         diary.note(.off)
         if !ui.isListening { talking?.cancel() }
+        sound.closeEar()
         level = 0
         update { $0.handsFree = false; $0.inConversation = false }
     }
 
     private func handsFreeTurn(_ mac: Mac) async {
         let active = ui.inConversation, confirm = ui.state?.confirm
-        let background = UIApplication.shared.applicationState != .active
         let live = LiveAudio(mac: mac, lang: requestLanguage)
         defer { live.cancel(); level = 0 }
         do {
@@ -701,17 +720,21 @@ extension Phone {
             let samples = try await sound.record(withNotes: false, live: active ? live : nil, wake: wake) { volume in
                 if active { level = min(volume / 4000, 1) }
             }
+            let began = uptime() - Double(samples?.count ?? 0) / Double(sampleRate)   // maybe while a reply was still being read
             try Task.checkCancellation()
             if samples != nil { await wake.finish() }
             try Task.checkCancellation()
             if wake.failed { return unavailable() }
             guard let samples else { return }
             let greeting = Greeting(wake.words)
-            if greeting == .bye { diary.note(.heard, "Bye Jarvis"); ui.inConversation = false; return }
-            guard active || greeting == .hello || greeting == .continuation else { return }
+            if greeting == .bye { diary.note(.heard, "Bye Jarvis"); (ui.inConversation, sound.isOverUntil) = (false, uptime() + 20); return }
+            guard active || greeting != .other else { return }
             lastInteraction = uptime()
             ui.inConversation = true
-            if greeting != .other { wake.onName() }
+            if greeting != .other {
+                sound.caller = voiceLevel(samples)
+                wake.onName()
+            }
             if greeting == .hello {
                 isAloud = true
                 let reply = String(localized: "Yes?")
@@ -719,7 +742,7 @@ extension Phone {
             }
             var request = live.finish(samples, confirm: confirm)
             request.handsFree = true
-            request.locked = background || UIApplication.shared.applicationState != .active
+            request.locked = began < activeSince || UIApplication.shared.applicationState != .active
             if greeting == .continuation { request.nameEnds = wake.end }
             send(request)
         } catch {
@@ -760,24 +783,6 @@ extension Phone {
         }
     }
 
-    private func notify(_ alert: CompletionAlert) async -> Bool {
-        let center = UNUserNotificationCenter.current(), content = UNMutableNotificationContent()
-        guard await center.notificationSettings().authorizationStatus == .authorized else { return false }
-        content.body = alert.text
-        do { try await center.add(.init(identifier: alert.id.uuidString, content: content, trigger: nil)) } catch { return false }
-        return true
-    }
-
-    static let newsTask = (Bundle.main.bundleIdentifier ?? "") + ".news"
-
-    /// Asks iOS to start the closed app for a look at what has finished. iOS decides when, and whether at all.
-    private func planRefresh() async {
-        guard mac != nil, await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized else { return }
-        let request = BGAppRefreshTaskRequest(identifier: Self.newsTask)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-        try? BGTaskScheduler.shared.submit(request)
-    }
-
     /// The look itself. iOS allows half a minute for it.
     func refresh() async {
         readVault()
@@ -793,6 +798,3 @@ extension Phone {
         deliverAlerts()   // the app may have been opened meanwhile
     }
 }
-
-func saved<T: Decodable>(_ key: String) -> T? { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
-func save(_ value: some Encodable, as key: String) { UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: key) }

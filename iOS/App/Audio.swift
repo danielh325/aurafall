@@ -20,6 +20,13 @@ nonisolated func loudness(_ samples: some Collection<Int16>) -> Double {
     samples.isEmpty ? 0 : (samples.reduce(0) { $0 + Double($1) * Double($1) } / Double(samples.count)).squareRoot()
 }
 
+/// How loud somebody talks: the loudest third of a second, so that pauses don't matter.
+nonisolated func voiceLevel(_ samples: [Int16]) -> Double {
+    let frame = sampleRate * EndOfSpeech.frame / 1000, loudest = 10
+    let levels = stride(from: 0, to: samples.count, by: frame).map { loudness(samples[$0...].prefix(frame)) }
+    return levels.sorted(by: >).prefix(loudest).reduce(0, +) / Double(loudest)
+}
+
 /// Tells from loudness alone when someone has finished talking: well above the background, then quiet again.
 nonisolated struct EndOfSpeech {
     enum Verdict { case listening, finished, nothing }
@@ -31,7 +38,7 @@ nonisolated struct EndOfSpeech {
     private static let shortestSpeech = 150
     private static let warmUp = 150
     private static let aboveBackground = 2.5
-    private static let quietestSpeech = 50.0
+    static let quietestSpeech = 50.0
 
     private var background = 0.0
     private var total = 0

@@ -22,6 +22,8 @@ final class Sound {
     private(set) var isMidSentence = false
     /// The person talked through headphones or in the car, so the phone doesn't read the reply out to everyone if these are gone by then.
     var isPrivate = false
+    /// How loud whoever said the name was, or 0. A TV or somebody further away is quieter and can't interrupt a reply.
+    var caller = 0.0
 
     /// Music, a podcast or a video in another app.
     var othersPlay: Bool { AVAudioSession.sharedInstance().isOtherAudioPlaying }
@@ -29,12 +31,19 @@ final class Sound {
     /// The user's quiet hours, set on the Mac and kept here because it can be out of reach.
     var quiet: Quiet? = saved("quiet") { didSet { if quiet != oldValue { save(quiet, as: "quiet") } } }
     var isQuiet: Bool { quiet?.isNow == true }
-    var mayInterrupt: Bool { !isQuiet && !othersPlay }
+    /// After a goodbye, only what was just asked for is read out until then, not what comes of a task scheduled earlier.
+    var isOverUntil: TimeInterval = 0
+    var mayInterrupt: Bool { !isQuiet && !othersPlay && uptime() > isOverUntil }
     private var volume: Float { isQuiet ? 0.3 : 1 }
 
-    private var isInUse = false
+    private(set) var isInUse = false
     private var resting: Task<Void, Never>?
     private var microphone: Microphone?
+    /// On since a reply began. The next recording goes on with it, so nothing that was said over the reply or right after it is lost.
+    private var ahead: (microphone: Microphone, ear: Ear)?
+    /// Somebody talked over the last reply, and what they say isn't recorded to the end yet.
+    var isTalkedOver: Bool { ahead?.ear.isTheirs == true }
+    private let talkOver = TalkOver()   // remembers how a reply sounds in this room
 
     init() {
         let center = NotificationCenter.default
@@ -46,10 +55,14 @@ final class Sound {
             }
         }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
-            let isUnplugged = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
-            MainActor.assumeIsolated {   // not out loud for everyone; it can still be read in the app
-                guard let self, isUnplugged, self.isInUse, self.microphone == nil else { return }
-                if Self.isOutLoud { self.onLoss(false) }
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            guard reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.talkOver.forget()   // everything sounds different there
+                self.caller = 0
+                // Not out loud for everyone; it can still be read in the app.
+                if reason == .oldDeviceUnavailable, self.isInUse, self.microphone == nil, Self.isOutLoud { self.onLoss(false) }
             }
         }
     }
@@ -58,7 +71,7 @@ final class Sound {
 
     // MARK: Recording
 
-    /// Records until the person stops talking or `isFinished`. Nil if there was nothing to hear. The notes are for people who don't look at the phone.
+    /// Records until the person stops talking or `isFinished`, from what they said over the last reply on. Nil if there was nothing to hear. The notes are for people who don't look at the phone.
     func record(withNotes: Bool, live: LiveAudio?, wake: WakePhrase? = nil, onLevel: (Double) -> Void) async throws -> [Int16]? {
         isMidSentence = false
         let isQuiet = isQuiet
@@ -69,27 +82,30 @@ final class Sound {
         try await take(.recording)
         defer { giveBack() }
         isPrivate = !Self.isOutLoud
+        if wake == nil { closeEar() }
         if withNotes && !isQuiet { _ = await play(wav(tone(660, 880))) }
-        let microphone = try await Microphone.open()
+        let ear = ahead?.ear
+        let microphone = if let ahead { ahead.microphone } else { try await Microphone.open() }
         self.microphone = microphone
         defer {
             microphone.stop()
             self.microphone = nil
+            closeEar()
         }
         if isFinished { microphone.stop() }
-        let samples = await listen(to: microphone, live, wake, onLevel)
+        let samples = await listen(to: ear?.parts ?? microphone.parts, live, wake, onLevel)
         microphone.stop()
         try Task.checkCancellation()
         if withNotes && !isQuiet { _ = await play(wav(tone(880, 660))) }
         return samples
     }
 
-    private func listen(to microphone: Microphone, _ live: LiveAudio?, _ wake: WakePhrase?, _ onLevel: (Double) -> Void) async -> [Int16]? {
+    private func listen(to parts: AsyncStream<Heard>, _ live: LiveAudio?, _ wake: WakePhrase?, _ onLevel: (Double) -> Void) async -> [Int16]? {
         let frame = sampleRate * EndOfSpeech.frame / 1000
         var all: [Int16] = [], heard = 0, end = EndOfSpeech()
         var canUpload = wake == nil
-        for await samples in microphone.samples {
-            all += samples
+        for await part in parts {
+            all += part.samples
             while all.count - heard >= frame {
                 let level = loudness(all[heard ..< heard + frame])
                 heard += frame
@@ -105,7 +121,7 @@ final class Sound {
                 if canUpload { live?.write(all.prefix(heard), end: end) }
                 switch verdict {
                 case .listening: continue
-                case _ where isHeld && !end.isFull: continue
+                case _ where (isHeld || all.count - heard >= frame) && !end.isFull: continue   // what was said over a reply comes all at once, with the pauses in it
                 case .finished: return Array(all.prefix(heard))   // the Mac takes a minute, but nothing beyond it
                 case .nothing: return nil
                 }
@@ -154,6 +170,8 @@ final class Sound {
         await resting?.value
         do {
             try Task.checkCancellation()
+            if use == .recording, ahead != nil { return }   // it still is
+            closeEar()
             try await Self.enter(use)
         } catch {
             giveBack()
@@ -170,10 +188,37 @@ final class Sound {
         resting?.cancel()
         resting = Task {
             do {
-                try await Task.sleep(for: .milliseconds(300))   // the next use often follows at once
+                try await Task.sleep(for: .milliseconds(ahead == nil ? 300 : 2000))   // the next use often follows at once
+                closeEar()
                 try await Self.enter(.nothing)
             } catch {}   // in use again, or nobody's to give
         }
+    }
+
+    /// Who may talk over a reply: `isWanted` says whether anybody may, `judge` whether the words are theirs, and `stop` ends the reply for them.
+    typealias Over = (isWanted: @MainActor () -> Bool, judge: Ear.Judge, stop: @MainActor () -> Void)
+
+    /// Keeps the microphone on while a reply is read out. If that isn't possible, nobody can talk over it.
+    private func openEar(_ over: Over) async {
+        closeEar()
+        async let isReady: Void = SpeechDetector.load()
+        guard let microphone = try? await Microphone.open() else { return }
+        await isReady
+        guard over.isWanted(), !Task.isCancelled else { return microphone.stop() }   // hands-free may have ended meanwhile
+        talkOver.begin()
+        let ear = Ear(talkOver, caller: caller, judge: over.judge, stop: over.stop)
+        ahead = (microphone, ear)
+        Task {
+            for await part in microphone.parts { ear.hear(part) }
+            ear.finish()
+        }
+    }
+
+    /// Nobody who talks over a reply is listened to any more.
+    func closeEar() {
+        ahead?.microphone.stop()
+        ahead?.ear.close()
+        ahead = nil
     }
 
     /// Takes long enough to be seen as a hitch, so not on the main thread.
@@ -204,15 +249,15 @@ final class Sound {
 
 /// The microphone, as 16-bit mono samples until `stop()`.
 nonisolated private final class Microphone: @unchecked Sendable {   // after opening, everything but `out` is only used on the main thread
-    let samples: AsyncStream<[Int16]>
-    private let out: AsyncStream<[Int16]>.Continuation
+    let parts: AsyncStream<Heard>
+    private let out: AsyncStream<Heard>.Continuation
     private var engine = AVAudioEngine()
     private var change: (any NSObjectProtocol)?
 
     @concurrent static func open() async throws -> Microphone { try Microphone() }
 
     private init() throws {
-        (samples, out) = AsyncStream.makeStream()
+        (parts, out) = AsyncStream.makeStream()
         #if DEBUG
         if let file = ProcessInfo.processInfo.environment["JARVIS_HEARS"] {
             try play(file)
@@ -241,22 +286,9 @@ nonisolated private final class Microphone: @unchecked Sendable {   // after ope
     }
 
     private func start() throws {
-        let input = engine.inputNode, heard = input.outputFormat(forBus: 0)
-        guard heard.sampleRate > 0, heard.channelCount > 0,
-              let wanted = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(sampleRate), channels: 1, interleaved: true) else { throw SoundBusy() }
-        nonisolated(unsafe) var last: AVAudioConverter?   // only used by the tap, which is called once at a time
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [out] buffer, _ in
-            if last?.inputFormat != buffer.format { last = AVAudioConverter(from: buffer.format, to: wanted) }
-            let room = AVAudioFrameCount(Double(buffer.frameLength) * wanted.sampleRate / buffer.format.sampleRate) + 64
-            guard let converter = last, let converted = AVAudioPCMBuffer(pcmFormat: wanted, frameCapacity: room) else { return }
-            nonisolated(unsafe) var next: AVAudioPCMBuffer? = buffer
-            converter.convert(to: converted, error: nil) { _, status in
-                defer { next = nil }
-                status.pointee = next == nil ? .noDataNow : .haveData
-                return next
-            }
-            if let first = converted.int16ChannelData?[0] { out.yield(Array(UnsafeBufferPointer(start: first, count: Int(converted.frameLength)))) }
-        }
+        let input = engine.inputNode, format = input.outputFormat(forBus: 0), resampler = Resampler()
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw SoundBusy() }
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [out] buffer, when in out.yield(resampler.heard(buffer, when)) }
         engine.prepare()
         try engine.start()
     }
@@ -268,8 +300,8 @@ nonisolated private final class Microphone: @unchecked Sendable {   // after ope
         Task { [out] in
             for start in stride(from: 0, to: .max, by: 1600) {
                 try? await Task.sleep(for: .milliseconds(100))
-                let part = samples.dropFirst(start).prefix(1600)
-                if case .terminated = out.yield(part + [Int16](repeating: 0, count: 1600 - part.count)) { return }
+                let part = samples.dropFirst(start).prefix(1600), at = AVAudioTime.seconds(forHostTime: mach_absolute_time()) - 0.1
+                if case .terminated = out.yield(Heard(samples: part + [Int16](repeating: 0, count: 1600 - part.count), at: at)) { return }
             }
         }
     }
@@ -317,15 +349,21 @@ private final class Playing: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesize
 extension Sound {
     /// Schedule each piece as soon as it arrives. A reconnect resumes at the first unscheduled byte.
     /// `begins` gets nil once there is sound, and the words of each sentence when it can be heard.
-    func stream(_ id: String, from mac: Mac, lang: Lang, manner: Manner, begins: @escaping @MainActor (String?) -> Void = { _ in }) async throws -> Bool {
-        try await take(.speaking(manner))
+    /// With `over` people can talk over it, and the next recording begins with their words.
+    func stream(_ id: String, from mac: Mac, lang: Lang, manner: Manner, over: Over? = nil,
+                begins: @escaping @MainActor (String?) -> Void = { _ in }) async throws -> Bool {
+        try await take(over == nil ? .speaking(manner) : .recording)
         defer { giveBack() }
         if isPrivate && Self.isOutLoud { return true }
+        if let over { await openEar(over) }   // first, because it can change the sound's format, which would stop the player
+        // Nobody is listened to any more if the user stopped the reply.
+        defer { if Task.isCancelled, ahead?.ear.isTheirs != true { closeEar() } else { ahead?.ear.replyIsOver() } }
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1) else { return false }
         engine.attach(player)
         player.volume = volume
         engine.connect(player, to: engine.mainMixerNode, format: format)
+        if ahead != nil { talkOver.follow(engine) }
         try engine.start()
         defer { player.stop(); engine.stop() }
         var offset = 0, rest = ""
@@ -366,6 +404,7 @@ extension Sound {
         let deadline = uptime() + Double(offset) / 48000 + 2
         while queued.withLock({ $0 > 0 }) && uptime() < deadline && engine.isRunning { try await Task.sleep(for: .milliseconds(25)) }
         if !rest.isEmpty {
+            closeEar()   // the phone's own voice can't be taken out of what the microphone hears
             begins(nil)
             let playing = Playing(volume)
             await playing.say(rest, in: lang)

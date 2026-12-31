@@ -17,7 +17,8 @@ final class WakePhrase {
 
     static func authorize() async -> Bool {
         await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
+            // iOS answers on a thread of its own, where a closure of the main actor would crash.
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status == .authorized) }
         }
     }
 
@@ -25,6 +26,13 @@ final class WakePhrase {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
               recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { throw NoRecognition() }
         self.recognizer = recognizer
+        #if DEBUG
+        // Simulators can't load the speech model, so a test says which words were heard.
+        if let words = ProcessInfo.processInfo.environment["JARVIS_WORDS"] {
+            self.words = words
+            return
+        }
+        #endif
         request.requiresOnDeviceRecognition = true
         request.contextualStrings = ["Hi Jarvis", "Hey Jarvis", "Bye Jarvis"]
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
