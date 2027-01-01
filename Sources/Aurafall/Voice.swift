@@ -182,17 +182,21 @@ final class Voice {
     var player: (pause: () -> Bool, goOn: () -> Void) = (NaturalVoice.pause, NaturalVoice.goOn)
     private static let enoughVoice: TimeInterval = 0.35, someVoice: TimeInterval = 0.1, longestPause: TimeInterval = 2.5, surelyOthers: TimeInterval = 1, noVoice: TimeInterval = 0.35, betweenWords: TimeInterval = 0.7
 
-    /// Somebody seems to talk over the reply, so it is silent at once. Only then, without its own sound in between, can it be told who that is and what they say.
+    /// Pause for clear speech in a conversation. In standby or when the signal may be echo,
+    /// keep playing while checking the words for a call or an interruption.
     /// If it is their turn, what they have said so far is the beginning of a request. If it was nothing, the reply goes on where it was.
     private func talkedOver() async {
         guard let reply, reply != Self.greeting, !isLookingWhoTalks else { return }   // that is over in a moment, and what is left of its sound could be a "hey"
         isLookingWhoTalks = true
         defer { isLookingWhoTalks = false }
         let this = replies
-        guard Date() >= nextPause, player.pause() else {
+        // An echo can also transcribe as the same wrong words twice. Only an explicit
+        // call (name or “stop”) can interrupt without acoustic evidence of another voice.
+        let clear = tap.talkOver.hasClearSpeech
+        guard clear, Session.shared.micOn, Date() >= nextPause, player.pause() else {
             let begun = Date()
             guard let said = await saidOver(this) else { return }
-            let isTheirs = Session.shared.micOn && said.who != .someoneElse && interruption.isReal(said.words, over: Self.wordsOrCharacters(self.reply ?? reply), isStop: false, isSure: tap.talkOver.knowsTheRoom, begun: begun)
+            let isTheirs = clear && Session.shared.micOn && said.who != .someoneElse && interruption.isReal(said.words, over: Self.wordsOrCharacters(self.reply ?? reply), isStop: false, isSure: tap.talkOver.knowsTheRoom, begun: begun)
             if said.isCall || isTheirs { giveWay(to: said) }
             return
         }
@@ -200,7 +204,7 @@ final class Voice {
         guard this == replies, self.reply != nil else { return }   // something else has stopped it
         if let said { return giveWay(to: said) }
         needless += who == .someoneElse ? 2 : 1
-        nextPause = Date() + Double(needless - 1) * 3   // a noisy room must not chop up the whole reply
+        nextPause = Date() + Double(needless) * 3   // a noisy room must not chop up the whole reply
         player.goOn()
     }
 

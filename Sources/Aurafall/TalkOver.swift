@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 
 /// Listens while Aurafall talks: takes the reply out of what the microphone hears and notices when somebody talks over it.
@@ -39,7 +40,8 @@ nonisolated final class TalkOver: @unchecked Sendable {
     private let lock = NSLock()
     private var canceller = EchoCanceller(), detector = SpeechDetector()
     private var played = Track(), heard = Track()
-    private var clean: [(sound: [Float], isVoice: Bool)] = [], sinceLook = again, began = 0   // where in `clean` somebody began to talk
+    private var clean: [(sound: [Float], isVoice: Bool, residualPower: Float)] = [], sinceLook = again, began = 0   // where in `clean` somebody began to talk
+    private var recentInput: [Float] = []   // at most the same 256 ms as the speech check
     private var learned = 0   // blocks of a reply heard in this room
     private var silent = 0    // blocks since the speakers last played anything
     private static let echoGone = 24   // blocks: the canceller too expects echo up to 0.38 s late
@@ -56,15 +58,18 @@ nonisolated final class TalkOver: @unchecked Sendable {
             var sound: [Float] = [], isTalking = false
             while heard.samples.count >= Self.block, played.end >= heard.start + Self.blockTime || heard.end - heard.start > Self.patience {
                 let playing = played.part(at: heard.start, count: Self.block)
-                let (next, damped) = canceller.clean(heard.samples.prefix(Self.block), playing: playing[...])
+                let input = heard.samples.prefix(Self.block)
+                let (next, damped) = canceller.clean(input, playing: playing[...])
                 if AudioTap.level(playing) > Self.audible { (learned, silent) = (learned + 1, 0) } else { silent += 1 }
-                heard.forget(before: heard.start + Self.blockTime)
                 detector.hear(damped)
-                clean.append((next, detector.hearsVoice))
+                clean.append((next, detector.hearsVoice, vDSP.meanSquare(damped)))
+                recentInput += input
+                heard.forget(before: heard.start + Self.blockTime)
                 sound += next
                 sinceLook += 1
                 if sinceLook >= Self.again, hasVoice { (sinceLook, isTalking, began) = (0, true, beginning()) }
             }
+            recentInput.removeFirst(max(0, recentInput.count - Self.latest * Self.block))
             played.forget(before: heard.start - 1)
             let old = max(0, clean.count - Self.kept)
             clean.removeFirst(old)
@@ -74,6 +79,40 @@ nonisolated final class TalkOver: @unchecked Sendable {
     }
 
     private var hasVoice: Bool { clean.suffix(Self.latest).filter(\.isVoice).count >= Self.voiced }
+
+    /// Only pause before recognizing words for sustained speech that survives echo suppression.
+    /// A loud echo can survive too, especially when the volume changes. Compare the microphone
+    /// with the actual playback over the range of possible speaker delays.
+    var hasClearSpeech: Bool {
+        let delays = Self.echoGone * Self.block
+        let signal: (input: [Float], playback: [Float])? = lock.withLock {
+            let recent = clean.suffix(Self.latest)
+            guard hasVoice, recent.count(where: { $0.isVoice && $0.residualPower > Self.audible * Self.audible }) >= 6 else { return nil }
+            let residual = recent.reduce(Float.zero) { $0 + $1.residualPower } / Float(recent.count)
+            guard residual > vDSP.meanSquare(recentInput) * 0.12 * 0.12 else { return nil }
+            let count = recentInput.count + delays
+            return (recentInput, played.part(at: heard.start - Double(count) / Dictation.sampleRate, count: count))
+        }
+        guard let (input, playback) = signal else { return false }
+        return !Self.isEcho(input, of: playback)
+    }
+
+    /// Normalized cross-correlation, independent of the speaker volume. Run outside the audio lock.
+    private static func isEcho(_ input: [Float], of playback: [Float]) -> Bool {
+        let offsets = playback.count - input.count + 1
+        var products = [Float](repeating: 0, count: offsets)
+        vDSP_conv(playback, 1, input, 1, &products, 1, vDSP_Length(offsets), vDSP_Length(input.count))
+        let threshold = vDSP.sumOfSquares(input) * 0.72 * 0.72
+        var energy = vDSP.sumOfSquares(playback.prefix(input.count))
+        for i in products.indices {
+            if i > 0 {
+                let first = playback[i - 1], last = playback[i - 1 + input.count]
+                energy += last * last - first * first
+            }
+            if products[i] * products[i] > threshold * max(energy, 0.01) { return true }
+        }
+        return false
+    }
 
     private func beginning() -> Int {
         var first = clean.count, silence = 0
@@ -115,6 +154,7 @@ nonisolated final class TalkOver: @unchecked Sendable {
     func begin() {
         lock.withLock {
             canceller.begin()
+            recentInput.removeAll(keepingCapacity: true)
             (clean, played, heard, detector, sinceLook, began, silent) = ([], Track(), Track(), SpeechDetector(), Self.again, 0, 0)
         }
     }

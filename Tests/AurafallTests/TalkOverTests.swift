@@ -29,7 +29,7 @@ private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSqu
     #expect(!ear.knowsTheRoom)
     for (n, talks) in [false, false, true].enumerated() {
         ear.begin()
-        var clean: [Float] = [], noticed: [Double] = []
+        var clean: [Float] = [], noticed: [Double] = [], pauses: [Double] = []
         for at in stride(from: 0, to: 8 * second, by: part) {
             let time = 500 + 60 * Double(n) + Double(at) / 16_000
             let mic = (at..<at + part).map { i in (echo.indices.contains(i) ? echo[i] : 0) + (talks && voice.indices.contains(i - begins) ? voice[i - begins] : 0) }
@@ -39,7 +39,11 @@ private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSqu
             let (sound, isTalking) = ear.hear(mic, at: time)
             if at % (2 * part) != 0 { ear.playing(known, at: time) }
             clean += sound
-            if isTalking { noticed.append(Double(at + part) / 16_000) }
+            if isTalking {
+                let seconds = Double(at + part) / 16_000
+                noticed.append(seconds)
+                if ear.hasClearSpeech { pauses.append(seconds) }
+            }
         }
         #expect(clean.count > 8 * second - 5000)
         // It takes a few seconds to learn how the room sounds, but only once.
@@ -47,14 +51,32 @@ private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSqu
         #expect(ear.knowsTheRoom)
         // For a moment the rest can still sound like a voice. Then the words tell, see `theReplyItselfIsNobodyTalking`.
         #expect(n == 0 || noticed.filter { $0 <= 5 }.count <= 4, "\(noticed)")
+        #expect(pauses.allSatisfy { talks && $0 > 5 }, "Echo alone would pause at \(pauses)")
         if talks {
+            #expect(pauses.contains { $0 < 6.2 }, "\(pauses)")
             #expect(noticed.contains { $0 > 5 && $0 < 6.2 }, "\(noticed)")
             #expect(ear.words().count > voice.count / 2)
         }
     }
 }
 
-/// Aurafall falls silent as soon as somebody seems to talk. What it hears from then on tells who that is.
+@Test func aLoudEchoWithClicksDoesNotPauseTheReply() throws {
+    let played = try spoken("The notes from this morning are in the shared folder, and the last build passed without any errors.", by: "Karen")
+    let echo = throughTheRoom(played), ear = TalkOver(), part = 1600
+    ear.begin()
+    for at in stride(from: 0, to: played.count - part, by: part) {
+        let time = 500 + Double(at) / 16_000
+        var mic = Array(echo[at..<at + part])
+        // A 10 ms burst every 700 ms, even when the echo already sounds like speech.
+        if at % (7 * part) == 0 {
+            for i in 0..<160 { mic[i] += 0.15 * sin(Float(i) * 0.6) }
+        }
+        ear.playing(Array(played[at..<at + part]), at: time)
+        if ear.hear(mic, at: time).isTalking { #expect(!ear.hasClearSpeech) }
+    }
+}
+
+/// Once Aurafall pauses for clear speech, what it hears from then on tells who that is.
 @Test func afterAPauseOnlyTheirVoiceIsLeft() throws {
     let second = 16_000, begins = 5 * second, paused = begins + second / 2, end = 8 * second, part = 1600
     let said = try spoken(reply, by: "Daniel").prefix(paused), played = said + [Float](repeating: 0, count: end - said.count), echo = throughTheRoom(Array(played))
@@ -180,6 +202,16 @@ func e2eTalkingOverAReply() async throws {
         let requests = session.transcript.dropFirst(sent).filter { $0.hasPrefix("You:") }
         print("TALKOVER\t\(isOnlyHer ? "only Samantha counts, " : "")\(speaker): \(words)\(alarm == nil ? "" : " (after a false alarm)")\tsilent after \(String(format: "%.1f", Double((silentAt ?? 0) - begins) / 16_000)) s, stopped after \(String(format: "%.1f", Double((stopped ?? 0) - begins) / 16_000)) s, \(pauses) pauses\t→\t\(Array(requests))")
         // It is silent at once, whoever it is. Then it goes on to the end, or it is their turn.
-        if key.isEmpty { #expect(requests.isEmpty && next + part > played.count) } else { #expect(requests.count == 1 && requests.allSatisfy { $0.lowercased().contains(key) } && (silentAt ?? .max) - begins < 16_000 && next + part <= played.count) }
+        if words.isEmpty { #expect(pauses == 0) }
+        if key.isEmpty {
+            #expect(requests.isEmpty && next + part > played.count)
+        } else {
+            // The recognizer writes the time as either “four” or “4”.
+            let matches = requests.allSatisfy { request in
+                request.lowercased().contains(key) || key == "four" && Voice.words(request).suffix(2) == ["at", "4"]
+            }
+            #expect(requests.count == 1 && matches)
+            #expect((stopped ?? .max) >= begins && (silentAt ?? .max) - begins < 16_000 && next + part <= played.count)
+        }
     }
 }
