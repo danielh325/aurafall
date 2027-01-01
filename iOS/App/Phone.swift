@@ -27,6 +27,8 @@ import UIKit
         didSet { UserDefaults.standard.set(automatic, forKey: "automatic") }
     }
     var requestLanguage: Lang { automatic && ui.state?.auto == true ? .auto : language }
+    var asksToListen = false
+    private var microphoneReady = false
     private var listeningLoop: Task<Void, Never>?
     private var lastInteraction = uptime()
     private(set) var alerts: [CompletionAlert] = saved("alerts") ?? [] { didSet { save(alerts, as: "alerts") } }
@@ -80,6 +82,7 @@ import UIKit
 
     private init() {
         readVault()
+        island.onDismiss = { [weak self] in self?.endHandsFree() }
         sound.onLoss = { [weak self] in self?.loseSound(toOther: $0) }
         Task { for await _ in NWPathMonitor() { hurry() } }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.activeSince = uptime() } }
@@ -118,8 +121,8 @@ import UIKit
 
     /// That's only for about half a minute. From then on the Lock Screen says that the reply takes opening the app.
     private func fallAsleep() {
-        hasSlept = true
-        if isAloud, let activity = ui.activity { island.show(activity, isLast: true) }
+        hasSlept = !ui.handsFree
+        if !ui.handsFree, isAloud, let activity = ui.activity { island.show(activity, isLast: true) }
         Task {
             try? await Task.sleep(for: .seconds(1))   // so that iOS gets to see it
             keepRunning(false)
@@ -185,6 +188,7 @@ import UIKit
     private func leave() {
         endHandsFree()
         endTraining()
+        UserDefaults.standard.removeObject(forKey: "handsFreeConsent")
         UserDefaults.standard.removeObject(forKey: "trained")   // the next Mac doesn't know the voice
         notifying?.cancel()
         notifying = nil
@@ -387,8 +391,13 @@ import UIKit
     func pressOutside() async -> Bool {
         let isOpen = UIApplication.shared.applicationState != .background
         guard isOpen || mac != nil && AVAudioApplication.shared.recordPermission == .granted && island.isAllowed else { return false }
+        if !isOpen && !ui.isListening && !ui.handsFree {
+            guard training == nil, uptime() - talkingEnded >= Self.samePress else { return true }
+            guard island.appear(.init(step: .listening, status: String(localized: "Listening"))) else { return false }
+        }
+        if ui.activity?.step == .asking && isConversing { awaitName() }
         press()
-        while ui.isListening && !ui.isHearing { try? await Task.sleep(for: .milliseconds(50)) }   // by then iOS knows why the app has to go on
+        while ui.isListening && !ui.isHearing && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }   // by then iOS knows why the app has to go on
         return true
     }
 
@@ -506,8 +515,10 @@ import UIKit
         }
     }
 
-    func stop() {
-        endHandsFree()
+    func stop() { stop(keepListening: false) }
+
+    private func stop(keepListening: Bool) {
+        if !keepListening { endHandsFree() }
         talking?.cancel()
         hush()
         narrator.giveUp()
@@ -519,7 +530,7 @@ import UIKit
 
     /// The same from the Lock Screen, where the app may go on only until this returns.
     func stopOutside() async {
-        stop()
+        stop(keepListening: ui.handsFree)
         await outgoing?.value
     }
 
@@ -633,6 +644,23 @@ import UIKit
 }
 
 extension Phone {
+    /// Start only from an authenticated user action, after the in-app disclosure.
+    func startOutside() async -> Bool {
+        if ui.handsFree { return true }
+        guard mac != nil, training == nil, !ui.isBusy, island.isAllowed,
+              UserDefaults.standard.bool(forKey: "handsFreeConsent"),
+              AVAudioApplication.shared.recordPermission == .granted, WakePhrase.authorized else { return false }
+        startHandsFree()
+        // An audio intent must stay alive until the Live Activity and microphone are both running.
+        let deadline = uptime() + 6
+        while !microphoneReady && listeningLoop != nil && !Task.isCancelled && uptime() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if microphoneReady { return true }
+        endHandsFree()
+        return false
+    }
+
     func startHandsFree() {
         guard listeningLoop == nil, training == nil, !ui.isBusy, let mac else { return }
         listeningLoop = Task {
@@ -641,11 +669,19 @@ extension Phone {
                 return
             }
             guard !Task.isCancelled, self.mac === mac else { return }
+            var starting = ui
+            starting.handsFree = true
+            guard let activity = starting.activity, island.appear(activity) else {
+                endHandsFree()
+                ui.notice = Notice(text: String(localized: "Allow Live Activities for Jarvis in Settings, then start Hands-Free again."), needsSettings: true)
+                return
+            }
+            UserDefaults.standard.set(true, forKey: "handsFreeConsent")
+            hasSlept = false
             ui.handsFree = true
             sound.caller = 0
             tally = Tally()
             diary.note(.on)
-            if let activity = ui.activity { island.appear(activity) }
             while !Task.isCancelled {
                 if ui.isSpeaking && (sound.isInUse || !sound.isTalkedOver) || ui.isSending || ui.isListening {   // a new line waits for what was said over the last one
                     try? await Task.sleep(for: .milliseconds(100))
@@ -693,9 +729,10 @@ extension Phone {
     func endHandsFree() {
         listeningLoop?.cancel()
         listeningLoop = nil
+        microphoneReady = false
         guard ui.handsFree else { return }
         diary.note(.off)
-        if !ui.isListening { talking?.cancel() }
+        talking?.cancel()
         sound.closeEar()
         level = 0
         update { $0.handsFree = false; $0.inConversation = false }
@@ -718,6 +755,7 @@ extension Phone {
             sound.isFinished = false
             sound.isHeld = false
             let samples = try await sound.record(withNotes: false, live: active ? live : nil, wake: wake) { volume in
+                if ui.handsFree && !Task.isCancelled { microphoneReady = true }
                 if active { level = min(volume / 4000, 1) }
             }
             let began = uptime() - Double(samples?.count ?? 0) / Double(sampleRate)   // maybe while a reply was still being read

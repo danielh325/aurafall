@@ -4,7 +4,6 @@ import SwiftUI
 struct TalkScreen: View {
     @Environment(Phone.self) private var phone
     @State private var isWatching = false
-    @State private var asksToListen = false
     @State private var showsHelp = false
     @Environment(\.openURL) private var openURL
     @State private var showsControls = false
@@ -14,6 +13,7 @@ struct TalkScreen: View {
     @Namespace private var screen
 
     var body: some View {
+        @Bindable var phone = phone
         let ui = phone.ui
         NavigationStack {
             ScrollView { Conversation().frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity).scenePadding() }
@@ -32,11 +32,11 @@ struct TalkScreen: View {
         .sheet(isPresented: $showsControls) { if let controls = phone.controls { ControlsScreen(controls: controls) } }
         .fullScreenCover(item: Binding(get: { phone.training }, set: { if $0 == nil { phone.endTraining() } })) { VoiceScreen(training: $0) }
         .sensoryFeedback(.success, trigger: phone.acceptedCount)
-        .alert("Hands-Free", isPresented: $asksToListen) {
+        .alert("Hands-Free", isPresented: $phone.asksToListen) {
             Button("Cancel", role: .cancel) {}
             Button("Start Listening") { phone.startHandsFree() }
         } message: {
-            Text("The microphone stays on, even when locked. Anyone can say “Hi Jarvis” to start sending speech to your Mac. Say “Bye Jarvis” to return to standby or tap the waveform to turn it off.")
+            Text("The microphone stays on in other apps and while locked. Anyone can say “Hey Jarvis” to send speech to your Mac. “Bye Jarvis” returns to standby. Hold the Dynamic Island and tap End to turn off the mic. You can restart from Control Center.")
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: ui.isHearing) { $1 }   // now the first word isn't lost
         .sensoryFeedback(.warning, trigger: ui.state?.confirm?.id) { $1 != nil }
@@ -57,7 +57,7 @@ struct TalkScreen: View {
         }
         ToolbarItem(placement: .topBarLeading) {
             Button(phone.ui.handsFree ? "Turn Off Hands-Free" : "Hands-Free", systemImage: phone.ui.handsFree ? "waveform.circle.fill" : "waveform") {
-                if phone.ui.handsFree { phone.endHandsFree() } else { asksToListen = true }
+                if phone.ui.handsFree { phone.endHandsFree() } else { phone.asksToListen = true }
             }
             .disabled(!phone.ui.handsFree && phone.ui.isBusy)
         }

@@ -10,7 +10,7 @@ final class Sound {
     /// Whoever talked expects to hear the reply. Everything else keeps to the silent switch.
     enum Manner { case aloud, discreet }
 
-    private enum Use: Equatable { case nothing, recording, speaking(Manner) }
+    private enum Use: Equatable { case nothing, standby, recording, speaking(Manner) }
 
     /// While the button is held, only letting go ends the recording, not a pause to think.
     var isHeld = false
@@ -79,7 +79,7 @@ final class Sound {
             AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
             try await Task.sleep(for: .milliseconds(400))
         }
-        try await take(.recording)
+        try await take(wake != nil && live == nil ? .standby : .recording)
         defer { giveBack() }
         isPrivate = !Self.isOutLoud
         if wake == nil { closeEar() }
@@ -226,8 +226,9 @@ final class Sound {
         let session = AVAudioSession.sharedInstance()
         switch use {
         case .nothing: try session.setActive(false, options: .notifyOthersOnDeactivation)
-        case .recording:
-            let options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothHFP, .bluetoothHighQualityRecording]
+        case .standby, .recording:
+            var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothHFP, .bluetoothHighQualityRecording]
+            if case .standby = use { options.insert(.mixWithOthers) }
             do {
                 try session.setCategory(.playAndRecord, mode: .default, options: options)   // the only mode with good sound from AirPods
                 try session.setActive(true)

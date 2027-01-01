@@ -56,13 +56,35 @@ struct ProtocolTests {
         #expect(!Quiet(from: 60, to: 60).contains(60))
     }
 
+    @Test func handsFreeStaysOnTheIslandAcrossTurns() throws {
+        var ui = Ui(isConnected: true, handsFree: true)
+        #expect(ui.activity?.step == .standby)
+        #expect(ui.activity?.handsFree == true)
+        ui.inConversation = true
+        #expect(ui.activity?.step == .conversation)
+        ui.isSending = true
+        #expect(ui.activity?.step == .working)
+        ui.isSending = false
+        ui.isSpeaking = true
+        #expect(ui.activity?.step == .speaking)
+        ui.isSpeaking = false
+        ui.state = MacState(phase: .asking, label: "Secret", question: "Private")
+        #expect(ui.activity?.step == .asking)
+        #expect(ui.activity?.status == "Has a question for you")
+        ui.state = nil
+        ui.inConversation = false
+        #expect(ui.activity?.step == .standby)
+        ui.handsFree = false
+        #expect(ui.activity == nil)
+    }
+
     @Test func theLockScreenShowsNothingOfWhatWasSaid() {
         var ui = Ui(macName: "Mac", isConnected: true, state: MacState(phase: .acting, label: "Opening Mail", heard: "write to Sam"))
         #expect(ui.activity == nil)   // nobody waits for it here
         ui.isWaiting = true
         #expect(ui.activity == .init(step: .working, status: "Pending"))
         ui.state?.confirm = Confirm(id: "a", what: "Send it to Sam")
-        #expect(ui.activity == .init(step: .asking, status: "Needs your yes or no"))
+        #expect(ui.activity == .init(step: .approval, status: "Open Jarvis to review"))
         ui.state?.confirm?.secondsLeft = 5
         #expect(ui.activity == .init(step: .working, status: "Pending"))
         ui.isListening = true

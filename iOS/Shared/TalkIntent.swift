@@ -31,11 +31,40 @@ nonisolated struct StopIntent: LiveActivityIntent {
     }
 }
 
+/// A deliberate press on an unlocked device. First use still needs the in-app disclosure.
+nonisolated struct HandsFreeIntent: AudioRecordingIntent, LiveActivityIntent {
+    static let title: LocalizedStringResource = "Start Hands-Free"
+    static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    @MainActor static var start: () async -> Bool = { false }
+    @MainActor static var setup: () -> Void = {}
+
+    @MainActor func perform() async throws -> some IntentResult {
+        if await !Self.start() {
+            try await continueInForeground(alwaysConfirm: false)
+            Self.setup()
+        }
+        return .result()
+    }
+}
+
+nonisolated struct EndHandsFreeIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Turn Off Hands-Free"
+    static let isDiscoverable = false
+    @MainActor static var end: () -> Void = {}
+
+    @MainActor func perform() async throws -> some IntentResult {
+        Self.end()
+        return .result()
+    }
+}
+
 /// What the Lock Screen and the Dynamic Island show while the phone listens, waits for the Mac or speaks. Anyone can see it, so nothing of what was said.
 nonisolated struct TalkActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        enum Step: Codable { case listening, working, asking }
+        enum Step: Codable { case standby, conversation, listening, working, asking, speaking, approval }
         var step: Step
         var status: String
+        var handsFree: Bool?   // nil for one-shot requests and older activities
     }
 }

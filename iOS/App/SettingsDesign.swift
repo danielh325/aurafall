@@ -24,7 +24,7 @@ enum PhonePane: String, CaseIterable, Identifiable {
     func matches(_ query: String) -> Bool {
         let terms = switch self {
         case .screen: "live screen view captions caption size style contrast light dark glass scroll distance text appearance 实时画面 字幕大小 字幕样式 滚动距离 外观"
-        case .speech: "speech spoken language automatic english chinese mandarin app microphone completion alerts notifications 应用语言 英语 中文 语音 完成提醒 通知"
+        case .speech: "speech hands-free dynamic island live activities control center 灵动岛 免提 实时活动 spoken language automatic english chinese mandarin app microphone completion alerts notifications 应用语言 英语 中文 语音 完成提醒 通知"
         case .face: "face id faceid unlock mac biometric 面容 解锁"
         }
         return settingsMatch(query, in: [title, terms, "This iPhone 本机"])
@@ -192,6 +192,23 @@ struct PhonePreferences: View {
                     sizePicker("Scroll Distance", $distance)
                 } footer: { Text("Change how large captions look and how far your Mac scrolls with each tap in Live Screen.") }
             case .speech:
+                Section {
+                    HStack {
+                        Image(.mark).resizable().scaledToFit().frame(width: 24, height: 24)
+                        Text("Jarvis").font(.headline).foregroundStyle(.white)
+                        Spacer()
+                        Image(systemName: "ear")
+                    }
+                    .foregroundStyle(.coral).padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(.black, in: Capsule()).frame(maxWidth: 240)
+                    .padding(.vertical, 14).frame(maxWidth: .infinity)
+                    .background(SettingsWallpaper()).accessibilityHidden(true)
+                    Text("Tap the waveform in Jarvis and choose Start Listening. Switch apps and say “Hey Jarvis”. Hold the Dynamic Island for controls.")
+                    Link(destination: URL(string: UIApplication.openSettingsURLString)!) {
+                        Label("Live Activities in Settings", systemImage: "gear")
+                    }
+                } header: { Text("Dynamic Island") }
+                footer: { Text("Add Start Hands-Free to Control Center to start again without opening Jarvis.") }
                 Section {
                     Picker("Spoken Language", selection: Binding(get: { phone.requestLanguage }, set: { choice in
                         phone.automatic = choice == .auto

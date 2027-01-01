@@ -6,11 +6,11 @@ import WidgetKit
 @main struct JarvisWidgets: WidgetBundle {
     var body: some Widget {
         TalkControl()
+        HandsFreeControl()
         TalkLiveActivity()
     }
 }
 
-/// For Control Center, the Lock Screen and the Action button.
 struct TalkControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "talk") {
@@ -21,60 +21,89 @@ struct TalkControl: ControlWidget {
     }
 }
 
-/// What the phone listens to, waits for or says, with the one button that makes sense then.
+struct HandsFreeControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "jarvis.handsFree") {
+            ControlWidgetButton(action: HandsFreeIntent()) { Label("Hands-Free", systemImage: "waveform.circle.fill") }.tint(.coral)
+        }
+        .displayName("Start Hands-Free")
+        .description("Keep listening for “Hey Jarvis” while you use other apps.")
+    }
+}
+
 struct TalkLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TalkActivity.self) { context in
-            HStack(spacing: 14) {
-                Mark().frame(width: 36, height: 36)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(context.shown).font(.headline)
-                    if context.state.step == .listening { Text("Pause when you’re done").font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
-                }
-                Spacer(minLength: 8)
-                if !context.isStale { StepButton(step: context.state.step) }
+            HStack(spacing: 12) {
+                Mark().frame(width: 34, height: 34)
+                Status(context: context)
+                if !context.isStale { Actions(state: context.state) }
             }
             .padding(14)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { Mark().frame(width: 36, height: 36).padding([.leading, .top], 6) }   // level with the text, which starts below the camera
-                DynamicIslandExpandedRegion(.center) { Text(context.shown).font(.headline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading) }
-                DynamicIslandExpandedRegion(.trailing) { if !context.isStale { StepButton(step: context.state.step).fixedSize().padding(.top, 6) } }
-            } compactLeading: { Mark().padding(2) } compactTrailing: { StepSymbol(step: context.state.step) } minimal: { StepSymbol(step: context.state.step) }
+                DynamicIslandExpandedRegion(.leading) { Mark().frame(width: 32, height: 32).padding(.leading, 6) }
+                DynamicIslandExpandedRegion(.center) { Status(context: context) }
+                DynamicIslandExpandedRegion(.bottom) {
+                    if !context.isStale { Actions(state: context.state).padding(.top, 5) }
+                }
+            } compactLeading: { Mark().padding(2) } compactTrailing: { Symbol(context: context) } minimal: { Symbol(context: context) }
                 .keylineTint(.coral)
         }
     }
 }
 
-private extension ActivityViewContext<TalkActivity> {
-    /// Out of date means that iOS closed the app before the reply came.
-    var shown: LocalizedStringKey { isStale ? "Open the app to see the reply" : "\(state.status)" }
+private struct Status: View {
+    let context: ActivityViewContext<TalkActivity>
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Jarvis").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if context.isStale { Text("Open Jarvis to reconnect") }
+            else { Text(verbatim: context.state.status) }
+        }
+        .font(.headline).lineLimit(2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 private struct Mark: View {
     var body: some View { Image(.mark).resizable().scaledToFit().foregroundStyle(.coral).accessibilityHidden(true) }
 }
 
-private struct StepSymbol: View {
-    var step: TalkActivity.ContentState.Step
-
-    var body: some View {
-        switch step {
-        case .listening: Image(systemName: "waveform").foregroundStyle(.coral).accessibilityLabel("Listening")
-        case .working: Image(systemName: "ellipsis").foregroundStyle(.coral).accessibilityLabel("Working")
-        case .asking: Image(systemName: "questionmark").foregroundStyle(.coral).accessibilityLabel("Has a question for you")
+private struct Symbol: View {
+    var context: ActivityViewContext<TalkActivity>
+    private var icon: String {
+        if context.isStale { return "exclamationmark.circle" }
+        switch context.state.step {
+        case .standby: return "ear"
+        case .conversation, .listening: return "waveform"
+        case .working: return "ellipsis"
+        case .speaking: return "speaker.wave.2.fill"
+        case .asking: return "questionmark.bubble.fill"
+        case .approval: return "lock.fill"
         }
+    }
+    var body: some View {
+        Image(systemName: icon).foregroundStyle(.coral)
+            .accessibilityLabel(context.isStale ? String(localized: "Open Jarvis to reconnect") : context.state.status)
     }
 }
 
-private struct StepButton: View {
-    var step: TalkActivity.ContentState.Step
-
+private struct Actions: View {
+    let state: TalkActivity.ContentState
     var body: some View {
-        switch step {
-        case .listening: Button("Done", intent: TalkIntent()).tint(.coral)
-        case .working: Button("Stop", intent: StopIntent()).tint(.coral)
-        case .asking: Button("Answer", systemImage: "mic.fill", intent: TalkIntent()).tint(.coral)
+        HStack(spacing: 8) {
+            switch state.step {
+            case .standby: Button("Talk", systemImage: "mic.fill", intent: TalkIntent()).tint(.coral)
+            case .conversation, .listening: Button("Done", intent: TalkIntent()).tint(.coral)
+            case .working, .speaking: Button("Stop", intent: StopIntent()).tint(.coral)
+            case .asking: Button("Answer", systemImage: "mic.fill", intent: TalkIntent()).tint(.coral)
+            case .approval: Link("Open", destination: URL(string: "jarvis://talk")!)
+            }
+            if state.handsFree == true {
+                Button("End", intent: EndHandsFreeIntent()).accessibilityLabel("Turn Off Hands-Free")
+            }
         }
+        .buttonStyle(.bordered).lineLimit(1).minimumScaleFactor(0.8)
     }
 }

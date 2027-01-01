@@ -25,6 +25,16 @@ On the Mac, open **Aurafall › Settings › Phone**, switch it on and click **S
 
 A page can also open the app with `jarvis://pair?host=<mac>.<tailnet>.ts.net&code=<code>` (or `aurafall://`). The app then asks before it connects.
 
+## Use Jarvis in other apps
+
+1. Allow Live Activities for Jarvis in iPhone Settings. Keep the paired Mac awake with Aurafall open.
+2. Tap the waveform in Jarvis, choose **Start Listening**, and grant microphone and speech recognition access. Go Home or switch apps. The microphone stays on, including while locked. Anyone nearby can say “Hey Jarvis” to begin a conversation.
+3. Say “Hey Jarvis” followed by a request. Touch and hold the Dynamic Island to use **Talk** in standby. **Done** sends what you’re saying or returns to standby if you’re silent in a conversation. Open Jarvis for approvals.
+4. “Bye Jarvis” or two quiet minutes returns to standby. **End** turns off hands-free. The same controls appear on the Lock Screen.
+5. For the next session, add **Start Hands-Free** from Jarvis to Control Center. Starting requires device authentication. The separate **Talk** control is for one request.
+
+iOS controls visibility and limits each Live Activity to eight hours. Dismissing the activity, force-quitting Jarvis or a call taking over the microphone can end hands-free. Start a new session when needed.
+
 ## Good to know
 
 - **Without opening the app:** add the **Talk** control to Control Center or the Lock Screen, or choose it under **Settings › Action Button › Controls**. Two soft notes mean that it listens. A yes only counts in the open app, because anybody can use Talk on a locked iPhone. A no works everywhere.

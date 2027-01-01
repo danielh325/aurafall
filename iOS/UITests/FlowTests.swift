@@ -19,6 +19,27 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.buttons["Talk"].exists)
     }
 
+    @MainActor func testHandsFreeRequestFromHomeScreen() async throws {
+        let app = try await open(["JARVIS_WORDS": "hey jarvis open chrome"])
+        let voice = try Data(contentsOf: Self.microphone)
+        try Data().write(to: Self.microphone)
+        app.buttons["Hands-Free"].tap()
+        app.alerts.buttons["Start Listening"].tap()
+        allow("microphone")
+        allow("speech recognition")
+        XCTAssert(app.buttons["Turn Off Hands-Free"].waitForExistence(timeout: 8))
+        XCUIDevice.shared.press(.home)
+        try voice.write(to: Self.microphone)
+        try await Task.sleep(for: .seconds(10))
+        try Data().write(to: Self.microphone)
+        shoot("island")
+        XCTAssertNotEqual(app.state, .runningForeground)
+        app.activate()
+        XCTAssert(app.staticTexts["Chrome is open."].waitForExistence(timeout: 8))
+        app.buttons["Turn Off Hands-Free"].tap()
+        XCTAssert(app.buttons["Hands-Free"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testTyping() async throws {
         let app = try await open()
         app.buttons["Type"].tap()

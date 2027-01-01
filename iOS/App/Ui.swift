@@ -67,10 +67,16 @@ nonisolated struct Ui: Equatable {
 
     /// Nil if there is nothing to follow.
     var activity: TalkActivity.ContentState? {
-        if handsFree && !isBusy { return .init(step: .listening, status: publicStatus) }
-        guard isBusy else { return nil }
-        let asks = (state?.confirm).map { $0.secondsLeft == nil } ?? (state?.question != nil)
-        return .init(step: isListening ? .listening : asks && !isSending ? .asking : .working, status: publicStatus)
+        guard isBusy || handsFree else { return nil }
+        let step: TalkActivity.ContentState.Step
+        if isListening { step = .listening }
+        else if isSending || isRetrying { step = .working }
+        else if let confirm = state?.confirm { step = confirm.secondsLeft == nil ? .approval : .working }
+        else if state?.question != nil { step = .asking }
+        else if isSpeaking { step = .speaking }
+        else if isWaiting || state?.isWorking == true { step = .working }
+        else { step = inConversation ? .conversation : .standby }
+        return .init(step: step, status: step == .approval ? String(localized: "Open Jarvis to review") : publicStatus, handsFree: handsFree ? true : nil)
     }
 }
 
