@@ -19,6 +19,7 @@ nonisolated struct Ui: Equatable {
     var isConnected = false
     var state: MacState?
     var handsFree = false
+    var pausedForCall = false
     var inConversation = false
     var isListening = false
     var isHearing = false   // the microphone is really on
@@ -49,6 +50,7 @@ nonisolated struct Ui: Equatable {
 
     private func describe(_ label: String?) -> (text: String, symbol: String?) {
         if isListening { return (String(localized: "Listening"), "waveform") }
+        if pausedForCall && !isBusy { return (String(localized: "Hands-free paused"), "mic.slash") }
         if isRetrying { return (isMacReady ? String(localized: "No connection. Trying again") : String(localized: "Your Mac isn’t ready yet. Trying again"), nil) }
         if isSending { return (String(localized: "Sending"), nil) }
         if let confirm = state?.confirm {
@@ -67,10 +69,23 @@ nonisolated struct Ui: Equatable {
 
     /// Nil if there is nothing to follow.
     var activity: TalkActivity.ContentState? {
-        if handsFree && !isBusy { return .init(step: .listening, status: publicStatus) }
-        guard isBusy else { return nil }
-        let asks = (state?.confirm).map { $0.secondsLeft == nil } ?? (state?.question != nil)
-        return .init(step: isListening ? .listening : asks && !isSending ? .asking : .working, status: publicStatus)
+        guard isBusy || handsFree || pausedForCall else { return nil }
+        let step: TalkActivity.ContentState.Step
+        if isListening { step = .listening }
+        else if pausedForCall && !isBusy { step = .paused }
+        else if isRetrying || (!isConnected && !isSpeaking && !isSending) { step = .reconnecting }
+        else if isSending { step = .working }
+        else if let confirm = state?.confirm { step = confirm.secondsLeft == nil ? .asking : .working }
+        else if state?.question != nil { step = .asking }
+        else if isSpeaking { step = .speaking }
+        else if isWaiting || state?.isWorking == true { step = .working }
+        else { step = inConversation ? .conversation : .standby }
+        let text: String = switch step {
+        case .reconnecting: String(localized: "Reconnecting to Mac")
+        case .speaking: String(localized: "Speaking")
+        default: publicStatus
+        }
+        return .init(step: step, status: text, canEndHandsFree: handsFree || pausedForCall)
     }
 }
 

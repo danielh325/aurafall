@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=build/store/native
 mkdir -p "$work"/{App,Tests,Shared}
-cp iOS/App/{Audio,Captions,Narrator,Protocol,Mac,Direct,Vault,Ui,Training,Controls,Diary,Ear}.swift iOS/App/*.xcstrings Sources/Aurafall/{TalkOver,EchoCanceller,SpeechDetector}.swift "$work/App/"
+cp iOS/App/{Audio,Continuity,PersonalWake,Captions,Narrator,Protocol,Mac,Direct,Vault,Ui,Training,Controls,Diary,Ear}.swift iOS/App/*.xcstrings Sources/Aurafall/{TalkOver,EchoCanceller,SpeechDetector}.swift "$work/App/"
 ln -sfn ../../Assets build/store/Assets
 cp iOS/Tests/*.swift "$work/Tests/"
 cp iOS/Shared/*.xcstrings "$work/Shared/"

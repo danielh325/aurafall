@@ -34,6 +34,7 @@ struct HelpScreen: View {
                 }
                 Section("Privacy Policy") {
                     Text(Root.disclosure)
+                    Text("If you enable Check Uncertain Greetings on Mac, up to two seconds of nearby audio may go to your paired Mac to check the wake phrase. Practice recordings stay on this iPhone.")
                     Text("The camera scans codes locally. Talk can record from the Lock Screen. Hands-free listens locally for “Hi Jarvis” and sends speech during a conversation. Replies and screen previews come from your Mac. The pairing key stays in Keychain until removal. Remove this phone on the Mac too if offline. Mac history and provider records are separate. Manage them on the Mac and with those services. Close private windows first. Reopen Jarvis if a long reply pauses in the background.")
                 }
                 Section("About") {

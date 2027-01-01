@@ -6,6 +6,8 @@ import SwiftUI
 
     init() {
         TalkIntent.talk = { await Phone.shared.pressOutside() }
+        FinishTalkIntent.finish = { Phone.shared.finishFromIsland() }
+        EndHandsFreeIntent.endListening = { Phone.shared.micOffFromIsland() }
         StopIntent.stop = { await Phone.shared.stopOutside() }
     }
 
@@ -39,6 +41,11 @@ struct Root: View {
         }
         .animation(.smooth, value: phone.ui.macName == nil)
         .sensoryFeedback(.success, trigger: phone.ui.macName) { old, new in old == nil && new != nil }
+        .onChange(of: phone.sharedPair, initial: true) { _, shared in
+            guard let shared else { return }
+            phone.sharedPair = nil
+            link = shared
+        }
         .onOpenURL { url in
             link = PairingLink(in: url.absoluteString)
             if link == nil { problem = String(localized: "This isn’t a code from Aurafall.") }
