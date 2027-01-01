@@ -28,6 +28,7 @@ struct TalkScreen: View {
                 .toolbar { toolbar }
         }
         .fullScreenCover(isPresented: $isWatching) { WatchScreen().navigationTransition(.zoom(sourceID: "screen", in: screen)) }
+        .fullScreenCover(isPresented: Binding(get: { phone.practicingWake }, set: { if !$0 { phone.endWakePractice() } })) { WakePractice() }
         .sheet(isPresented: $showsHelp) { HelpScreen() }
         .sheet(isPresented: $showsControls) { if let controls = phone.controls { ControlsScreen(controls: controls) } }
         .fullScreenCover(item: Binding(get: { phone.training }, set: { if $0 == nil { phone.endTraining() } })) { VoiceScreen(training: $0) }
@@ -36,7 +37,7 @@ struct TalkScreen: View {
             Button("Cancel", role: .cancel) {}
             Button("Start Listening") { phone.startHandsFree() }
         } message: {
-            Text("The microphone stays on in other apps and while locked. Anyone can say “Hey Jarvis” to send speech to your Mac. “Bye Jarvis” returns to standby. Hold the Dynamic Island and tap End to turn off the mic. You can restart from Control Center.")
+            Text("The microphone stays on in other apps and while locked. Anyone can say “Hey Jarvis” to send speech to your Mac. “Bye Jarvis” returns to standby. Hold the Dynamic Island and tap Mic Off to turn off the mic. Listening resumes after calls if iOS allows.")
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: ui.isHearing) { $1 }   // now the first word isn't lost
         .sensoryFeedback(.warning, trigger: ui.state?.confirm?.id) { $1 != nil }
@@ -56,10 +57,10 @@ struct TalkScreen: View {
             }
         }
         ToolbarItem(placement: .topBarLeading) {
-            Button(phone.ui.handsFree ? "Turn Off Hands-Free" : "Hands-Free", systemImage: phone.ui.handsFree ? "waveform.circle.fill" : "waveform") {
-                if phone.ui.handsFree { phone.endHandsFree() } else { phone.asksToListen = true }
+            Button(phone.pausedForCall ? "Cancel Automatic Resume" : phone.ui.handsFree ? "Turn Off Hands-Free" : "Hands-Free", systemImage: phone.pausedForCall ? "mic.slash.fill" : phone.ui.handsFree ? "waveform.circle.fill" : "waveform") {
+                if phone.ui.handsFree || phone.pausedForCall { phone.endHandsFree() } else { phone.asksToListen = true }
             }
-            .disabled(!phone.ui.handsFree && phone.ui.isBusy)
+            .disabled(!phone.pausedForCall && !phone.ui.handsFree && phone.ui.isBusy)
         }
         ToolbarItem(placement: .topBarTrailing) { FaceUnlockButton() }
         ToolbarItem(placement: .topBarTrailing) {
@@ -76,6 +77,7 @@ struct TalkScreen: View {
                 }
                 .pickerStyle(.menu)
                 Button("Enable Completion Alerts", systemImage: "bell") { phone.enableNotifications() }
+                Button("Teach This iPhone “Hey Jarvis”", systemImage: "waveform.badge.mic") { phone.beginWakePractice() }.disabled(!phone.canTrain || phone.ui.isBusy)
                 Button("Teach Your Mac Your Voice", systemImage: "person.wave.2") { phone.train() }.disabled(!phone.canTrain)
                 Button("App Language", systemImage: "globe") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
                 Menu("Live Screen", systemImage: "macbook") {

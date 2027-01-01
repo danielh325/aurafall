@@ -75,6 +75,8 @@ private struct Symbol: View {
     private var icon: String {
         if context.isStale { return "exclamationmark.circle" }
         switch context.state.step {
+        case .paused: return "mic.slash"
+        case .reconnecting: return "arrow.triangle.2.circlepath"
         case .standby: return "ear"
         case .conversation, .listening: return "waveform"
         case .working: return "ellipsis"
@@ -95,13 +97,18 @@ private struct Actions: View {
         HStack(spacing: 8) {
             switch state.step {
             case .standby: Button("Talk", systemImage: "mic.fill", intent: TalkIntent()).tint(.coral)
-            case .conversation, .listening: Button("Done", intent: TalkIntent()).tint(.coral)
-            case .working, .speaking: Button("Stop", intent: StopIntent()).tint(.coral)
+            case .conversation, .listening: Button("Done", intent: FinishTalkIntent()).tint(.coral)
+            case .paused: Button("Cancel Automatic Resume", systemImage: "mic.slash.fill", intent: EndHandsFreeIntent()).labelStyle(.iconOnly)
+            case .speaking: Button("Talk", intent: TalkIntent()).tint(.coral)
+            case .working, .reconnecting: Button("Stop", intent: StopIntent()).tint(.coral)
             case .asking: Button("Answer", systemImage: "mic.fill", intent: TalkIntent()).tint(.coral)
             case .approval: Link("Open", destination: URL(string: "jarvis://talk")!)
             }
-            if state.handsFree == true {
-                Button("End", intent: EndHandsFreeIntent()).accessibilityLabel("Turn Off Hands-Free")
+            if [.asking, .speaking, .listening, .approval].contains(state.step) {
+                Button("Stop Jarvis", systemImage: "stop.fill", intent: StopIntent()).labelStyle(.iconOnly).tint(.coral)
+            }
+            if state.canEndHandsFree && state.step != .paused {
+                Button("Mic Off", intent: EndHandsFreeIntent()).accessibilityLabel("Turn Off Hands-Free")
             }
         }
         .buttonStyle(.bordered).lineLimit(1).minimumScaleFactor(0.8)

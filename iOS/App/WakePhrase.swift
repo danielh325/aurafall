@@ -3,7 +3,7 @@ import Speech
 /// This iPhone can't recognize English by itself, or not right now.
 nonisolated struct NoRecognition: Error {}
 
-/// Only local recognition is allowed. Standby audio never goes to either server.
+/// Only local recognition is allowed. Optional Mac verification runs separately, after recognition.
 final class WakePhrase {
     private let recognizer: SFSpeechRecognizer
     private let request = SFSpeechAudioBufferRecognitionRequest()
@@ -14,11 +14,12 @@ final class WakePhrase {
     /// Called while it seems to be the name, each time there are new words. The person may still be talking then.
     var onName: () -> Void = {}
     private var done = false
+    private let completion = AsyncStream<Void>.makeStream()
 
-    static var authorized: Bool { SFSpeechRecognizer.authorizationStatus() == .authorized }
+    static var isAuthorized: Bool { SFSpeechRecognizer.authorizationStatus() == .authorized }
 
     static func authorize() async -> Bool {
-        if authorized { return true }
+        if isAuthorized { return true }
         return await withCheckedContinuation { continuation in
             // iOS answers on a thread of its own, where a closure of the main actor would crash.
             SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status == .authorized) }
@@ -50,6 +51,7 @@ final class WakePhrase {
                 if [Greeting.hello, .continuation].contains(Greeting(words)) { self.onName() }
                 self.failed = unavailable
                 self.done = final || error != nil
+                if self.done { self.completion.continuation.finish() }
             }
         }
     }
@@ -66,8 +68,14 @@ final class WakePhrase {
 
     func finish() async {
         request.endAudio()
-        for _ in 0..<12 where !done && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(25)) }
+        guard !done, !Task.isCancelled else { return }
+        let deadline = Task { [completion] in
+            try? await Task.sleep(for: .milliseconds(300))
+            completion.continuation.finish()
+        }
+        defer { deadline.cancel() }
+        for await _ in completion.stream {}
     }
 
-    func cancel() { task?.cancel() }
+    func cancel() { onName = {}; completion.continuation.finish(); task?.cancel() }
 }

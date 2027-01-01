@@ -59,7 +59,7 @@ struct ProtocolTests {
     @Test func handsFreeStaysOnTheIslandAcrossTurns() throws {
         var ui = Ui(isConnected: true, handsFree: true)
         #expect(ui.activity?.step == .standby)
-        #expect(ui.activity?.handsFree == true)
+        #expect(ui.activity?.canEndHandsFree == true)
         ui.inConversation = true
         #expect(ui.activity?.step == .conversation)
         ui.isSending = true

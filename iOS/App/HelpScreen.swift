@@ -13,7 +13,7 @@ struct HelpScreen: View {
                 }
                 Section("Dynamic Island") {
                     Text("Tap the waveform in Jarvis and choose Start Listening. Switch apps and say “Hey Jarvis”. Hold the Dynamic Island for controls.")
-                    Text("Say “Bye Jarvis” for standby. Tap End to turn off the microphone. Calls or the eight-hour system limit can end a session.")
+                    Text("Say “Bye Jarvis” for standby. Tap Mic Off to turn off the microphone. Calls or the eight-hour system limit can end a session.")
                     Text("Add Start Hands-Free to Control Center to start again without opening Jarvis.")
                 }
                 Section("Without Opening the App") {
@@ -39,6 +39,7 @@ struct HelpScreen: View {
                 }
                 Section("Privacy Policy") {
                     Text(Root.disclosure)
+                    Text("If you enable Check Uncertain Greetings on Mac, up to two seconds of nearby audio may go to your paired Mac to check the wake phrase. Practice recordings stay on this iPhone.")
                     Text("The camera scans codes locally. Talk can record from the Lock Screen. Hands-free listens locally for “Hi Jarvis” and sends speech during a conversation. Replies and screen previews come from your Mac. The pairing key stays in Keychain until removal. Remove this phone on the Mac too if offline. Mac history and provider records are separate. Manage them on the Mac and with those services. Close private windows first. Reopen Jarvis if a long reply pauses in the background.")
                 }
                 Section("About") {

@@ -7,6 +7,7 @@ final class Island {
     private var monitor: Task<Void, Never>?
     private var previous: TalkActivity.ContentState?
     private var stale = false
+    private var updatedAt = uptime()
     var onDismiss: () -> Void = {}
     private let (contents, coming) = AsyncStream<(String, ActivityContent<TalkActivity.ContentState>)>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
@@ -28,6 +29,7 @@ final class Island {
         }
         guard isAllowed, let current = try? Activity.request(attributes: TalkActivity(), content: Self.content(state)) else { return false }
         activity = current
+        updatedAt = uptime()
         previous = state
         stale = false
         monitor?.cancel()
@@ -54,6 +56,7 @@ final class Island {
             return
         }
         guard state != previous || stale != isLast else { return }
+        updatedAt = uptime()
         previous = state
         stale = isLast
         coming.yield((id, Self.content(state, isLast: isLast)))
@@ -65,8 +68,14 @@ final class Island {
         }
     }
 
-    /// An active microphone can stay in standby much longer than the timeout for a single reply.
+    /// Refresh only from real microphone progress so a suspended app eventually appears stale.
+    func refreshIfNeeded(_ state: TalkActivity.ContentState?) {
+        guard let state, uptime() - updatedAt >= Phone.patience / 2 else { return }
+        previous = nil
+        show(state)
+    }
+
     private static func content(_ state: TalkActivity.ContentState, isLast: Bool = false) -> ActivityContent<TalkActivity.ContentState> {
-        .init(state: state, staleDate: isLast ? .now : state.handsFree == true ? nil : .now + Phone.patience)
+        .init(state: state, staleDate: isLast ? .now : .now + Phone.patience)
     }
 }
