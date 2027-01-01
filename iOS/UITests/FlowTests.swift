@@ -1,4 +1,6 @@
+import LocalAuthentication
 import XCTest
+import notify
 
 /// Clicks through the app against the pretend Mac in Android/Jarvis/mock_mac.py, which has to be running. The test report keeps a picture of every screen.
 final class FlowTests: XCTestCase {
@@ -227,6 +229,38 @@ final class FlowTests: XCTestCase {
         shoot("voice-over")
         app.buttons["Done"].tap()
         XCTAssert(app.buttons["Talk"].waitForExistence(timeout: 5))
+    }
+
+    /// The real question of iOS, on a simulated iPhone with a Home button. The others only have a face.
+    @MainActor func testOnlyTheRightFingerCounts() async throws {
+        let context = LAContext()
+        var token: Int32 = 0
+        notify_register_check("com.apple.BiometricKit.enrollmentChanged", &token)
+        notify_set_state(token, 1)
+        notify_post("com.apple.BiometricKit.enrollmentChanged")
+        try await Task.sleep(for: .seconds(1))
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+        guard context.biometryType == .touchID else { throw XCTSkip("Needs an iPhone with Touch ID, such as the SE") }
+
+        try await mock("voice", "ready")
+        let app = try await open(), sentence = app.staticTexts["Good morning."]
+        app.buttons["More"].tap()
+        app.buttons["Teach Your Mac Your Voice"].tap()
+        let begin = app.buttons.matching(NSPredicate(format: "label IN {'Begin', 'Train Again'} AND isEnabled == true")).firstMatch
+        XCTAssert(begin.waitForExistence(timeout: 10))
+        for _ in 1...3 where begin.exists {   // iOS gives up if its window takes over 5 s to open, as on a busy Mac
+            begin.tap()
+            try await Task.sleep(for: .seconds(7))
+        }
+        XCTAssertFalse(begin.exists, "Touch ID isn't asking, so no finger would be tested")
+        shoot("touch-id")
+        notify_post("com.apple.BiometricKit_Sim.fingerTouch.nomatch")
+        XCTAssertFalse(sentence.waitForExistence(timeout: 4))
+        XCTAssertFalse(begin.exists, "A wrong finger may try again")
+        shoot("touch-id-wrong")
+        notify_post("com.apple.BiometricKit_Sim.fingerTouch.match")
+        XCTAssert(sentence.waitForExistence(timeout: 10))
+        shoot("touch-id-right")
     }
 
     @MainActor func testTheMacsSettings() async throws {
