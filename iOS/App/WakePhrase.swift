@@ -16,6 +16,8 @@ final class WakePhrase {
     private var done = false
     private let completion = AsyncStream<Void>.makeStream()
 
+    static var isAuthorized: Bool { SFSpeechRecognizer.authorizationStatus() == .authorized }
+
     static func authorize() async -> Bool {
         await withCheckedContinuation { continuation in
             // iOS answers on a thread of its own, where a closure of the main actor would crash.

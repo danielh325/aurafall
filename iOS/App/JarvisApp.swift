@@ -6,6 +6,8 @@ import SwiftUI
 
     init() {
         TalkIntent.talk = { await Phone.shared.pressOutside() }
+        FinishTalkIntent.finish = { Phone.shared.finishFromIsland() }
+        EndHandsFreeIntent.endListening = { Phone.shared.micOffFromIsland() }
         StopIntent.stop = { await Phone.shared.stopOutside() }
     }
 

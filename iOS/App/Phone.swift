@@ -30,7 +30,8 @@ import UIKit
     var sharedPair: PairingLink?
     private(set) var personalWake = PersonalWake.load()
     private(set) var practicingWake = false
-    private(set) var pausedForCall = false
+    private var recovery = MicRecovery.idle
+    var pausedForCall: Bool { ui.pausedForCall }
     var checkGreetings = false {
         didSet { if !checkGreetings { checkingName?.cancel(); checkingName = nil } }
     }
@@ -49,7 +50,13 @@ import UIKit
     /// Whether the app is open.
     var isInFront = false {
         didSet {
-            if isInFront && !oldValue { readVault(); checkConnection(); deliverAlerts() }
+            if isInFront && !oldValue {
+                readVault()
+                let expired = backgroundExpired
+                backgroundExpired = false
+                checkConnection(returned: expired)
+                deliverAlerts()
+            }
             if !isInFront && oldValue {
                 Task {
                     await planRefresh()
@@ -77,7 +84,8 @@ import UIKit
     private var lines = 0 { didSet { ui.isSpeaking = lines > 0 } }
     private var patienceTimer: Task<Void, any Error>?
     private var lease = UIBackgroundTaskIdentifier.invalid
-    private var lastSign: TimeInterval = 0
+    private var backgroundExpired = false
+    private var link = EventLink()
     private var lastReply: Line?
     /// The last request was spoken, so the reply is too, wherever the phone is.
     private var isAloud = false
@@ -88,15 +96,24 @@ import UIKit
 
     private init() {
         readVault()
-        sound.onResume = { [weak self] in
-            guard let self, self.pausedForCall else { return }
-            self.pausedForCall = false
-            guard self.mac != nil, !self.ui.isBusy else { return }
-            self.diary.note(.resumed)
-            self.startHandsFree()
+        sound.onResume = { [weak self] allowed in
+            guard let self, self.recovery == .interrupted else { return }
+            self.recovery.ended(allowed: allowed)
+            if !allowed {
+                self.ui.pausedForCall = false
+                self.ui.notice = Notice(text: String(localized: "Listening stopped. Tap the waveform to restart."))
+            } else { self.tryResuming() }
         }
         sound.onLoss = { [weak self] in self?.loseSound(toOther: $0) }
-        Task { for await _ in NWPathMonitor() { hurry() } }
+        Task {
+            var previous: NWPath?
+            for await path in NWPathMonitor() {
+                defer { previous = path }
+                guard path.status == .satisfied else { continue }
+                if previous != nil && previous != path { checkConnection(returned: true) }
+                hurry()
+            }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.activeSince = uptime(); self?.deliverAlerts() } }
     }
 
@@ -114,11 +131,14 @@ import UIKit
 
     /// iOS stops an app that isn't open, unless it has a reason to go on.
     private func followUi() {
-        keepRunning(ui.isBusy)
-        island.show(isAloud || ui.handsFree ? ui.activity : nil)
+        tryResuming()
+        let expired = backgroundExpired && !ui.handsFree
+        keepRunning(ui.isBusy && !backgroundExpired)
+        island.show(isAloud || ui.handsFree || ui.pausedForCall ? ui.activity : nil, isLast: expired && !ui.pausedForCall)
         if isInFront || ui.isBusy || ui.handsFree { connect() } else if following != nil {
             following?.cancel()
             following = nil
+            link.reset()
             ui.isConnected = false
         }
     }
@@ -134,11 +154,10 @@ import UIKit
     /// That's only for about half a minute. From then on the Lock Screen says that the reply takes opening the app.
     private func fallAsleep() {
         hasSlept = true
-        if isAloud, let activity = ui.activity { island.show(activity, isLast: true) }
-        Task {
-            try? await Task.sleep(for: .seconds(1))   // so that iOS gets to see it
-            keepRunning(false)
-        }
+        backgroundExpired = true
+        if isAloud && !ui.handsFree && !pausedForCall, let activity = ui.activity { island.show(activity, isLast: true) }
+        // Expiration belongs to this lease. Never end a newer request's lease.
+        keepRunning(false)
     }
 
     // MARK: Pairing
@@ -210,6 +229,7 @@ import UIKit
         mac?.hangUp()
         for task in [following, talking, outgoing, speaking] { task?.cancel() }
         following = nil
+        link.reset()
         patienceTimer?.cancel()
         narrator = Narrator()
         lastReply = nil
@@ -241,39 +261,53 @@ import UIKit
         }
     }
 
-    /// While the phone sleeps, connections die unnoticed.
-    private func checkConnection() {
-        guard uptime() - lastSign > Mac.silence else { return }
-        mac?.hangUp()
+    /// Restart the event reader only. Closing every socket here used to
+    /// interrupt uploads, speech playback and screen viewing too.
+    private func checkConnection(returned: Bool = false) {
+        if !ui.isConnected { hurry() }
+        guard following != nil, link.needsRefresh(at: uptime(), silence: Mac.silence, returned: returned) else { return }
+        following?.cancel()
+        following = nil
+        link.reset()
+        ui.isConnected = false
+        connect()
         hurry()
     }
 
     private func connect() {
         guard following == nil, let mac else { return }
-        following = Task { await follow(mac) }
+        let generation = link.generation
+        following = Task { await follow(mac, generation: generation) }
     }
 
-    private func follow(_ mac: Mac) async {
+    private func follow(_ mac: Mac, generation: UInt64) async {
         let pause = pauser()
-        var wait = 0.25
-        while !Task.isCancelled {
+        func current() -> Bool {
+            !Task.isCancelled && self.mac === mac && link.generation == generation
+        }
+        while current() {
+            link.beganAttempt(at: uptime())
             var isClosed = false
             do {
-                try await mac.events { [self] in lastSign = uptime() } show: { [self] in
-                    wait = 0.25
+                try await mac.events { [self] in
+                    guard current() else { return }
+                    link.received(at: uptime())
+                } show: { [self] in
+                    guard current() else { return }
                     show($0)
                 }
             } catch let no as Refused {
+                guard current() else { return }
                 if no.status == 401 { return forgetRemoved() }
                 ui.notice = Notice(text: no.message)
             } catch { isClosed = error is NotReady }
-            if Task.isCancelled { return }
+            guard current() else { return }
             update {
                 $0.isConnected = false
                 $0.isMacReady = !isClosed
             }
-            await pause(wait)
-            wait = min(wait * 2, 30)
+            let active = ui.isBusy || ui.inConversation
+            await pause(link.retry(active: active))
         }
     }
 
@@ -355,7 +389,7 @@ import UIKit
         guard !practicingWake else { return }
         checkingName?.cancel()
         checkingName = nil
-        pausedForCall = false
+        if pausedForCall { endHandsFree() }
         if ui.isListening { return sound.isFinished = true }
         if isConversing {
             if sound.isMidSentence { sound.isFinished = true } else { awaitName() }
@@ -363,6 +397,8 @@ import UIKit
         }
         guard let mac, training == nil, uptime() - talkingEnded >= Self.samePress else { return }   // meant to end the recording that just ended
         guard mayRecord(else: press) else { return }
+        hasSlept = false
+        backgroundExpired = false
         hush()
         let isLookedAt = UIApplication.shared.applicationState == .active
         let confirm = ui.state?.confirm   // what a yes is about, even if the Mac has moved on by the end of it
@@ -404,12 +440,26 @@ import UIKit
         }
     }
 
+    func micOffFromIsland() {
+        guard ui.handsFree || pausedForCall else { return }
+        if ui.isListening { talking?.cancel() }
+        endHandsFree()
+    }
+
+    func finishFromIsland() {
+        guard ui.isListening || isConversing else { return }
+        press()
+    }
+
     /// The same from Control Center, the Lock Screen, the Action button or Siri. False if that takes the app to be open.
     func pressOutside() async -> Bool {
         let isOpen = UIApplication.shared.applicationState != .background
         guard isOpen || mac != nil && AVAudioApplication.shared.recordPermission == .granted && island.isAllowed else { return false }
+        // Answer from the Island means record an answer. In an idle conversation
+        // the ordinary Talk toggle would otherwise send the phone to standby.
+        if isConversing && ui.activity?.step == .asking && !sound.isMidSentence { awaitName() }
         press()
-        while ui.isListening && !ui.isHearing { try? await Task.sleep(for: .milliseconds(50)) }   // by then iOS knows why the app has to go on
+        while !Task.isCancelled && ui.isListening && !ui.isHearing { try? await Task.sleep(for: .milliseconds(50)) }   // by then iOS knows why the app has to go on
         return true
     }
 
@@ -547,6 +597,7 @@ import UIKit
     /// One thing at a time goes to the Mac, and the newest wins: whoever repeats themselves doesn't want it done twice.
     private func reach(_ work: @escaping () async throws -> Void) {
         outgoing?.cancel()
+        if !ui.isConnected { hurry() }
         ui.isSending = true
         outgoing = Task {
             do { try await work() } catch let no as Refused {
@@ -602,10 +653,11 @@ import UIKit
     private func hush() { speaking?.cancel() }
 
     private func loseSound(toOther: Bool) {
-        let resume = toOther && (ui.handsFree || pausedForCall)
-        if resume { diary.note(.blocked) }
-        endHandsFree()
-        pausedForCall = resume
+        if toOther {
+            recovery.interrupt(listening: ui.handsFree)
+            if recovery.pending { diary.note(.blocked) }
+        } else { recovery = .idle }
+        stopListening()
         training?.interrupt()
         if ui.isListening {
             talking?.cancel()
@@ -656,20 +708,40 @@ import UIKit
 }
 
 extension Phone {
-    func startHandsFree() {
+    private func tryResuming() {
+        guard mac != nil, !practicingWake, training == nil, listeningLoop == nil,
+              recovery.beginIfReady(busy: ui.isBusy) else { return }
+        startHandsFree(resuming: true)
+    }
+
+    func startHandsFree(resuming: Bool = false) {
         guard listeningLoop == nil, !practicingWake, training == nil, !ui.isBusy, let mac else { return }
-        pausedForCall = false
+        if !resuming { recovery = .idle }
         checkConnection()
         listeningLoop = Task {
-            guard await AVAudioApplication.requestRecordPermission(), await WakePhrase.authorize() else {
+            if resuming {
+                // Wait for the cancelled turn to release the previous microphone.
+                await talking?.value
+                guard !Task.isCancelled else { return }
+                guard AVAudioApplication.shared.recordPermission == .granted, WakePhrase.isAuthorized else {
+                    return unavailable()
+                }
+            } else if !(await AVAudioApplication.requestRecordPermission()) {
+                if !Task.isCancelled { unavailable() }
+                return
+            } else if !(await WakePhrase.authorize()) {
                 if !Task.isCancelled { unavailable() }
                 return
             }
             guard !Task.isCancelled, self.mac === mac else { return }
-            ui.handsFree = true
+            if resuming && ui.isBusy {
+                listeningLoop = nil
+                recovery = .ready
+                return
+            }
+            update { $0.handsFree = true; $0.pausedForCall = false; $0.inConversation = false }
             sound.caller = 0
-            tally = Tally()
-            diary.note(.on)
+            if !resuming { tally = Tally(); diary.note(.on) }
             if let activity = ui.activity { island.appear(activity) }
             while !Task.isCancelled {
                 if ui.isSpeaking && (sound.isInUse || !sound.isTalkedOver) || ui.isSending || ui.isListening {   // a new line waits for what was said over the last one
@@ -681,7 +753,10 @@ extension Phone {
                 let turn = Task { await handsFreeTurn(mac) }, began = uptime()
                 talking = turn
                 await turn.value
-                tally.seconds += uptime() - began
+                if !Task.isCancelled {
+                    tally.seconds += uptime() - began
+                    island.refreshIfNeeded(ui.activity)
+                }
             }
         }
     }
@@ -716,17 +791,21 @@ extension Phone {
     }
 
     func endHandsFree() {
+        recovery = .idle
+        stopListening()
+    }
+
+    private func stopListening() {
         checkingName?.cancel()
         checkingName = nil
-        pausedForCall = false
         listeningLoop?.cancel()
         listeningLoop = nil
-        guard ui.handsFree else { return }
-        diary.note(.off)
+        guard ui.handsFree else { ui.pausedForCall = recovery.pending; return }
+        if !recovery.pending { diary.note(.off) }
         if !ui.isListening { talking?.cancel() }
         sound.closeEar()
         level = 0
-        update { $0.handsFree = false; $0.inConversation = false }
+        update { $0.handsFree = false; $0.inConversation = false; $0.pausedForCall = recovery.pending }
     }
 
     private func handsFreeTurn(_ mac: Mac) async {
@@ -746,6 +825,10 @@ extension Phone {
             sound.isFinished = false
             sound.isHeld = false
             let samples = try await sound.record(withNotes: false, live: active ? live : nil, wake: wake) { volume in
+                if case .starting = recovery, !Task.isCancelled {
+                    recovery = .idle
+                    diary.note(.resumed)
+                }
                 if active { level = min(volume / 4000, 1) }
             }
             let began = uptime() - Double(samples?.count ?? 0) / Double(sampleRate)   // maybe while a reply was still being read
@@ -790,7 +873,12 @@ extension Phone {
             if greeting == .continuation { request.nameEnds = wake.end }
             send(request)
         } catch {
-            if !Task.isCancelled { unavailable(error is SoundBusy ? .busy : .deaf) }
+            guard !Task.isCancelled else { return }
+            if error is SoundBusy, let delay = recovery.retryDelay() {
+                try? await Task.sleep(for: delay)
+                return
+            }
+            unavailable(error is SoundBusy ? .busy : .deaf)
         }
     }
 

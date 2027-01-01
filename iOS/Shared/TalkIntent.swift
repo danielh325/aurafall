@@ -31,11 +31,36 @@ nonisolated struct StopIntent: LiveActivityIntent {
     }
 }
 
+/// A late tap on Done must never start a new recording.
+nonisolated struct FinishTalkIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Finish Talking"
+    static let isDiscoverable = false
+    @MainActor static var finish: () -> Void = {}
+
+    @MainActor func perform() async throws -> some IntentResult {
+        Self.finish()
+        return .result()
+    }
+}
+
+/// Only stop this phone's hands-free session. Never send /stop to the Mac.
+nonisolated struct EndHandsFreeIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Turn Off Hands-Free"
+    static let isDiscoverable = false
+    @MainActor static var endListening: () -> Void = {}
+
+    @MainActor func perform() async throws -> some IntentResult {
+        Self.endListening()
+        return .result()
+    }
+}
+
 /// What the Lock Screen and the Dynamic Island show while the phone listens, waits for the Mac or speaks. Anyone can see it, so nothing of what was said.
 nonisolated struct TalkActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        enum Step: Codable { case standby, conversation, listening, working, asking }
+        enum Step: Codable { case standby, conversation, listening, working, asking, paused, reconnecting, speaking }
         var step: Step
         var status: String
+        var canEndHandsFree = false
     }
 }

@@ -1,6 +1,10 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Listening stopped. Tap the waveform to restart.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "聆听已停止。轻点波形以重新启动。"}}}},
+    "Mic Off": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭麦克风"}}}},
+    "Reconnecting to Mac": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "正在重新连接 Mac"}}}},
+    "Hands-free paused": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "免提已暂停"}}}},
     "If you enable Check Uncertain Greetings on Mac, up to two seconds of nearby audio may go to your paired Mac to check the wake phrase. Practice recordings stay on this iPhone.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "如果启用“用 Mac 核实不确定的唤醒词”，最多两秒的周围音频可能会发送至已配对的 Mac，用于核实唤醒词。练习录音保留在此 iPhone 上。"}}}},
     "Use a link shared with Shortcuts to review a Mac connection in Jarvis.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "使用共享给快捷指令的链接在 Jarvis 中查看 Mac 连接。"}}}},
     "Review the connection in Jarvis.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "请在 Jarvis 中查看连接。"}}}},

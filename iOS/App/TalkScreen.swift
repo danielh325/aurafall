@@ -57,10 +57,10 @@ struct TalkScreen: View {
             }
         }
         ToolbarItem(placement: .topBarLeading) {
-            Button(phone.pausedForCall ? "Cancel Automatic Resume" : phone.ui.handsFree ? "Turn Off Hands-Free" : "Hands-Free", systemImage: phone.ui.handsFree ? "waveform.circle.fill" : "waveform") {
+            Button(phone.pausedForCall ? "Cancel Automatic Resume" : phone.ui.handsFree ? "Turn Off Hands-Free" : "Hands-Free", systemImage: phone.pausedForCall ? "mic.slash.fill" : phone.ui.handsFree ? "waveform.circle.fill" : "waveform") {
                 if phone.ui.handsFree || phone.pausedForCall { phone.endHandsFree() } else { asksToListen = true }
             }
-            .disabled(!phone.ui.handsFree && phone.ui.isBusy)
+            .disabled(!phone.pausedForCall && !phone.ui.handsFree && phone.ui.isBusy)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu("More", systemImage: "ellipsis") {
