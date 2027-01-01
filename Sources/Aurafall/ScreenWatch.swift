@@ -10,7 +10,7 @@ final class ScreenWatch: ObservableObject {
     struct Picture { let tag: String, jpeg: Data, taken: ContinuousClock.Instant }
 
     /// Seconds between two pictures, how long a phone waits for a change, and how soon somebody who stopped asking has left. (Tests wait less.)
-    var every = 0.35, patience = 10.0, leavesAfter = 4.0
+    var every = 0.35, activeEvery = 0.10, patience = 10.0, leavesAfter = 4.0
     /// Takes a picture. Tests replace it.
     var take: () async throws -> Data = {
         try await ScreenCapture.shared.capture(forPhone: true, quality: 0.5).jpeg
@@ -29,7 +29,7 @@ final class ScreenWatch: ObservableObject {
     // Check frequently during interaction, then back off on a still desktop.
     private var pace: Double {
         let active = ContinuousClock.now - max(lastChange, lastScroll) < .seconds(2)
-        return active || Session.shared.isWorking ? min(every, 0.10) : every
+        return active || Session.shared.isWorking ? min(every, activeEvery) : every
     }
     private var leaving: Task<Void, Never>?, awake: NSObjectProtocol?, sign: NSPanel?
 

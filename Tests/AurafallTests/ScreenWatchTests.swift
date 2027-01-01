@@ -76,6 +76,10 @@ extension SharedAgentTests {
     @MainActor @Test func latePhoneCaptureCannotReplaceNewView() async throws {
         let watch = ScreenWatch(), phone = UUID()
         defer { watch.end() }
+        // Keep the fresh picture cached even if a busy runner takes more than 100 ms
+        // to resume the old capture. The test below measures the actual refresh interval.
+        watch.every = 10
+        watch.activeEvery = 10
         var pending: CheckedContinuation<Data, Never>?
         var calls = 0
         watch.take = {
