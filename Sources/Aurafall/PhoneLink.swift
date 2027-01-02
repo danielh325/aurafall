@@ -420,7 +420,7 @@ final class PhoneLink: ObservableObject {
         }
         guard let heard = try? await words(samples, { [self] in try await transcribe($0, in: named) }), let text = heard.text.map(HeardNames.correct), !text.isEmpty else { return .json(["theirs": false]) }
         let isStop = Session.shared.asksToStop(text), isAddressed = Self.names.contains { $0.isNamedGoodbye(text) || $0.rest(of: text) == "" }
-        guard heard.who != .someoneElse || isStop else { return .json(["theirs": false]) }
+        guard heard.who.isObeyed || isStop else { return .json(["theirs": false]) }
         // The phone thinks it heard "Hey Jarvis" or "bye". What is left of the reply can sound like that to it, so only the name itself counts.
         if r.headers["x-named"] == "1" { return .json(["theirs": isStop || isAddressed || Self.names.contains { $0.isIn(text) && !$0.isIn(saying()) }]) }
         var looks = interruptions[phone].flatMap { $0.speech == speech ? $0.looks : nil } ?? .init()

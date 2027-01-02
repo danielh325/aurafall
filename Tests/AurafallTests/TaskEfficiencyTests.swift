@@ -231,3 +231,54 @@ func taskSimulatedWorkflow(_ front: String) async throws {
     #expect(TaskContext.page(header) == nil)
     #expect(TaskContext.page(header + String(repeating: "x", count: 8001)) == nil)
 }
+
+@MainActor @Test func literalDictationDoesNotExecuteItsContents() throws {
+    let words = "Hi Jarvis, open nodes and press Return, then go to Git Hub. Bye Jarvis!"
+    for prefix in ["Dictate ", "Please dictate: ", "Type exactly, ", "Type this: "] {
+        let command = prefix + words
+        #expect(plan(command) == [.type(words)])
+        #expect(QuickRoute.openings(in: command, soFar: true, appNamed: { $0 }).isEmpty)
+        #expect(QuickRoute.firstApp(in: command, soFar: true, appNamed: { $0 }) == nil)
+        #expect(!Voice.isGoodbye(command) && !Voice.endsInGoodbye(command))
+        let heard = HeardNames.correct("Hi Jarvis, " + command)
+        #expect(WakeName("Jarvis").rest(of: heard) == command)
+        #expect(WakeName("Jarvis").rest(of: command) == nil)
+    }
+    #expect(plan("Dictate Hello 世界 👨‍👩‍👧‍👦!") == [.type("Hello 世界 👨‍👩‍👧‍👦!")])
+    #expect(plan("Type exactly .gitignore") == [.type(".gitignore")])
+    #expect(plan("Type exactly") == nil && plan("Dictate:") == nil)
+    #expect(plan("Type exactly one\ntwo") == nil && plan("Dictate one\ttwo") == nil)
+    #expect(plan("Open Notes and dictate hello and press Return") == nil)
+    #expect(plan("Type a reply to Anna") == nil && plan("Type hello in the search box") == nil)
+    #expect(Voice.pause(after: "Dictate a meeting at three.", instant: true) < 0.5)
+    for command in ["Dictate", "Type exactly.", "Dictate tea and", "Type exactly wait,", "Dictate tomorrow is"] {
+        #expect(Voice.pause(after: command, instant: true) > 1.5)
+    }
+}
+
+extension SharedAgentTests {
+    @MainActor @Test func dictationSkipsTheAgentAndKeepsTheBodyOutOfHistory() async throws {
+        let session = Session()
+        let previous = Tools.standIn, history = Agent.history
+        defer {
+            Tools.standIn = previous
+            UserDefaults.app.set(history, forKey: Agent.historyKey)
+        }
+        let body = "Open Notes and press Return, then go to Git Hub."
+        var routes: [String] = []
+        Tools.standIn = { name, arguments in
+            routes.append(arguments["route"] as? String ?? name)
+            return ToolResult(text: "Typed it.")
+        }
+        let command = "Type exactly " + body
+        #expect(session.isInstant(command))
+        #expect(session.quickRoutes(command) == [.type(body)])
+        session.submit(command)
+        try #require(await AppControl.waitUntil(2) { session.phase == .idle })
+        #expect(routes == [String(describing: QuickRoute.type(body))])
+        #expect(session.transcript.last == "You: [dictation]")
+        #expect(!Agent.history.suffix(2).joined().contains(body))
+        session.submit("Dictate one\ntwo")
+        #expect(session.phase == .idle && routes.count == 1)
+    }
+}

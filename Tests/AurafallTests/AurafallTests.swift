@@ -83,6 +83,19 @@ func e2eClaudeCallsOurMCPTool() async throws {
     #expect(BrowserScript.readPage(.edge).contains("innerText"))
 }
 
+@MainActor @Test func closesOnlyTheTabsItOpened() {
+    // Chrome knows a tab by its id, wherever it has gone. Safari only by its place, so the site has to fit too.
+    let chrome = BrowserScript.closeOwn(.init(browser: .chrome, host: "example.com", id: "7 1234"))
+    #expect(chrome?.contains("is \"1234\" then") == true)
+    let safari = BrowserScript.closeOwn(.init(browser: .safari, host: "example.com", id: "7 3"))
+    #expect(safari?.contains("tab 3 of window id 7") == true && safari?.contains("u contains \"://example.com\"") == true)
+    #expect(BrowserScript.closeOwn(.init(browser: .safari, host: "", id: "7 3")) == nil)
+    #expect(BrowserScript.closeOwn(.init(browser: .chrome, host: "example.com", id: "")) == nil)
+    // A question at the end: the pages may still be needed.
+    #expect(OwnTabs.isDone("Done.") && OwnTabs.isDone(nil) && OwnTabs.isDone(""))
+    #expect(!OwnTabs.isDone("Which one do you want? ") && !OwnTabs.isDone("要哪一个？"))
+}
+
 @Test func picksBrowser() {
     #expect(Browser.pick(requested: "chrome", frontmost: nil, running: []) == .chrome)
     #expect(Browser.pick(requested: nil, frontmost: "com.brave.Browser", running: ["com.apple.Safari"]) == .brave)
@@ -220,6 +233,7 @@ func e2eBrowserScriptsCompile() {
     for b in Browser.allCases where NSWorkspace.shared.urlForApplication(withBundleIdentifier: b.rawValue) != nil {
         let sources = [BrowserScript.listTabs(b), BrowserScript.navigate(b, url: "https://example.com", newTab: true),
                        BrowserScript.navigate(b, url: "https://example.com", newTab: false), BrowserScript.switchTab(b, window: 1, tab: 1),
+                       BrowserScript.openOwn(b, url: "https://example.com"), BrowserScript.closeOwn(.init(browser: b, host: "example.com", id: "12 3"))!,
                        BrowserScript.closeTab(b, window: 1, tab: 2), BrowserScript.runJS(b, "1+1"), BrowserScript.runJS(b, BrowserForm.capture("Fill this form")), BrowserScript.readPage(b)]
             + (b.isSafari ? [] : [BrowserScript.isLoading(b)])
         for src in sources {

@@ -137,6 +137,7 @@ extension SharedAgentTests {
             return all
         }
         #expect(try await looks("the captain moved", "the meeting to three") == [false, false])   // its own words
+        #expect(try await looks("Um.", "Um, um.", "Uhhh", "Uhhh") == [false, false, false, false])
         #expect(try await looks("wait") == [true])
         #expect(try await looks("stop", sure: false) == [true])
         #expect(try await looks("what about", "what about friday") == [false, true])   // twice words of their own
@@ -149,6 +150,8 @@ extension SharedAgentTests {
         #expect(try await looks("wait") == [true])
         #expect(try await scene.say("wait", phone.token).json["status"] as? String == "quiet")
         #expect(try await scene.say("wait", phone.token).json["status"] as? String == "accepted" && scene.requests.count == 2)
+        scene.link.words = { (try await $1($0), .unsure) }
+        #expect(try await looks("wait", "hey jarvis") == [false, false])
         scene.link.words = { (try await $1($0), .someoneElse) }
         #expect(try await looks("what about friday", "what about friday", "stop") == [false, false, true])
         #expect(try await scene.ask("POST", "/v1/overheard", nil, [:], sound).status == 401)

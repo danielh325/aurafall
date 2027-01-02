@@ -191,7 +191,7 @@ final class Session: ObservableObject {
         else if Self.isComplaint(text), let last = SavedRoutines.shared.lastLearned, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
         Performance.trace.emitEvent("Route")
-        if isFree, let number = TaskShortcut.number(in: text) {   // a shortcut's number, said or typed alone
+        if isFree, QuickRoute.dictation(text) == nil, let number = TaskShortcut.number(in: text) {   // a shortcut's number, said or typed alone
             ReactionLog.shared.chose("task shortcut")
             TimingLog.shared.chose("task shortcut")
             Agent.shared.cancelEarly()
@@ -203,6 +203,11 @@ final class Session: ObservableObject {
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
             return run(quick, text)
+        }
+        // A missing or invalid literal must not fall through to a routine or the agent.
+        if isFree, QuickRoute.dictation(text) != nil {
+            Agent.shared.cancelEarly()
+            return finish(text, "Give me one line to type.", spoken: false)
         }
         if let routine = Routine.replay(text), !ReactionLog.shared.knowsBetter(text), !isWorking, !(phoneAsked && routine.pressesReturn) {   // that may send something, so Claude has another look
             ReactionLog.shared.chose("routine")
@@ -296,7 +301,9 @@ final class Session: ObservableObject {
     /// What to do at once for this text, or nil if it needs Claude (or answers a question Claude asked).
     /// `isSaying`: they may not be done yet.
     func quickRoutes(_ text: String, isSaying: Bool = false) -> [QuickRoute]? {
-        guard isFree, !ReactionLog.shared.knowsBetter(text) else { return nil }
+        guard isFree else { return nil }
+        if QuickRoute.dictation(text) != nil { return QuickRoute.parse(text, appNamed: { _ in nil }).map { [$0] } }
+        guard !ReactionLog.shared.knowsBetter(text) else { return nil }
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         if let known = QuickRoute.chain(text, inBrowser: Browser(rawValue: front) != nil, lastScroll: recentScroll, appNamed: AppControl.installedName) { return known }
         // What they taught goes first, and whoever is at a phone may not see that window.
@@ -305,7 +312,10 @@ final class Session: ObservableObject {
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || (isFree && TaskShortcut.number(in: text) != nil) || quickRoutes(text, isSaying: true) != nil || (isFree && Routine.replay(text)?.isWhole(text) == true && !ReactionLog.shared.knowsBetter(text)) }
+    func isInstant(_ text: String) -> Bool {
+        if isFree, QuickRoute.dictation(text) != nil { return true }
+        return asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || (isFree && TaskShortcut.number(in: text) != nil) || quickRoutes(text, isSaying: true) != nil || (isFree && Routine.replay(text)?.isWhole(text) == true && !ReactionLog.shared.knowsBetter(text))
+    }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -343,6 +353,7 @@ final class Session: ObservableObject {
             if preference == nil { preference = Self.savedRoutine }
             finish(text, routine.say)
             phase = .idle
+            OwnTabs.jobEnded(nil)
         }
     }
 
@@ -350,10 +361,12 @@ final class Session: ObservableObject {
     func finish(_ text: String, _ outcome: String, spoken: Bool = true) {
         let outcome = Language.of(text).isChinese ? Language.zh.own(outcome) : outcome   // answered in the language it was asked in
         reply = outcome
-        log("You: \(text)")
-        Agent.record("User: \(text)")
+        // Keep the body out of notes sent with later agent requests.
+        let summary = QuickRoute.dictation(text) == nil ? text : "[dictation]"
+        log("You: \(summary)")
+        Agent.record("User: \(summary)")
         Agent.record("Aurafall: \(outcome)")
-        Agent.shared.note("\"\(text)\" → \(outcome)")
+        Agent.shared.note("\"\(summary)\" → \(outcome)")
         if spoken || PhoneLink.shared.origin != nil { Speaker.shared.say(outcome) }   // on the phone nobody sees it happen
     }
 
@@ -407,7 +420,7 @@ final class Session: ObservableObject {
             } catch is CancellationError {
                 if request == lastRequest, phase == .paused { phase = .idle }
                 return
-            } catch ToolError.failed(let why) where steps[done.count].claudeCanRetry {
+            } catch ToolError.failed(let why) where steps[done.count].claudeCanRetry && QuickRoute.dictation(text) == nil {
                 guard case .acting = phase else { return }   // stopped meanwhile
                 Agent.shared.note("tried shortcuts for the next request. Done: \(done.isEmpty ? "nothing" : done.joined(separator: " ")) Then: \(why)")
                 phase = .thinking
@@ -494,6 +507,7 @@ final class Session: ObservableObject {
         Performance.trace.emitEvent("Stop")
         if isWorking { AgentJobs.shared.cancelAll() }   // stopping mid-task means everything; just closing the bar doesn't
         Agent.shared.stop()
+        OwnTabs.forget()
         Voice.shared.stop()
         Speaker.shared.stop()
         resolveConfirm(false)

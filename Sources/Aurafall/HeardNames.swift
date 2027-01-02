@@ -28,7 +28,8 @@ enum HeardNames {
     ].map { (try! NSRegularExpression(pattern: $0, options: .caseInsensitive), $1) }
 
     static func correct(_ heard: String) -> String {
-        names.reduce(heard) { text, name in
+        if QuickRoute.isSpokenDictation(heard) { return heard }
+        return names.reduce(heard) { text, name in
             name.0.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: name.1)
         }
     }

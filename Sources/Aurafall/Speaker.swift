@@ -173,6 +173,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         next?.script.end()
         (next, waiting) = (nil, nil)
         guard isSpeaking else { return }
+        _ = NaturalVoice.pauseForSpeech()
         playback?.cancel()
         playback = nil
         script?.end()   // or the reading would wait for more

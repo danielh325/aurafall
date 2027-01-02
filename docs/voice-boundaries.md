@@ -40,3 +40,15 @@ The same harness ran against `d7d8744` and the revised code. The first two group
 | Combined | 48 → 53 of 54 | 1.40 → 0.90 | 1.42% → 0.25% | 13.30% → 5.67% |
 
 The second group still had one missed change. In the third group, eight more frames of the second speaker survived, even as the first speaker lost fewer frames. These are single runs on concatenated English audiobook clips. The results do not measure live microphone latency, wake detection, overlapping conversations, word error rate, or performance in noisy rooms.
+
+## Interruption playback tests
+
+Run `AURAFALL_E2E=1 swift test --no-parallel --filter e2eTalkingOverAReply` with the local speech model installed. The test mixes a synthesized request with an echo of a reply. It checks that ignored sounds let the entire reply play and that a real request reaches the session once. Stop times are measured in 100 ms steps and include recognition. The speakers and microphone are simulated.
+
+For the optional `recordedInterruptions` test, set `AURAFALL_OVERLAP` to a directory of mono, 16-bit, 16 kHz PCM WAV files. For each of four speakers numbered 0 through 3, include the following files, replacing `N` with the speaker number.
+
+- `N-0.wav` through `N-3.wav` for enrollment, each with about four seconds of clear speech.
+- `N-speech0.wav` and `N-speech1.wav` for two different utterances of two to three seconds. Keep these separate from enrollment. The first utterance also tests rejection when a different speaker is enrolled.
+- Optional `N-um0.wav` and `N-um1.wav` for isolated hesitations or other sounds that should leave playback alone.
+
+The last test feeds recorded audio through the echo canceller, voice check and transcription. It measures the audio needed for a decision, excluding processing time. It does not send the words as requests. The tests use temporary voice profiles.

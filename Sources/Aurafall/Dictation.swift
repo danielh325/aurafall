@@ -58,7 +58,7 @@ actor Dictation {
     }
 
     /// 16 kHz mono float samples in, text out. nil means use the fallback transcript, as while the model is still loading.
-    func transcribe(_ recording: [Float]) async -> String? {
+    func transcribe(_ recording: [Float], reuse: CohereWindowReuseContext? = nil) async -> String? {
         guard let model else {
             Task { await load() }
             return nil
@@ -66,8 +66,14 @@ actor Dictation {
         guard !recording.isEmpty else { return nil }
         do {
             // Rarely, it writes the same letters over and over. Nobody says that much in the time.
-            let most = 20 + Int(Double(recording.count) / Self.sampleRate * Self.mostTokensPerSecond)
-            let result = try await pipeline.transcribeLong(audio: recording, models: model, maxNewTokens: most, chunking: .pauseAligned())
+            // The budget applies to a single window, even in a long recording. Keep it
+            // stable as the tail grows so FluidAudio can reuse exact earlier windows.
+            let duration = Double(recording.count) / Self.sampleRate
+            let window = Double(CohereAsrConfig.maxAudioSeconds)
+            let most = 20 + Int(min(duration, window) * Self.mostTokensPerSecond)
+            let result = try await pipeline.transcribeLong(
+                audio: recording, models: model, maxNewTokens: most, chunking: .pauseAligned(),
+                reuse: duration > window ? reuse : nil)
             // Of a noise it sometimes only writes a full stop.
             return !result.text.contains { $0.isLetter || $0.isNumber } || result.cappedWindows > 0 ? nil : HeardNames.correct(result.text)
         } catch is CancellationError {

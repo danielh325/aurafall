@@ -53,7 +53,7 @@ enum BrowserScript {
 
     /// Seconds the browser may take for each thing asked of it. A page that shows a dialog doesn't answer at all, and without this the whole app would stand still for two minutes.
     private static let patience = 10
-    private static func tell(_ b: Browser, _ body: String) -> String {
+    static func tell(_ b: Browser, _ body: String) -> String {
         "with timeout of \(patience) seconds\ntell application id \(quote(b.rawValue))\n\(body)\nend tell\nend timeout"
     }
 

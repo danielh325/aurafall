@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import Testing
 import WebKit
@@ -249,7 +250,7 @@ import WebKit
         }
         var t = Typist()
         t.look = { [unowned self] in await look() }
-        t.send = { try await control.type($0) }
+        t.keyboard = control
         t.tap = { try await control.tap($0) }
         t.note = { _, _ in }
         t.read = { [unowned self] in
@@ -685,5 +686,103 @@ extension SharedAgentTests {
         defer { page.close() }
         #expect(await page.ask(BrowserForm.capture("Fill this form", openTab: false)) == "")
         #expect(await page.ask("document.title") != "clicked")
+    }
+}
+
+extension SharedAgentTests {
+    /// Run with the synthetic fixture described in docs/text-latency.md. No live microphone or agent.
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_SPEED_AUDIO"] != nil))
+    func textLatencyReplay() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["AURAFALL_SPEED_AUDIO"])
+        let audio = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(audio.length)))
+        try audio.read(into: buffer)
+        let samples = Dictation.resample(buffer)
+        try #require(!samples.isEmpty && samples.count <= Int(Dictation.sampleRate * 10))
+        try #require(await Dictation.shared.load())
+        let page = try await RealPage("<textarea id='entry'></textarea>")
+        defer { page.close() }
+        let typist = page.typist
+        func time() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+        func insert(_ text: String) async throws -> Double {
+            _ = await page.ask("entry.value = ''; entry.focus(); ''")
+            let start = time()
+            _ = try await typist.type(text)
+            let elapsed = time() - start
+            try #require(await page.ask("entry.value") == text)
+            return elapsed
+        }
+        print("REPLAY speed", AppSettings.shared.actionSpeed)
+        _ = try await insert("Warm up")
+        for size in [100, 600, 2400] {
+            let value = String(String(repeating: "The meeting is at three and we will bring coffee. ", count: 60).prefix(size))
+            for _ in 0..<5 {
+                let start = time()
+                for _ in 0..<20 {
+                    let command = HeardNames.correct("Type exactly " + value)
+                    _ = QuickRoute.chain(command, appNamed: { _ in nil })
+                }
+                let process = (time() - start) / 20
+                print("REPLAY chars", size, "process", process, "insert", try await insert(value))
+            }
+        }
+        // Replay both recognition passes starting at the last audible sample. Excludes the
+        // microphone, speaker checks, and agent/network time for commands that need Claude.
+        let last = try #require(samples.lastIndex { abs($0) > 0.015 })
+        let speech = Array(samples[...last])
+        let check = VoiceCheck(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        for _ in 0..<7 {
+            let ear = OwnWords(check)
+            let start = time()
+            func wait(until seconds: Double) async throws {
+                let left = seconds * 1000 - (time() - start)
+                if left > 0 { try await Task.sleep(for: .milliseconds(left)) }
+            }
+            var command = "", decoding = 0.0
+            for pause in Voice.looks {
+                try await wait(until: pause)
+                let clip = speech + [Float](repeating: 0.0002, count: Int(pause * Dictation.sampleRate))
+                let began = time()
+                let decoded = try #require(await ear.words(in: clip, isHasty: pause == Voice.looks.first).text)
+                decoding += time() - began
+                if !Voice.sameWords(decoded, command) || QuickRoute.dictation(decoded) != nil { command = decoded }
+            }
+            let route = QuickRoute.chain(command, appNamed: { _ in nil })
+            try await wait(until: Voice.pause(after: command, instant: route != nil))
+            let ready = time() - start
+            let normalized = Voice.words(command).map { $0 == "3" ? "three" : $0 }
+            #expect(normalized == Voice.words("Type exactly the meeting is at three and we will bring coffee."))
+            if route?.count == 1, case .type(let value) = route?.first {
+                _ = try await insert(value)
+                print("REPLAY decode", decoding, "ready", ready, "verified", time() - start)
+            } else {
+                print("REPLAY decode", decoding, "ready", ready, "requires agent")
+            }
+        }
+
+        // A paragraph with a changing tail forces a second pass past the 35-second model window.
+        let paragraph = Array(repeating: samples, count: Int(40 * Dictation.sampleRate) / samples.count + 1).flatMap { $0 }
+        for _ in 0..<3 {
+            let ear = OwnWords(check)
+            let start = time()
+            let first = try #require(await ear.words(in: paragraph, isHasty: true).text)
+            let mid = time()
+            let revised = paragraph + Array(samples.prefix(2400))
+            let second = try #require(await ear.words(in: revised).text)
+            print("REPLAY long first", mid - start, "revision", time() - mid, "words", Voice.words(first).count, Voice.words(second).count)
+            #expect(await Dictation.shared.transcribe(revised) == second)
+        }
+    }
+}
+
+extension SharedAgentTests {
+    @MainActor @Test func fastTextArrivesIntactInWebKit() async throws {
+        let page = try await RealPage("<textarea id='entry'></textarea>")
+        defer { page.close() }
+        await page.click("entry")
+        let text = String(repeating: "Swift 123 • 검토 • 你好 • 👨‍👩‍👧‍👦 • cafe\u{301} • ", count: 75)
+        let outcome = try await page.typist.type(text)
+        #expect(outcome == .arrived)
+        #expect(await page.ask("entry.value") == text)
     }
 }

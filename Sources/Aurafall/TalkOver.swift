@@ -42,6 +42,7 @@ nonisolated final class TalkOver: @unchecked Sendable {
     private var played = Track(), heard = Track()
     private var clean: [(sound: [Float], isVoice: Bool, residualPower: Float)] = [], sinceLook = again, began = 0   // where in `clean` somebody began to talk
     private var recentInput: [Float] = []   // at most the same 256 ms as the speech check
+    private var dropped = 0   // blocks before the retained window, for streaming speaker separation
     private var learned = 0   // blocks of a reply heard in this room
     private var silent = 0    // blocks since the speakers last played anything
     private static let echoGone = 24   // blocks: the canceller too expects echo up to 0.38 s late
@@ -73,6 +74,7 @@ nonisolated final class TalkOver: @unchecked Sendable {
             played.forget(before: heard.start - 1)
             let old = max(0, clean.count - Self.kept)
             clean.removeFirst(old)
+            dropped += old
             began = max(0, began - old)
             return (sound, isTalking)
         }
@@ -80,7 +82,7 @@ nonisolated final class TalkOver: @unchecked Sendable {
 
     private var hasVoice: Bool { clean.suffix(Self.latest).filter(\.isVoice).count >= Self.voiced }
 
-    /// Only pause before recognizing words for sustained speech that survives echo suppression.
+    /// Sustained speech that survives echo suppression is evidence for an interruption.
     /// A loud echo can survive too, especially when the volume changes. Compare the microphone
     /// with the actual playback over the range of possible speaker delays.
     var hasClearSpeech: Bool {
@@ -122,6 +124,14 @@ nonisolated final class TalkOver: @unchecked Sendable {
         return max(0, first - Self.onset)
     }
 
+    /// Re-check just the last 1.28 s. A long reply may have left several seconds
+    /// of residual echo that would dominate both the transcript and the voice match.
+    func recentWords() -> (sound: [Float], start: Int) {
+        lock.withLock {
+            let first = max(began, clean.count - 80)
+            return (clean[first...].flatMap(\.sound), (dropped + first) * Self.block)
+        }
+    }
     /// Everything since somebody began to talk, without the reply.
     func words() -> [Float] { lock.withLock { clean[began...].flatMap(\.sound) } }
     /// Whether somebody is talking at this moment. If so, `words()` begin where they did.
@@ -154,6 +164,7 @@ nonisolated final class TalkOver: @unchecked Sendable {
     func begin() {
         lock.withLock {
             canceller.begin()
+            dropped = 0
             recentInput.removeAll(keepingCapacity: true)
             (clean, played, heard, detector, sinceLook, began, silent) = ([], Track(), Track(), SpeechDetector(), Self.again, 0, 0)
         }
@@ -174,9 +185,16 @@ nonisolated final class TalkOver: @unchecked Sendable {
         /// What people begin with when they interrupt. The leftovers hardly ever do. Chinese comes character by character.
         private static let atOnce: Set<String> = ["stop", "wait", "no", "nope", "hold", "hey", "enough", "be", "quiet", "shut", "等", "别"], still: TimeInterval = 1
 
+        // Repeated "um" is stable across recognizer updates too. Exclude it from
+        // the evidence, while leaving the original audio for the next request.
+        static func meaningful(_ words: [String]) -> [String] {
+            words.filter { $0.wholeMatch(of: #/u+m+|u+h+|e+r+m*|a+h+|o+h+|h*m+|m+h+m+|uhhuh|huh|嗯|呃|啊/#) == nil }
+        }
+
         /// `isSure`: it knows how the reply sounds in this room. Before that, only what begins with a word like "stop" or "wait" counts.
         /// `begun`: when this look began. A slow Mac needs over a second for one, which says nothing about the pause between two.
         mutating func isReal(_ words: [String], over reply: [String], isStop: Bool, isSure: Bool, begun: Date? = nil, at now: Date = Date()) -> Bool {
+            let words = Self.meaningful(words)
             let new = Set(words).subtracting(reply), isTheirs = Self.areTheirs(words, over: reply)
             if isTheirs, isStop || Self.atOnce.contains(words[0]) { return true }
             // People often talk about the reply ("What about the meeting on Friday?"), so one word of their own is enough if it is heard twice.

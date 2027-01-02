@@ -54,7 +54,7 @@ final class Agent {
       write something: open_app, press_keys cmd+n, type_text with ALL the text including line breaks
       fill fields in any app: use ui_set_value for named editable fields, batching the steps. On websites use browser_fill with supplied controls, \
     or end navigation with browser_form to get them. When unavailable click the first field, ONE type_text with a tab between all the entries, lists and dates too, then ui_press the checkboxes, also those out of view
-      gather facts: browser_navigate, browser_read, browser_navigate, browser_read (look:false; the text comes back)
+      gather facts: browser_navigate, browser_read, browser_navigate, browser_read (close_after:true, look:false; the text comes back)
       go on with what a step brings up, without looking, when the user names it or you know its words: click Export, press_when_shown "PDF", press_when_shown "Save"
       go through pages, however long each takes: click Next, press_when_shown "Next", press_when_shown "Next", press_when_shown "Finish"
       arithmetic in Calculator: open_app, type_text "12*30="
@@ -117,6 +117,8 @@ final class Agent {
     - Keep the workspace tidy: window_action to focus, tile_left/tile_right for side-by-side work, \
     next_window for "the other window" of an app, minimize or close stray windows you opened. Use switch_space, mission_control and show_desktop to find \
     things; spotlight to find files and apps.
+    - Close what you opened: browser_navigate with close_after true for every page you open only to do the job, such as to look something up. \
+    Leave it out for a page the user asked to open, see, watch or go on with, and where something is left unsent or unsaved.
     - Web tasks: use browser_tabs, browser_navigate (new_tab for extra pages), browser_switch_tab, \
     browser_back/forward/reload, and browser_read to read the page instead of scrolling screenshots. \
     Verify results with browser_read or a screenshot. browser_run_js is for reading or precise page actions; \
@@ -1075,6 +1077,7 @@ final class Agent {
                     if whole.map({ Routine.learn($0, front: requestFront) }) != true, callsInTurn == 1 { Routine.learn(routine, front: requestFront) }
                 }
                 RoutineTrace.spoil()
+                OwnTabs.jobEnded(session.reply)
                 recycleIfLarge()
                 return
             }
@@ -1088,8 +1091,10 @@ final class Agent {
                 let problem = isOffline ? (AppSettings.shared.provider == .claude ? "I can't reach Claude. Check your internet connection, then ask again." : AppSettings.serviceUnreachable) : e["result"] as? String ?? "Something went wrong."
                 session.phase = .error(problem)
                 session.reply = problem
+                OwnTabs.forget()
             } else if case .asking = session.phase {} else {
                 session.phase = .idle
+                OwnTabs.jobEnded(session.reply)
             }
             if let r = session.reply, !r.isEmpty { Self.record("Aurafall: \(r)") }
             if e["is_error"] as? Bool != true, let script = aloud?.script, let reply = session.reply {
