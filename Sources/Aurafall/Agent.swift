@@ -205,6 +205,7 @@ final class Agent {
 
     private func deliver(_ text: String, _ note: String?, _ length: ReplyLength.Choice?) {
         onNote?(note)
+        question?.isOutdated = true
         dropCheck()
         endRelearn(.stopped("You went on to something else."))
         turnStart = Date()
@@ -246,7 +247,10 @@ final class Agent {
                 return
             }
             let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
-            let begun = first.isEmpty ? nil : "[\(AppName.current) itself is opening \(first.compactMap(\.place).joined(separator: " and ")) and bringing it to the front, so go on from there and don't open it again.\(early != nil ? " The picture may be from just before that." : "")]"
+            let doing = first.contains { $0.placing != nil }
+                ? first.compactMap { one in one.placing.map { "putting " + $0 } ?? one.place.map { "opening " + $0 } }.joined(separator: " and ") + ". Only the last of them is in front, so bring the app you need next to the front with open_app before you press or type anything, and don't arrange them again."
+                : "opening \(first.compactMap(\.place).joined(separator: " and ")) and bringing it to the front, so go on from there and don't open it again."
+            let begun = first.isEmpty ? nil : "[\(AppName.current) itself is \(doing)\(early != nil ? " The picture may be from just before that." : "")]"
             let full = [past, cutOff, takeNotes(), text, note, inChinese, begun, ReplyLength.note(length), taught.note, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
                 let message = try Self.userMessage(full, screen: screen)
@@ -538,18 +542,66 @@ final class Agent {
     private var headStart: HeadStart?
     private var toolsInReply = 0
 
+    private struct EarlyQuestion {
+        let id: String
+        var written = Data(), asked: [String: String]?, answer: Task<ToolResult, Never>?
+        var isOutdated = false   // the user has said something else since answering
+
+        /// What a confirm_action asks, once that much of it is written. The steps come after it.
+        mutating func read(_ piece: String) -> [String: String]? {
+            guard asked == nil, written.count < 4096 else { return nil }
+            for byte in piece.utf8 {
+                written.append(byte)
+                guard byte == UInt8(ascii: "\""), let args = try? JSONSerialization.jsonObject(with: written + "}".utf8) as? [String: String],
+                      args["description"] != nil, args["kind"] != nil else { continue }
+                asked = args
+                return args
+            }
+            return nil
+        }
+    }
+    /// A confirm_action Claude is writing. The user can already read and answer it; nothing is done before the whole call is there.
+    private var question: EarlyQuestion?
+
+    /// The answer to the confirm_action that just arrived, if exactly this was asked while it was being written.
+    func takeQuestion(_ name: String, _ args: [String: Any]) -> Task<ToolResult, Never>? {
+        guard name == Routine.confirming, let asked = question?.asked, asked.allSatisfy({ args[$0.key] as? String == $0.value }) else { return nil }
+        defer { question = nil }
+        guard question?.isOutdated == true, let answer = question?.answer else { return question?.answer }
+        return Task {   // a yes from before doesn't count any more, a no still does
+            let old = await answer.value
+            return old.text == Tools.approved ? await Tools.attempt(name, args) : old
+        }
+    }
+
+    /// Its call never came, or is another one.
+    private func withdrawQuestion() {
+        guard let old = question else { return }
+        question = nil
+        old.answer?.cancel()
+        if let what = old.asked?["description"], Session.shared.confirmID != nil, Session.shared.confirmWhat == what { Session.shared.resolveConfirm(false) }
+    }
+
     private func followSteps(_ event: [String: Any]) {
         switch event["type"] as? String {
         case "message_start":
             toolsInReply = 0
+            withdrawQuestion()
         case "content_block_start":
             guard let block = event["content_block"] as? [String: Any], block["type"] as? String == "tool_use" else { return }
             toolsInReply += 1
             // Only the first tool of a reply: a later one has to wait for those before it.
-            guard toolsInReply == 1, headStart == nil, block["name"] as? String == "mcp__aurafall__do_steps", let id = block["id"] as? String else { return }
+            guard toolsInReply == 1, let id = block["id"] as? String else { return }
+            // Not for a scheduled task, where what is on the screen decides, nor while a reply is being checked.
+            if block["name"] as? String == "mcp__aurafall__confirm_action", told == nil, !TaskScheduler.shared.isActing { question = EarlyQuestion(id: id) }
+            guard headStart == nil, block["name"] as? String == "mcp__aurafall__do_steps" else { return }
             headStart = HeadStart(id: id, run: StepRun())
         case "content_block_delta":
-            guard toolsInReply == 1, let piece = (event["delta"] as? [String: Any])?["partial_json"] as? String, let steps = headStart?.reader.read(piece) else { return }
+            guard toolsInReply == 1, let piece = (event["delta"] as? [String: Any])?["partial_json"] as? String else { return }
+            if let asked = question?.read(piece) {
+                question?.answer = Tools.$turn.withValue(turn) { Task { Task.isCancelled ? ToolResult(text: "", isError: true) : await Tools.attempt(Routine.confirming, asked) } }   // withdrawn before it was asked
+            }
+            guard let steps = headStart?.reader.read(piece) else { return }
             Tools.$turn.withValue(turn) { headStart?.run.add(steps) }
         default: break
         }
@@ -560,6 +612,7 @@ final class Agent {
 
     /// If Claude's reply broke off after some of its steps had run, its new attempt must not repeat them.
     func cutOffSteps(before id: String?) -> String? {
+        if let question, question.id != id { withdrawQuestion() }
         guard let started = headStart, let id, id != started.id, !started.isComplete else { return nil }
         headStart = nil
         guard started.run.handedOver > 0 else { return nil }
@@ -582,7 +635,7 @@ final class Agent {
     /// Not where the user has said before that another app was meant.
     private static func openings(in text: String, isSeen: Bool) -> [QuickRoute] {
         guard !ReactionLog.shared.knowsBetter(text) else { return [] }
-        let first = QuickRoute.openings(in: text, appNamed: AppControl.installedName)
+        let first = QuickRoute.openings(in: text, arranging: true, appNamed: AppControl.installedName)
         return first.isEmpty && isSeen ? QuickRoute.chatApp(in: text, appNamed: AppControl.installedName).map { [.openApp($0)] } ?? [] : first
     }
 
@@ -592,17 +645,21 @@ final class Agent {
         let request = Session.shared.input.isEmpty ? Session.shared.currentRequest : Session.shared.input   // the user may still be saying it
         opening = (id, Task {
             defer { if opening?.id == id { opening?.isOver = true } }
-            if let problem = await before?.value { return problem }
-            for place in places {
+            func missed(_ rest: ArraySlice<QuickRoute>) -> String { rest.isEmpty ? "" : ", and didn't get to " + rest.compactMap { $0.place ?? $0.placing }.joined(separator: " and ") }
+            if let problem = await before?.value { return problem + missed(places[...]) }
+            for (i, place) in places.enumerated() {
                 do {
                     switch place {
                     case .openApp(let name) where Tools.standIn != nil: _ = await Tools.standIn?("open_app", ["name": name])
                     case .openURL(let url) where try await TabReuse.open(url, request: request, mayAsk: false) != nil: break
                     case .openURL(let url) where Tools.standIn != nil: _ = await Tools.standIn?("open_url", ["url": url.absoluteString])
+                    case .window(let side, app: let app?) where Tools.standIn != nil:
+                        _ = await Tools.standIn?("open_app", ["name": app])
+                        _ = await Tools.standIn?("window_action", ["app": app, "action": side.rawValue])
                     default: _ = try await place.run()
                     }
                     if case .openURL = place, Tools.standIn == nil { await AppControl.waitUntil(1.5) { Browser.isFront } }
-                } catch { return "\(place.place ?? "it") (\((error as? ToolError)?.message ?? error.localizedDescription))" }
+                } catch { return "\(place.place ?? place.placing ?? "it") (\((error as? ToolError)?.message ?? error.localizedDescription))" + missed(places[(i + 1)...]) }
             }
             return nil
         }, false)
@@ -783,6 +840,7 @@ final class Agent {
         droppedEarly = false
         timesOffline = 0
         headStart = nil
+        withdrawQuestion()
         opening = nil
         historyOwed = true
         Tools.lastImageHash = nil
@@ -1001,6 +1059,7 @@ final class Agent {
             if joinedTurn { session.phoneWorkMayGoOn = Date() + Self.nextTurnWait }
             (turnActive, joinedTurn, isReplying) = (false, false, false)
             headStart = nil
+            withdrawQuestion()
             recordUsage(e, seconds: Date().timeIntervalSince(turnStart))
             if told != nil, e["is_error"] as? Bool != true {   // checked, and right
                 aloud?.script?.end()
@@ -1044,6 +1103,7 @@ final class Agent {
         case "rate_limit_event" where AppSettings.shared.provider == .claude:
             UsageAlerts.readings(e, at: Date()).forEach(UsageAlerts.shared.saw)
         case "system" where e["subtype"] as? String == "api_retry":
+            withdrawQuestion()   // that reply won't go on
             if told == nil, turnActive { session.phase = Self.reconnecting }
         default:
             break

@@ -143,7 +143,7 @@ enum Tools {
         let end = Performance.span("Tool"), timed = TimingLog.shared.move(name, args)
         defer { end() }
         let named = RoutineTrace.named(name, args)
-        var result = await attempt(name, args)
+        var result = if let answer = Agent.shared.takeQuestion(name, args) { await answer.value } else { await attempt(name, args) }
         timed(!result.isError)
         if name != Routine.confirming { RoutineTrace.did(name, named, isError: result.isError || result.isDoubtful) }
         if name == "confirm_action" {
@@ -179,11 +179,11 @@ enum Tools {
         return try await actionResult(told + ".")
     }
 
-    private static let approved = "approved"
+    static let approved = "approved"
     /// The user has just agreed to these steps.
     @TaskLocal static var isApproved = false
 
-    private static func attempt(_ name: String, _ args: [String: Any]) async -> ToolResult {
+    static func attempt(_ name: String, _ args: [String: Any]) async -> ToolResult {
         do {
             var result = try await dispatch(name, args)
             if !result.isError { PressWhenShown.finished(name) }
