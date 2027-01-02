@@ -166,14 +166,17 @@ enum QuickRoute: Equatable {
 
     /// The apps and well-known sites a longer request starts with, as in "open Chrome, go to YouTube and…": they can be opened while the user is still talking.
     /// `soFar` as for `firstApp`. A site always needs something after its name: "go to YouTube" may become "go to YouTube Music", and each would get a tab.
-    static func openings(in text: String, soFar: Bool = false, appNamed: (String) -> String?) -> [QuickRoute] {
+    /// `arranging`: also the windows it puts side by side first, once all of it has been heard.
+    static func openings(in text: String, soFar: Bool = false, arranging: Bool = false, appNamed: (String) -> String?) -> [QuickRoute] {
         let parts = parts(text)
         var found: [QuickRoute] = []
         for (i, part) in parts.enumerated() {
             let hasMore = i + 1 < parts.count
             var route = parse(part, appNamed: appNamed)
             if route == nil, case .openApp = found.last { route = parse("open " + part, appNamed: appNamed) }
+            if route == nil, case .window = found.last { route = parse("put " + part, appNamed: appNamed) }
             switch route {
+            case .window(_, app: _?) where arranging && hasMore: found.append(route!)
             case .openApp where hasMore || soFar: found.append(route!)
             case .openURL(let url) where hasMore && (url.host() == "localhost" || sites.values.contains(url.absoluteString)): found.append(route!)
             default: return found.isEmpty ? firstApp(in: text, soFar: soFar, appNamed: appNamed).map { [.openApp($0)] } ?? [] : found
@@ -209,6 +212,8 @@ enum QuickRoute: Equatable {
         default: nil
         }
     }
+    /// Where this puts an app's window: "Cursor on the left".
+    var placing: String? { if case .window(let side, app: let app?) = self { "\(app) on the \(side == .left ? "left" : "right")" } else { nil } }
     /// The same as people call it: "Instagram".
     var placeName: String? { if case .openURL(let url) = self { url.host().map(Routine.siteName) } else { place } }
 
