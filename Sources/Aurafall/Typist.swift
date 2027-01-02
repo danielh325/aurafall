@@ -45,7 +45,8 @@ struct Typist {
     enum Outcome: Equatable { case arrived, unchecked, doubtful }
 
     var look: () async -> TypingBox = { await Typist.look() }
-    var send: (String) async throws -> Void = { try await ComputerControl.shared.type($0) }
+    var keyboard = ComputerControl.shared
+    var send: ((String) async throws -> Void)?
     /// Real keys one by one, such as "left" or "a".
     var tap: ([String]) async throws -> Void = { try await ComputerControl.shared.tap($0) }
     var selectAll: () throws -> Void = { try ComputerControl.shared.press("cmd+a") }
@@ -168,14 +169,16 @@ struct Typist {
         func write(_ text: String) async throws {
             if isNumber { return try await press(text.map { $0.isNewline ? "return" : String($0) }) }
             try ComputerControl.shared.check(generation)
-            try await send(text)
+            if let send { return try await send(text) }
+            let canVerify = before.kind == .text && before.value != nil && !text.contains { $0.isNewline || $0 == "\t" }
+            try await keyboard.type(text, canVerify: canVerify)
         }
         do { try await write(text) } catch {
             note(before, "stopped before the end")
             throw error
         }
         // Return at the end sends the message or runs the command, and then the box is empty again.
-        guard before.kind == .text, let old = before.value, !TypedText.core(text).isEmpty, !text.hasSuffix("\n") else { return .unchecked }
+        guard before.kind == .text, let old = before.value, text.contains(where: { !$0.isWhitespace }), !text.hasSuffix("\n") else { return .unchecked }
         var (after, state) = try await arrival(of: text, over: old, in: before)
         if state == .arrived { return .arrived }
 
@@ -369,7 +372,16 @@ struct Typist {
     private func arrival(of text: String, over old: String, in field: TypingBox) async throws -> (TypingBox, TypedText.State) {
         let start = now()
         var box = await look(), changed = now()
+        var interval = 0.008
         while true {
+            // Comparing a long text in full, again and again, would hold up the keys still on their way.
+            if old.isEmpty, box.field == field.field, let value = box.value, text.hasPrefix(value), text.dropFirst(value.count).contains(where: { $0.isLetter || $0.isNumber }), now().timeIntervalSince(start) < Self.arrivalPatience {
+                try await pause(interval)
+                interval = min(Self.interval, interval * 2)
+                let next = await look()
+                if next != box { (box, changed) = (next, now()) }
+                continue
+            }
             let state = box.value.map { Self.isSameNumber(text, $0, in: field) ? .arrived : TypedText.state(of: text, before: old, after: $0) } ?? .nothing
             if state == .arrived { return (box, state) }
             if box.field != field.field, box.takesText { return (box, .other) }   // the page has gone on by itself, and what is in the next field says nothing about this one
@@ -377,7 +389,9 @@ struct Typist {
             // Something on its way must not be typed a second time, so it has to have stopped.
             if time.timeIntervalSince(start) >= Self.arrivalPatience, time.timeIntervalSince(changed) >= Self.stillFor { return (box, box.value == nil ? .other : state) }
             if time.timeIntervalSince(start) > Self.arrivalPatience * 4 { return (box, .other) }
-            try await pause(Self.interval)
+            // Usually just one run-loop turn behind. Back off for genuinely slow pages.
+            try await pause(interval)
+            interval = min(Self.interval, interval * 2)
             let next = await look()
             if next != box { (box, changed) = (next, now()) }
         }
@@ -550,6 +564,7 @@ enum TypedText {
     }
 
     static func state(of typed: String, before: String, after: String) -> State {
+        if before.isEmpty, typed == after, typed.contains(where: { !$0.isWhitespace }) { return .arrived }
         let want = core(typed), hasLetters = typed.contains { $0.isLetter || $0.isNumber }
         func flat(_ text: String) -> String { hasLetters ? text.filter { $0.isLetter || $0.isNumber }.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil) : text.filter { !$0.isWhitespace } }
         let old = flat(before), new = flat(after)

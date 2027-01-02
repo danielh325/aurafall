@@ -1,44 +1,81 @@
 import ActivityKit
 import Foundation
 
-/// Keeps what the Lock Screen and the Dynamic Island show up to date. iOS wants something there for as long as an app records without being open.
+/// One activity for the entire voice session. Never deliver a queued update to a later session.
 final class Island {
-    private nonisolated(unsafe) var activity: Activity<TalkActivity>?   // can be used from anywhere, only its type doesn't say so
+    private nonisolated(unsafe) var activity: Activity<TalkActivity>?
+    private var monitor: Task<Void, Never>?
+    private var previous: TalkActivity.ContentState?
+    private var stale = false
     private var updatedAt = uptime()
-    private let (contents, coming) = AsyncStream<ActivityContent<TalkActivity.ContentState>?>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    var onDismiss: () -> Void = {}
+    private let (contents, coming) = AsyncStream<(String, ActivityContent<TalkActivity.ContentState>)>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
     init() {
         Task {
-            for old in Activity<TalkActivity>.activities where old.id != activity?.id { await old.end(nil, dismissalPolicy: .immediate) }   // from before iOS closed the app
-            for await content in contents {
-                if let content { await activity?.update(content) } else {
-                    nonisolated(unsafe) let ended = activity
-                    activity = nil
-                    await ended?.end(nil, dismissalPolicy: .immediate)
-                }
+            for old in Activity<TalkActivity>.activities where old.id != activity?.id { await old.end(nil, dismissalPolicy: .immediate) }
+            for await (id, content) in contents where activity?.id == id {
+                await activity?.update(content)
             }
         }
     }
 
     var isAllowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
-    /// Only possible while the app is open, or for someone who pressed a button elsewhere.
-    func appear(_ state: TalkActivity.ContentState) {
-        if let old = activity?.activityState, old != .dismissed, old != .ended { return }   // people can swipe it away
-        activity = try? Activity.request(attributes: TalkActivity(), content: Self.content(state))
-    }
-
-    /// Nil takes it away. `isLast`: the app is about to be stopped, so what is shown here is out of date from now on.
-    func show(_ state: TalkActivity.ContentState?, isLast: Bool = false) {
+    @discardableResult func appear(_ state: TalkActivity.ContentState) -> Bool {
+        if let old = activity?.activityState, old != .dismissed, old != .ended {
+            show(state)
+            return true
+        }
+        guard isAllowed, let current = try? Activity.request(attributes: TalkActivity(), content: Self.content(state)) else { return false }
+        activity = current
         updatedAt = uptime()
-        coming.yield(state.map { Self.content($0, for: isLast ? 0 : Phone.patience) })
+        previous = state
+        stale = false
+        monitor?.cancel()
+        let id = current.id
+        monitor = Task { [weak self] in
+            for await status in current.activityStateUpdates {
+                guard !Task.isCancelled, self?.activity?.id == id else { return }
+                if status == .dismissed || status == .ended {
+                    self?.activity = nil
+                    self?.onDismiss()
+                    return
+                }
+            }
+        }
+        return true
     }
 
-    /// Quiet standby can outlast the stale date. Refresh from actual microphone
-    /// progress, without waking the app on a timer or recreating a dismissed card.
+    func show(_ state: TalkActivity.ContentState?, isLast: Bool = false) {
+        guard let id = activity?.id else { return }
+        guard let state else {
+            monitor?.cancel()
+            activity = nil
+            Task { await Self.end(id) }
+            return
+        }
+        guard state != previous || stale != isLast else { return }
+        updatedAt = uptime()
+        previous = state
+        stale = isLast
+        coming.yield((id, Self.content(state, isLast: isLast)))
+    }
+
+    @concurrent nonisolated private static func end(_ id: String) async {
+        for old in Activity<TalkActivity>.activities where old.id == id {
+            await old.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    /// Refresh only from real microphone progress so a suspended app eventually appears stale.
     func refreshIfNeeded(_ state: TalkActivity.ContentState?) {
-        if let state, uptime() - updatedAt >= Phone.patience / 2 { show(state) }
+        guard let state, uptime() - updatedAt >= Phone.patience / 2 else { return }
+        previous = nil
+        show(state)
     }
 
-    private static func content(_ state: TalkActivity.ContentState, for time: TimeInterval = Phone.patience) -> ActivityContent<TalkActivity.ContentState> { .init(state: state, staleDate: .now + time) }
+    private static func content(_ state: TalkActivity.ContentState, isLast: Bool = false) -> ActivityContent<TalkActivity.ContentState> {
+        .init(state: state, staleDate: isLast ? .now : .now + Phone.patience)
+    }
 }

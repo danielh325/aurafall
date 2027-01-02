@@ -76,6 +76,10 @@ extension SharedAgentTests {
     @MainActor @Test func latePhoneCaptureCannotReplaceNewView() async throws {
         let watch = ScreenWatch(), phone = UUID()
         defer { watch.end() }
+        // Keep the fresh picture cached even if a busy runner takes more than 100 ms
+        // to resume the old capture. The test below measures the actual refresh interval.
+        watch.every = 10
+        watch.activeEvery = 10
         var pending: CheckedContinuation<Data, Never>?
         var calls = 0
         watch.take = {
@@ -97,5 +101,29 @@ extension SharedAgentTests {
         }
         #expect(first.jpeg == Data("fresh".utf8) && next.tag == first.tag && calls == 2)
         #expect(watch.watcher == "New")
+    }
+}
+
+extension SharedAgentTests {
+    @MainActor @Test func aChangedScreenReachesThePhonePromptly() async throws {
+        let scene = try await PhoneScene(), watch = ScreenWatch.shared, saved = watch.take
+        defer { watch.end(); watch.take = saved; scene.end() }
+        let phone = try scene.pair("Phone"), view = UUID().uuidString
+        var page = 0
+        watch.take = { Data("page \(page)".utf8) }
+        var headers = ["X-Live": view]
+        var answer = try await scene.ask("GET", "/v1/screen", phone.token, headers)
+        for delay in [0, 60, 120] {
+            let line = try #require(answer.head.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("etag:") })
+            headers["If-None-Match"] = String(line.dropFirst(6))
+            try await Task.sleep(for: .milliseconds(delay))
+            page += 1
+            let start = ContinuousClock.now
+            answer = try await scene.ask("GET", "/v1/screen", phone.token, headers)
+            let elapsed = ContinuousClock.now - start
+            print("Screen update after \(delay) ms between requests took \(elapsed)")
+            #expect(answer.body == Data("page \(page)".utf8))
+            #expect(elapsed < .milliseconds(500))
+        }
     }
 }

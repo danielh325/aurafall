@@ -1,4 +1,5 @@
 import Foundation
+import FluidAudio
 
 /// Follows a recording while it goes on: who of those that count says what, without everybody else in the room.
 /// It works on the sound as it comes in, so there is little left to wait for at the end. To be asked by one task at a time.
@@ -21,6 +22,7 @@ final class OwnWords {
     private enum Kind { case original, own, rest }
 
     private let check: VoiceCheck
+    private let request: Bool
     /// Others were in the middle of a sentence when this began. A second of the rest can sound like somebody who counts, so then they have to be recognized for sure.
     private let isRest: Bool
     private var ears: [Ear]?
@@ -29,6 +31,7 @@ final class OwnWords {
     private(set) var isOwner = false
     /// Somebody else's words were left out, so what the live recognizer heard has them too.
     private(set) var isCut = false
+    private(set) var observation: VoiceCheck.Observation?
 
     /// With less said than `long`, it takes a better likeness than usual to show the words.
     private static let long = 2.0, sure: Float = 0.1
@@ -45,10 +48,13 @@ final class OwnWords {
     private static let someTalk = 0.3, ownPause = 0.6
 
     /// `former`: looked at an earlier part of the same sound, so what it filtered needn't be filtered again.
-    init(_ check: VoiceCheck? = nil, isRest: Bool = false, following former: OwnWords? = nil) { (self.check, self.isRest, ears) = (check ?? .shared, isRest, former?.ears) }
+    init(_ check: VoiceCheck? = nil, isRest: Bool = false, following former: OwnWords? = nil, request: Bool = false) {
+        (self.check, self.isRest, ears, self.request) = (check ?? .shared, isRest, former?.ears, request)
+    }
 
     /// `start`: where in all that was heard the samples begin.
     func pick(from samples: [Float], at start: Int = 0) async -> Heard {
+        observation = nil
         guard check.isOn else { isOwner = true; return Heard() }
         guard await check.load() else { isOwner = false; return Heard(who: .unsure) }
         return await listen(to: samples, at: start)
@@ -228,10 +234,16 @@ final class OwnWords {
         func verdict(_ parts: [Speech]) -> (who: VoiceCheck.Verdict, isSure: Bool) {
             guard !parts.isEmpty else { return (.someoneElse, false) }
             let voice = average(parts), said = Double(parts.reduce(0) { $0 + $1.count }) / Dictation.sampleRate, seconds = max(said, min(total, Self.long))
-            return (check.verdict(on: voice, lasting: seconds, of: ear.guest), said >= Self.long && !isRest || check.likeness(voice, to: ear.guest) >= VoiceCheck.needed(for: seconds) + Self.sure)
+            let who = request && !isRest && others.isEmpty && strangers.isEmpty
+                ? check.requestVerdict(on: voice, lasting: seconds, of: ear.guest)
+                : check.verdict(on: voice, lasting: seconds, of: ear.guest)
+            return (who, said >= Self.long && !isRest || check.likeness(voice, to: ear.guest) >= VoiceCheck.needed(for: seconds) + Self.sure)
         }
         var (who, isSure) = verdict(own)
         if who == .someoneElse, verdict(others).who != .someoneElse { who = .unsure }
+        if request, who == .owner, !isRest, others.isEmpty, strangers.isEmpty {
+            observation = check.observation(own)
+        }
         return Found(share: Share(guest: ear.guest, sound: sound, stretches: VoiceCheck.stretches(in: sound, over: loud)), who: who, isSure: isSure, isCut: !others.isEmpty || !strangers.isEmpty, strangers: strangers)
     }
 
@@ -259,7 +271,9 @@ final class OwnWords {
         let listens = ChineseSpeech.shared.isListening
         // Both at once. In a hurry, Mandarin is only looked at if it was spoken last or the first one wrote Chinese, so English is as quick as ever.
         let early = listens && (!isHasty || Self.wasMandarin) ? Task { try? await ChineseSpeech.hear(samples) } : nil
-        let english = await Self.english(samples)
+        let english: String?
+        if let hear = Self.english { english = await hear(samples) }
+        else { english = await Dictation.shared.transcribe(samples, reuse: windows) }
         // Nor does "scroll down" wait for it.
         guard listens, early != nil || LanguageGuess.isChinese(english ?? ""), !Session.shared.isInstant(english ?? "") || LanguageGuess.isChinese(english ?? "") else {
             early?.cancel()
@@ -274,7 +288,25 @@ final class OwnWords {
     }
     /// Whoever speaks it probably goes on in it.
     static var wasMandarin = false
-    static var english: ([Float]) async -> String? = { await Dictation.shared.transcribe($0) }   // tests put their own in its place
+    // Scoped to this utterance. An exact PCM match is required, including after speaker filtering.
+    private let windows = CohereWindowReuseContext(maximumEntries: 4)
+    static var english: (([Float]) async -> String?)?   // tests put their own in its place
+
+    /// This decision only yields the floor. The full request goes through normal
+    /// separation and verification before anything can run. A strong match on
+    /// echo-cancelled audio needn't wait for a second pass through the filter.
+    func interruption(in samples: [Float], at start: Int) async -> (text: String?, matches: Bool) {
+        async let words = transcript(samples, isHasty: true)
+        if !check.isOn { return await (words, true) }
+        if let match = await check.report(on: samples), !match.isOther,
+           match.like >= max(Self.own, match.needed + Self.sure) {
+            return await (words, true)
+        }
+        let heard = await pick(from: samples, at: start)
+        // A short uncertain sample can change verdict when more speech arrives.
+        // Only hand over once the speaker meets the stronger live-caption margin.
+        return await (words, heard.who.isObeyed && isOwner)
+    }
 
     /// What was said and by whom, without what everybody else says. "Stop" counts from anyone, so if nobody counts it is their words.
     func words(in said: [Float], by hear: @escaping ([Float]) async throws -> String?) async throws -> (text: String?, who: VoiceCheck.Verdict) {
@@ -283,6 +315,7 @@ final class OwnWords {
         async let all = isFirst ? try await hear(said) : nil
         let own = await pick(from: said)
         VoiceCheck.phone?.leftOut = isCut
+        VoiceCheck.phone?.observation = own.who == .owner && !isCut ? observation : nil
         if isCut || own.shares.count > 1, !own.shares.isEmpty { return (try await own.words(by: hear), own.who) }
         return (isFirst ? try await all : try await hear(said), own.who)
     }

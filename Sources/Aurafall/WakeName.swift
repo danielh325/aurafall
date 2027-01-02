@@ -17,9 +17,19 @@ struct WakeName {
 
     /// What was said after "Hi Jarvis", "" if that was all, or nil if it wasn't said.
     func rest(of text: String) -> String? {
+        guard QuickRoute.dictation(text) == nil else { return nil }
         let words = Self.words(text)
         func after(_ word: Int) -> Substring { text[words[word].range.upperBound...] }
-        func trimmed(_ rest: Substring) -> String { rest.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)) }
+        func trimmed(_ rest: Substring) -> String {
+            let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+            let command = String(rest.drop { $0.isWhitespace || $0.isPunctuation })
+            if QuickRoute.dictation(command) != nil { return command }
+            return rest.trimmingCharacters(in: trim)
+        }
+        if QuickRoute.isSpokenDictation(text), let first = words.first, Self.greetings.contains(first.text), let end = nameEnd(in: words, from: 1) {
+            let command = trimmed(after(end))
+            if QuickRoute.dictation(command) != nil { return command }
+        }
         for (i, word) in words.enumerated().reversed() where Self.greetings.contains(word.text) {
             if let end = nameEnd(in: words, from: i + 1) { return trimmed(after(end)) }
         }

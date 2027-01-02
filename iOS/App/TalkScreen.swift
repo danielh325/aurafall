@@ -4,7 +4,6 @@ import SwiftUI
 struct TalkScreen: View {
     @Environment(Phone.self) private var phone
     @State private var isWatching = false
-    @State private var asksToListen = false
     @State private var showsHelp = false
     @Environment(\.openURL) private var openURL
     @State private var showsControls = false
@@ -14,6 +13,7 @@ struct TalkScreen: View {
     @Namespace private var screen
 
     var body: some View {
+        @Bindable var phone = phone
         let ui = phone.ui
         NavigationStack {
             ScrollView { Conversation().frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity).scenePadding() }
@@ -33,11 +33,11 @@ struct TalkScreen: View {
         .sheet(isPresented: $showsControls) { if let controls = phone.controls { ControlsScreen(controls: controls) } }
         .fullScreenCover(item: Binding(get: { phone.training }, set: { if $0 == nil { phone.endTraining() } })) { VoiceScreen(training: $0) }
         .sensoryFeedback(.success, trigger: phone.acceptedCount)
-        .alert("Hands-Free", isPresented: $asksToListen) {
+        .alert("Hands-Free", isPresented: $phone.asksToListen) {
             Button("Cancel", role: .cancel) {}
             Button("Start Listening") { phone.startHandsFree() }
         } message: {
-            Text("The microphone stays on, even when locked. Anyone can say “Hi Jarvis” to start sending speech to your Mac. Say “Bye Jarvis” to return to standby or tap the waveform to turn it off. After a call, listening resumes if iOS allows it.")
+            Text("The microphone stays on in other apps and while locked. Anyone can say “Hey Jarvis” to send speech to your Mac. “Bye Jarvis” returns to standby. Hold the Dynamic Island and tap Mic Off to turn off the mic. Listening resumes after calls if iOS allows.")
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: ui.isHearing) { $1 }   // now the first word isn't lost
         .sensoryFeedback(.warning, trigger: ui.state?.confirm?.id) { $1 != nil }
@@ -58,12 +58,15 @@ struct TalkScreen: View {
         }
         ToolbarItem(placement: .topBarLeading) {
             Button(phone.pausedForCall ? "Cancel Automatic Resume" : phone.ui.handsFree ? "Turn Off Hands-Free" : "Hands-Free", systemImage: phone.pausedForCall ? "mic.slash.fill" : phone.ui.handsFree ? "waveform.circle.fill" : "waveform") {
-                if phone.ui.handsFree || phone.pausedForCall { phone.endHandsFree() } else { asksToListen = true }
+                if phone.ui.handsFree || phone.pausedForCall { phone.endHandsFree() } else { phone.asksToListen = true }
             }
             .disabled(!phone.pausedForCall && !phone.ui.handsFree && phone.ui.isBusy)
         }
+        ToolbarItem(placement: .topBarTrailing) { FaceUnlockButton() }
         ToolbarItem(placement: .topBarTrailing) {
             Menu("More", systemImage: "ellipsis") {
+                Button("Settings", systemImage: "gearshape") { showsControls = true }
+                    .accessibilityIdentifier("jarvis.settings")
                 Picker("Spoken Language", systemImage: "character.bubble", selection: Binding(get: { phone.requestLanguage }, set: { choice in
                     phone.automatic = choice == .auto
                     if choice != .auto { phone.language = choice }
@@ -76,7 +79,6 @@ struct TalkScreen: View {
                 Button("Enable Completion Alerts", systemImage: "bell") { phone.enableNotifications() }
                 Button("Teach This iPhone “Hey Jarvis”", systemImage: "waveform.badge.mic") { phone.beginWakePractice() }.disabled(!phone.canTrain || phone.ui.isBusy)
                 Button("Teach Your Mac Your Voice", systemImage: "person.wave.2") { phone.train() }.disabled(!phone.canTrain)
-                Button("Settings of \(phone.ui.macName ?? "")", systemImage: "slider.horizontal.3") { showsControls = true }
                 Button("App Language", systemImage: "globe") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
                 Menu("Live Screen", systemImage: "macbook") {
                     Picker("Scroll Distance", selection: $scrollDistance) { sizes }.pickerStyle(.menu)

@@ -183,10 +183,15 @@ final class ComputerControl {
 
     // MARK: Keyboard
 
-    func type(_ text: String) async throws {
+    func type(_ text: String, canVerify: Bool = false) async throws {
         let startGeneration = generation
         try check(startGeneration)
-        let spacing: Duration = AppSettings.shared.actionSpeed == .fast ? .milliseconds(4) : .milliseconds(8)
+        // Only batch when Typist can verify the field. Keep the conservative cadence
+        // for terminals, secure fields and keystrokes that could submit a form.
+        let fast = AppSettings.shared.actionSpeed == .fast
+        let batch = fast && canVerify ? 3 : 1
+        let spacing: Duration = .milliseconds(batch > 1 ? 1 : fast ? 4 : 8)
+        var sent = 0
         var remaining = text[...]
         while !remaining.isEmpty {
             try check(startGeneration)
@@ -201,7 +206,8 @@ final class ComputerControl {
                 e?.flags = []   // or a ⌘ from the last shortcut, or one held at the Mac, would turn the text into a command
                 post(e)
             }
-            if !remaining.isEmpty { try await Task.sleep(for: spacing) }
+            sent += 1
+            if !remaining.isEmpty && sent.isMultiple(of: batch) { try await Task.sleep(for: spacing) }
         }
         try check(startGeneration)
     }

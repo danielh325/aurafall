@@ -176,6 +176,22 @@ extension MacTests {
         #expect(server.requests.first?.headers["x-from"] == "2" && server.requests.first?.headers["x-says"] == "1")
     }
 
+    @Test func unlockRequestsSendOnlyTheKeyAndProofOnce() async throws {
+        let server = try await Server { _, n in
+            n == 1 ? .reply(200, #"{"challenge":"AQID"}"#) : .reply(403, #"{"error":"Expired"}"#)
+        }
+        let mac = Mac(server.address, token: "secret")
+        let challenge = try await mac.faceUnlock("key", Data([4, 5, 6]))
+        #expect(challenge.challenge == Data([1, 2, 3]))
+        let error = await #expect(throws: Refused.self) { try await mac.faceUnlock("signature", Data([7, 8, 9])) }
+        #expect(error?.status == 403)
+        #expect(server.requests.count == 2)
+        for (request, expected) in zip(server.requests, [["key": "BAUG"], ["signature": "BwgJ"]]) {
+            #expect(request.path == "/v1/unlock" && request.headers["authorization"] == "Bearer secret")
+            #expect(try JSONDecoder().decode([String: String].self, from: Data(request.body)) == expected)
+        }
+    }
+
     @Test func scrollsOnlyOnceEvenIfTheMacRefuses() async throws {
         let server = try await Server { _, _ in .reply(409, #"{"error":"There is no window to scroll."}"#) }
         let error = await #expect(throws: Refused.self) { try await Mac(server.address, token: "secret").scroll("view", by: -250) }

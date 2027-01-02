@@ -105,3 +105,125 @@ extension SharedAgentTests {
         #expect(try await ask("/v1/voice", method: "GET")["isKnown"] as? Bool == true && scene.requests.isEmpty)
     }
 }
+
+extension SharedAgentTests {
+    @MainActor @Test func continualVoiceUsesOnlyOriginalMatches() throws {
+        let folder = emptyFolder(), check = VoiceCheck(folder: folder), settings = AppSettings.shared
+        let saved = (settings.onlyMyVoice, settings.learnFromRequests)
+        defer {
+            (settings.onlyMyVoice, settings.learnFromRequests) = saved
+            try? FileManager.default.removeItem(at: folder)
+        }
+        (settings.onlyMyVoice, settings.learnFromRequests) = (true, true)
+        let profile = VoiceCheck.Profile(microphone: "desk", voice: voice(1))
+        try check.save([profile])
+        check.microphone = "desk"
+        let fingerprint = check.fingerprint, clear = voice(0.8), near = voice(0.35)
+        #expect(check.observation([(clear, 31_999)]) == nil)
+        #expect(check.observation([(voice(0.49), 48_000)]) == nil)
+        #expect(check.observation([(clear, 32_000), (voice(0.1), 10_000)]) == nil)
+        #expect(check.observation([([Float.nan], 32_000)]) == nil)
+        let one = try #require(check.observation([(clear, 32_000)]))
+        check.accept(one)
+        check.accept(one)
+        #expect(check.requestVerdict(on: near, lasting: 3, of: nil) == .unsure)
+        check.accept(one)
+        #expect(check.requestVerdict(on: near, lasting: 3, of: nil) == .owner)
+        #expect(check.verdict(on: near, lasting: 3) == .unsure)
+        let weak = [Float(0.35), 0.25, sqrt(Float(0.815))] + [Float](repeating: 0, count: 189)
+        #expect(check.requestVerdict(on: weak, lasting: 3, of: nil) == .unsure)
+        #expect(VoiceCheck.$phone.withValue(PhoneEar("phone", id: UUID())) { check.requestVerdict(on: near, lasting: 3, of: nil) } == .unsure)
+        #expect(check.requestVerdict(on: voice(0.30), lasting: 3, of: nil) != .owner)
+        #expect(check.observation([(near, 48_000)]) == nil)
+        #expect(check.profiles == [profile] && check.fingerprint == fingerprint)
+        #expect(try FileManager.default.attributesOfItem(atPath: check.adaptationFile.path)[.posixPermissions] as? Int == 0o600)
+        let restored = VoiceCheck(folder: folder)
+        restored.microphone = "headset"
+        #expect(restored.adaptation.count == 3 && restored.requestVerdict(on: near, lasting: 3, of: nil) == .unsure)
+        restored.microphone = "desk"
+        #expect(restored.requestVerdict(on: near, lasting: 3, of: nil) == .owner)
+        settings.learnFromRequests = false
+        check.accept(one)
+        #expect(check.adaptation.count == 3 && check.requestVerdict(on: near, lasting: 3, of: nil) == .unsure)
+        settings.learnFromRequests = true
+        check.forgetAdaptation()
+        check.accept(one)
+        #expect(check.adaptation.count == 0 && VoiceCheck(folder: folder).profiles == [profile])
+        check.accept(check.observation([(clear, 32_000)]))
+        try check.save([profile, VoiceCheck.Profile(microphone: "guest", voice: clear, guest: "Guest")])
+        #expect(check.observation([(clear, 32_000)]) == nil)
+        #expect(VoiceCheck(folder: folder).adaptation.count == 0)
+        try Data("corrupt".utf8).write(to: check.adaptationFile)
+        #expect(VoiceCheck(folder: folder).adaptation.count == 0)
+    }
+
+    @MainActor @Test func continualVoiceOnIPhoneCountsOnceAndSeparatesPhones() async throws {
+        let scene = try await PhoneScene(), settings = AppSettings.shared, folder = emptyFolder()
+        let saved = (settings.onlyMyVoice, settings.learnFromRequests, VoiceCheck.shared)
+        let check = VoiceCheck(folder: folder), lock = PretendLockScreen(), original = scene.session.unlocker
+        scene.session.unlocker = lock.unlock
+        defer {
+            scene.session.unlocker = original
+            scene.end()
+            (settings.onlyMyVoice, settings.learnFromRequests, VoiceCheck.shared) = saved
+            try? FileManager.default.removeItem(at: folder)
+        }
+        (settings.onlyMyVoice, settings.learnFromRequests, VoiceCheck.shared) = (true, true, check)
+        try check.save([.init(microphone: "desk", voice: voice(1))])
+        let phone = try scene.pair("iPhone", platform: "ios"), other = try scene.pair("iPhone", platform: "ios")
+        scene.link.words = { _, _ in
+            VoiceCheck.phone?.observation = check.observation([(voice(0.8), 48_000)])
+            return ("tell me something about the moon", .owner)
+        }
+        let audio = Wave.encode([Float](repeating: 0.1, count: 32_000), rate: 16_000)
+        func send(_ extra: [String: String] = [:], id: UUID = UUID()) async throws {
+            let headers = ["X-Request-ID": id.uuidString, "Content-Type": "audio/wav"].merging(extra) { $1 }
+            let result = try await scene.ask("POST", "/v1/say", phone.token, headers, audio)
+            #expect(result.status == 200)
+        }
+        try await send()
+        lock.locked = false
+        try await send(["X-Locked": "1"])
+        try await send(["X-Pause-Learning": "1"])
+        #expect(check.adaptation.count == 0)
+        let id = UUID()
+        try await send(id: id)
+        try await send(id: id)
+        let mine = try await scene.ask("GET", "/v1/voice", phone.token).json
+        #expect(mine["learning"] as? Bool == true && mine["learnedRequests"] as? Int == 1)
+        #expect(try await scene.ask("GET", "/v1/voice", other.token).json["learnedRequests"] as? Int == 0)
+        scene.link.remove(phone.id)
+        #expect(check.adaptation.count == 0)
+    }
+
+    @MainActor @Test func continualVoiceFromRealModel() async throws {
+        let check = try await ownersCheck(), settings = AppSettings.shared
+        let saved = (settings.onlyMyVoice, settings.learnFromRequests)
+        defer {
+            (settings.onlyMyVoice, settings.learnFromRequests) = saved
+            try? check.save([])
+        }
+        (settings.onlyMyVoice, settings.learnFromRequests) = (true, true)
+        check.microphone = "Mac"
+        let words = "Please look up the weather in the city for the rest of the week and tell me when I should bring a jacket or an umbrella."
+        await record(["Samantha", "Albert"].map { ($0, 175, words) })
+        for speaker in ["Samantha", "Albert"] {
+            let ear = OwnWords(check, request: true)
+            let result = try await ear.words(in: spoken(words, by: speaker), by: { _ in words })
+            #expect((result.who == .owner) == (speaker == "Samantha"))
+            #expect((ear.observation != nil) == (speaker == "Samantha"))
+            check.accept(ear.observation)
+        }
+        #expect(check.adaptation.count == 1)
+        let phone = PhoneEar("iPhone", id: UUID())
+        try await VoiceCheck.$phone.withValue(phone) {
+            let samples = try spoken(words, by: "Samantha")
+            let wake = OwnWords(check)
+            _ = try await wake.words(in: samples, by: { _ in words })
+            #expect(phone.observation == nil)
+            _ = try await OwnWords(check, request: true).words(in: samples, by: { _ in words })
+            check.accept(phone.observation)
+        }
+        #expect(check.adaptation.count == 2 && check.adaptation.inputs.count == 2)
+    }
+}

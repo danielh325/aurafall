@@ -31,7 +31,7 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Aurafall makes sure it’s you before your Mac learns a voice or an important setting changes.</string>
+	<string>Aurafall makes sure it’s you before unlocking your Mac, teaching it a voice or changing an important setting.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
     <string>Jarvis listens for greetings and goodbyes on this iPhone while hands-free is on.</string>
     <key>NSLocalNetworkUsageDescription</key>

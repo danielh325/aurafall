@@ -15,7 +15,11 @@ private func throughTheRoom(_ reply: [Float]) -> [Float] {
     let distorted = reply.map { tanh($0 / 2) * 2 }, padded = [Float](repeating: 0, count: tail - 1 + late) + distorted
     var out = [Float](repeating: 0, count: reply.count)
     vDSP_conv(padded, 1, response.reversed(), 1, &out, 1, vDSP_Length(reply.count), vDSP_Length(tail))
-    return out.map { $0 + .random(in: -0.0005...0.0005) }
+    // Hold the simulated room noise fixed across runs, including A/B comparisons.
+    return out.map {
+        seed = seed &* 1_664_525 &+ 1_013_904_223
+        return $0 + (Float(seed >> 16) / 32_768 - 1) * 0.0005
+    }
 }
 private let reply = "I moved the meeting to half past three and told Sam about it. The notes from this morning are in the shared folder, and the last build passed without any errors."
 private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSquare(x) + 1e-12) }
@@ -29,7 +33,7 @@ private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSqu
     #expect(!ear.knowsTheRoom)
     for (n, talks) in [false, false, true].enumerated() {
         ear.begin()
-        var clean: [Float] = [], noticed: [Double] = []
+        var clean: [Float] = [], noticed: [Double] = [], pauses: [Double] = []
         for at in stride(from: 0, to: 8 * second, by: part) {
             let time = 500 + 60 * Double(n) + Double(at) / 16_000
             let mic = (at..<at + part).map { i in (echo.indices.contains(i) ? echo[i] : 0) + (talks && voice.indices.contains(i - begins) ? voice[i - begins] : 0) }
@@ -39,7 +43,11 @@ private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSqu
             let (sound, isTalking) = ear.hear(mic, at: time)
             if at % (2 * part) != 0 { ear.playing(known, at: time) }
             clean += sound
-            if isTalking { noticed.append(Double(at + part) / 16_000) }
+            if isTalking {
+                let seconds = Double(at + part) / 16_000
+                noticed.append(seconds)
+                if ear.hasClearSpeech { pauses.append(seconds) }
+            }
         }
         #expect(clean.count > 8 * second - 5000)
         // It takes a few seconds to learn how the room sounds, but only once.
@@ -47,14 +55,32 @@ private func loudness(_ x: ArraySlice<Float>) -> Float { 10 * log10(vDSP.meanSqu
         #expect(ear.knowsTheRoom)
         // For a moment the rest can still sound like a voice. Then the words tell, see `theReplyItselfIsNobodyTalking`.
         #expect(n == 0 || noticed.filter { $0 <= 5 }.count <= 4, "\(noticed)")
+        #expect(pauses.allSatisfy { talks && $0 > 5 }, "Echo alone would pause at \(pauses)")
         if talks {
+            #expect(pauses.contains { $0 < 6.2 }, "\(pauses)")
             #expect(noticed.contains { $0 > 5 && $0 < 6.2 }, "\(noticed)")
             #expect(ear.words().count > voice.count / 2)
         }
     }
 }
 
-/// Aurafall falls silent as soon as somebody seems to talk. What it hears from then on tells who that is.
+@Test func aLoudEchoWithClicksDoesNotPauseTheReply() throws {
+    let played = try spoken("The notes from this morning are in the shared folder, and the last build passed without any errors.", by: "Karen")
+    let echo = throughTheRoom(played), ear = TalkOver(), part = 1600
+    ear.begin()
+    for at in stride(from: 0, to: played.count - part, by: part) {
+        let time = 500 + Double(at) / 16_000
+        var mic = Array(echo[at..<at + part])
+        // A 10 ms burst every 700 ms, even when the echo already sounds like speech.
+        if at % (7 * part) == 0 {
+            for i in 0..<160 { mic[i] += 0.15 * sin(Float(i) * 0.6) }
+        }
+        ear.playing(Array(played[at..<at + part]), at: time)
+        if ear.hear(mic, at: time).isTalking { #expect(!ear.hasClearSpeech) }
+    }
+}
+
+/// The phone uses this quiet interval to tell when the playback echo has ended.
 @Test func afterAPauseOnlyTheirVoiceIsLeft() throws {
     let second = 16_000, begins = 5 * second, paused = begins + second / 2, end = 8 * second, part = 1600
     let said = try spoken(reply, by: "Daniel").prefix(paused), played = said + [Float](repeating: 0, count: end - said.count), echo = throughTheRoom(Array(played))
@@ -137,49 +163,237 @@ func e2eTalkingOverAReply() async throws {
     let mac = PretendMac()
     Tools.standIn = { await mac.run($0, $1) }
     await Dictation.shared.load()
-    let player = voice.player
-    var isPaused = false, pauses = 0
-    voice.player = ({ (isPaused, pauses) = (true, pauses + 1); return true }, { isPaused = false })
-    defer { voice.player = player; voice.stop(); Agent.shared.interrupt(); (Tools.standIn, settings.speakReplies, settings.claudePath, session.phase) = (nil, true, path, .idle); try? FileManager.default.removeItem(at: silentClaude) }
+    defer { voice.stop(); Agent.shared.interrupt(); (Tools.standIn, settings.speakReplies, settings.claudePath, session.phase) = (nil, true, path, .idle); try? FileManager.default.removeItem(at: silentClaude) }
     let played = try spoken(reply, by: "Daniel"), echo = throughTheRoom(played), format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!, part = 1600
     let everyone = VoiceCheck.shared, samantha = try await ownersCheck()
     defer { (VoiceCheck.shared, settings.onlyMyVoice) = (everyone, false); for profile in samantha.profiles { try? samantha.forget(profile) } }
     let wait = "No wait, open the calendar and look at tomorrow", friday = "What about the meeting on Friday?"
-    // `alarm`: so many seconds before they begin, it pauses for nothing.
+    // `alarm`: a spurious detection this many seconds before the interruption.
     let every: [(words: String, speaker: String, key: String, isOnlyHer: Bool, alarm: Double?)] = [
         ("", "", "", false, nil), (wait, "Samantha", "calendar", false, nil), (friday, "Rishi", "friday", false, nil), ("Actually, tell Claude Code to run the tests again", "Karen", "tests", false, nil),
         (wait, "Samantha", "calendar", true, nil), (friday, "Samantha", "friday", true, nil), (friday, "Rocko (English (US))", "", true, nil),
         ("The meeting should be at four", "Samantha", "four", true, nil), ("Can you also send it to my sister", "Karen", "sister", false, nil),
         ("The meeting should be at four", "Samantha", "four", true, 0.8), ("The meeting should be at four", "Samantha", "four", true, 0.3),
         ("Make it five", "Samantha", "make it", true, nil), ("Make it five", "Karen", "make it", false, nil), ("Make it five", "Rocko (English (US))", "", true, nil)]
-    for (words, speaker, key, isOnlyHer, alarm) in every {
+    let extra: [(String, String, String, Bool, Double?, Int)] = [
+        ("Make it five", "Samantha", "make it", true, nil, 4),
+        ("Make it five", "Samantha", "make it", true, nil, 45),
+        ("Make it five", "Samantha", "make it", true, nil, 76),
+        ("Wait", "Samantha", "quiet", true, nil, 65),
+        ("Stop", "Samantha", "quiet", true, nil, 47),
+        ("Um", "Samantha", "", true, nil, 45),
+        ("Uh, um", "Samantha", "", false, nil, 57),
+        ("Hmm", "Samantha", "", true, nil, 30)
+    ]
+    for (words, speaker, key, isOnlyHer, alarm, start) in extra + every.map({ ($0.words, $0.speaker, $0.key, $0.isOnlyHer, $0.alarm, 30) }) {
         (VoiceCheck.shared, settings.onlyMyVoice) = (isOnlyHer ? samantha : everyone, isOnlyHer)
         Agent.shared.interrupt()
         session.phase = .idle
         #expect(await voice.prepare())
         session.micOn = true
         voice.setMuted(true, saying: reply)
-        let sent = session.transcript.count, talk = words.isEmpty ? [] : try spoken(words, by: speaker).map { $0 * 0.6 }, begins = 48_000, clock = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-        var stopped: Int?, silentAt: Int?, next = 0   // `next`: how much of the reply was played
-        (isPaused, pauses) = (false, 0)
+        let sent = session.transcript.count, talk = words.isEmpty ? [] : try spoken(words, by: speaker).map { $0 * 0.6 }, begins = start * part, clock = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+        var stopped: Int?, pausedAt: Int?, next = 0, now = 0
+        let pause = voice.pauseReply
+        defer { voice.pauseReply = pause }
+        voice.pauseReply = {
+            pausedAt = now
+            return { pausedAt = nil }
+        }
         for at in stride(from: 0, to: played.count + 112_000, by: part) {
             try await Task.sleep(for: .seconds(max(0.001, Double(at + part) / 16_000 - (AVAudioTime.seconds(forHostTime: mach_absolute_time()) - clock))))   // a part comes when it is over
+            now = at
             if let alarm, at == begins - Int(alarm * 10) * part { voice.tap.onTalkOver?() }
             if stopped == nil, !voice.canBeTalkedOver { stopped = at }
-            if silentAt == nil, at > begins, isPaused || stopped != nil { silentAt = at }
-            let isPlaying = next + part <= played.count && stopped == nil && !isPaused, buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part)))
+            let isPlaying = next + part <= played.count && stopped == nil && pausedAt == nil, buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part)))
             if stopped == nil { voice.tap.talkOver.playing(isPlaying ? Array(played[next..<next + part]) : [Float](repeating: 0, count: part), at: clock + Double(at) / 16_000) }
-            if next + part > played.count, stopped == nil, !isPaused { voice.setMuted(false); stopped = at }
+            if next + part > played.count, stopped == nil {
+                await voice.heardOut()
+                voice.setMuted(false)
+                stopped = at
+            }
             buffer.frameLength = AVAudioFrameCount(part)
             for i in 0..<part {
                 buffer.floatChannelData![0][i] = (isPlaying ? echo[next + i] : .random(in: -0.0005...0.0005)) + (talk.indices.contains(at + i - begins) ? talk[at + i - begins] : 0)
             }
             if isPlaying { next += part }
             voice.tap.ingest(buffer, at: clock + Double(at) / 16_000)
+            if let stopped, at >= max(stopped, begins + talk.count) + 48_000 { break }
         }
         let requests = session.transcript.dropFirst(sent).filter { $0.hasPrefix("You:") }
-        print("TALKOVER\t\(isOnlyHer ? "only Samantha counts, " : "")\(speaker): \(words)\(alarm == nil ? "" : " (after a false alarm)")\tsilent after \(String(format: "%.1f", Double((silentAt ?? 0) - begins) / 16_000)) s, stopped after \(String(format: "%.1f", Double((stopped ?? 0) - begins) / 16_000)) s, \(pauses) pauses\t→\t\(Array(requests))")
-        // It is silent at once, whoever it is. Then it goes on to the end, or it is their turn.
-        if key.isEmpty { #expect(requests.isEmpty && next + part > played.count) } else { #expect(requests.count == 1 && requests.allSatisfy { $0.lowercased().contains(key) } && (silentAt ?? .max) - begins < 16_000 && next + part <= played.count) }
+        let quietAt = pausedAt ?? stopped ?? Int.max
+        let outcome = next + part > played.count ? "played through" : "interrupted"
+        print("TALKOVER\t\(isOnlyHer ? "only Samantha counts, " : "")\(speaker): \(words)\(alarm == nil ? "" : " (after a false alarm)") at \(Double(begins)/16_000) s\t\(outcome) after \(String(format: "%.1f", Double((stopped ?? 0) - begins) / 16_000)) s\t→\t\(Array(requests))")
+        if key.isEmpty {
+            #expect(requests.isEmpty && next + part > played.count)
+        } else {
+            // The recognizer writes the time as either “four” or “4”.
+            let matches = requests.allSatisfy { request in
+                request.lowercased().contains(key) || key == "four" && Voice.words(request).suffix(2) == ["at", "4"]
+            }
+            if key == "quiet" { #expect(requests.isEmpty) } else { #expect(requests.count == 1 && matches) }
+            print("Audible cutoff at \(Double(quietAt - begins) / 16_000) s")
+            #expect(quietAt >= begins && quietAt - begins < 16_000 && stopped != nil && next + part <= played.count)
+        }
+    }
+}
+
+@Test func hesitationDoesNotBecomeAnInterruption() {
+    var check = TalkOver.Interruption()
+    check.countsSentences = true
+    let reply = ["the", "meeting", "at", "five"]
+    func accepts(_ words: [String]) -> Bool {
+        check.isReal(words, over: reply, isStop: false, isSure: true)
+    }
+    for filler in [["um"], ["uhh"], ["ummm", "hmm"], ["mm", "hm"], ["嗯", "啊"], ["um", "the", "meeting"]] {
+        for _ in 0..<3 {
+            #expect(!accepts(filler))
+            #expect(!check.isLikely())
+        }
+    }
+    #expect(accepts(["um", "wait"]))
+    #expect(!accepts(["uh", "open"]))
+    #expect(accepts(["open", "notes"]))
+}
+
+/// Offline recordings, 16 kHz mono WAV. Each speaker has four enrollment clips,
+/// disjoint speech and hesitation clips. No recordings are saved by the test.
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_OVERLAP"] != nil))
+func recordedInterruptions() async throws {
+    let root = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["AURAFALL_OVERLAP"]))
+    func clip(_ speaker: Int, _ name: String) throws -> [Float] {
+        try #require(Wave.decode(Data(contentsOf: root.appendingPathComponent("\(speaker)-\(name).wav"))))
+    }
+    try #require(await Dictation.shared.load())
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let voice = Voice.shared, session = Session.shared, old = VoiceCheck.shared, settings = AppSettings.shared
+    let oldOnly = settings.onlyMyVoice, oldMic = session.micOn
+    defer {
+        voice.setMuted(false)
+        (VoiceCheck.shared, settings.onlyMyVoice, session.micOn) = (old, oldOnly, oldMic)
+        try? FileManager.default.removeItem(at: folder)
+    }
+    let played = try spoken(reply, by: "Daniel"), echo = throughTheRoom(played), part = 1600
+    let ear = voice.tap.talkOver
+    for owner in 0..<4 {
+        let check = VoiceCheck(folder: folder.appendingPathComponent(String(owner)))
+        try await check.learn((0..<4).map { try clip(owner, String($0)) }, microphone: "Mac")
+        (VoiceCheck.shared, settings.onlyMyVoice, session.micOn) = (check, true, true)
+        for (speaker, label, start) in [(owner, "speech0", 11), (owner, "speech1", 54), ((owner+1)%4, "speech0", 28), (owner, "um0", 37), (owner, "um1", 48)] {
+            if label.hasPrefix("um"), !FileManager.default.fileExists(atPath: root.appendingPathComponent("\(speaker)-\(label).wav").path) { continue }
+            let speech = try clip(speaker, label)
+            voice.setMuted(true, saying: reply)
+            var delay: Int?
+            for at in stride(from: 0, to: min(played.count - part, start * part + speech.count + 8000), by: part) {
+                let time = 500 + Double(at) / 16_000
+                ear.playing(Array(played[at..<at + part]), at: time)
+                let mic = (at..<at+part).map { echo[$0] + (speech.indices.contains($0 - start * part) ? speech[$0 - start * part] : 0) }
+                if ear.hear(mic, at: time).isTalking {
+                    await voice.talkedOver()
+                    if !voice.canBeTalkedOver { delay = at / part + 1 - start; break }
+                }
+            }
+            let shouldStop = owner == speaker && label.hasPrefix("speech")
+            print("RECORDED", owner, speaker, label, delay ?? -1)
+            #expect(shouldStop ? (delay ?? -1) > 0 : delay == nil, "owner \(owner), speaker \(speaker), \(label)")
+        }
+    }
+}
+
+extension SharedAgentTests {
+    @MainActor @Test func cutoffPausesBeforeRecognitionAndFinishesShortWords() async throws {
+        let voice = Voice(), session = Session.shared, settings = AppSettings.shared
+        let saved = (settings.listeningSounds, session.micOn, settings.onlyMyVoice, OwnWords.english)
+        (settings.listeningSounds, session.micOn, settings.onlyMyVoice) = (false, true, false)
+        defer {
+            voice.setMuted(false)
+            (session.micOn, settings.listeningSounds, settings.onlyMyVoice, OwnWords.english) = (saved.1, saved.0, saved.2, saved.3)
+        }
+        let ear = voice.tap.talkOver, part = 1600
+        let speech = try spoken("Wait a second please", by: "Samantha")
+        let zeros = [Float](repeating: 0, count: part)
+        var offset = 0
+        func feed(_ samples: [Float]) {
+            let time = 500 + Double(offset) / 16_000
+            ear.playing(zeros, at: time)
+            _ = ear.hear(samples, at: time)
+            offset += part
+        }
+        func begin() throws {
+            voice.setMuted(true, saying: reply)
+            offset = 0
+            while offset + part <= speech.count && !ear.hasClearSpeech {
+                feed(Array(speech[offset..<offset + part]))
+            }
+            try #require(ear.hasClearSpeech)
+        }
+        var pauses = 0, resumes = 0, reads = 0
+        voice.pauseReply = {
+            pauses += 1
+            return { resumes += 1 }
+        }
+        OwnWords.english = { _ in
+            #expect(pauses > resumes)
+            reads += 1
+            return "Um"
+        }
+        try begin()
+        await voice.talkedOver()
+        #expect(pauses == 1 && resumes == 0 && reads == 1)
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(voice.canBeTalkedOver && resumes == 1 && reads == 1)
+
+        // A late timeout belonging to a previous reply cannot restart it.
+        try begin()
+        await voice.talkedOver()
+        try begin()
+        reads = 0
+        OwnWords.english = { _ in
+            reads += 1
+            return reads == 1 ? nil : "Stop"
+        }
+        await voice.talkedOver()
+        #expect(voice.canBeTalkedOver)
+        feed(zeros)
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(!voice.canBeTalkedOver && reads == 2)
+        #expect(pauses == 3 && resumes == 1)
+    }
+}
+
+extension SharedAgentTests {
+    @MainActor @Test func cutoffInStandbyRequiresAnUnlockedMacAndKnownSpeaker() async throws {
+        let voice = Voice(), session = Session.shared, settings = AppSettings.shared
+        let saved = (settings.listeningSounds, session.micOn, settings.onlyMyVoice, VoiceCheck.shared, Voice.isScreenLocked, OwnWords.english)
+        let check = try await ownersCheck()
+        defer {
+            voice.setMuted(false)
+            (session.micOn, settings.listeningSounds, settings.onlyMyVoice) = (saved.1, saved.0, saved.2)
+            (VoiceCheck.shared, Voice.isScreenLocked, OwnWords.english) = (saved.3, saved.4, saved.5)
+            for profile in check.profiles { try? check.forget(profile) }
+        }
+        settings.listeningSounds = false
+        (settings.onlyMyVoice, VoiceCheck.shared) = (true, check)
+        let text = "Make the text on this page bigger"
+        OwnWords.english = { _ in text }
+        let sent = session.transcript.count
+        for (speaker, locked) in [("Samantha", true), ("Rocko (English (US))", false), ("Samantha", false)] {
+            Voice.isScreenLocked = { locked }
+            // Arm the tap without opening a real microphone, then switch to standby.
+            session.micOn = true
+            voice.setMuted(true, saying: reply)
+            session.micOn = false
+            let speech = try spoken(text, by: speaker), part = 1600, ear = voice.tap.talkOver
+            for at in stride(from: 0, through: speech.count - part, by: part) {
+                let time = 500 + Double(at) / 16_000
+                ear.playing([Float](repeating: 0, count: part), at: time)
+                if ear.hear(Array(speech[at..<at + part]), at: time).isTalking {
+                    await voice.talkedOver()
+                    if !voice.canBeTalkedOver { break }
+                }
+            }
+            #expect(voice.canBeTalkedOver == (locked || speaker != "Samantha"))
+            #expect(session.transcript.count == sent && !session.micOn)
+        }
     }
 }

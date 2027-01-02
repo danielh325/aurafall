@@ -11,6 +11,11 @@ struct HelpScreen: View {
                 Section("Talking") {
                     Text("Hold the button while you talk and let go to send. Or tap it and just talk: it sends when you pause, or when you tap again.")
                 }
+                Section("Dynamic Island") {
+                    Text("Tap the waveform in Jarvis and choose Start Listening. Switch apps and say “Hey Jarvis”. Hold the Dynamic Island for controls.")
+                    Text("Say “Bye Jarvis” for standby. Tap Mic Off to turn off the microphone. Calls or the eight-hour system limit can end a session.")
+                    Text("Add Start Hands-Free to Control Center to start again without opening Jarvis.")
+                }
                 Section("Without Opening the App") {
                     Text("Add the Talk control to Control Center or your Lock Screen, or choose it for the Action button. Two soft notes mean it’s listening. It also works while your iPhone is locked, so anyone who holds it can use it.")
                     SiriTipView(intent: TalkIntent()).siriTipViewStyle(.automatic)

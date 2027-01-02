@@ -25,6 +25,7 @@ struct TeachingSettings: View {
 
     private var overview: some View {
         Form {
+            SettingsNote(.teach, "Practice with sample questions or add a rule for how to answer and act.")
             conflictSection
             mergeSection
             ruleSection

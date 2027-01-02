@@ -27,6 +27,8 @@ import UIKit
         didSet { UserDefaults.standard.set(automatic, forKey: "automatic") }
     }
     var requestLanguage: Lang { automatic && ui.state?.auto == true ? .auto : language }
+    var asksToListen = false
+    private var microphoneReady = false
     var sharedPair: PairingLink?
     private(set) var personalWake = PersonalWake.load()
     private(set) var practicingWake = false
@@ -96,6 +98,7 @@ import UIKit
 
     private init() {
         readVault()
+        island.onDismiss = { [weak self] in self?.endHandsFree() }
         sound.onResume = { [weak self] allowed in
             guard let self, self.recovery == .interrupted else { return }
             self.recovery.ended(allowed: allowed)
@@ -153,7 +156,7 @@ import UIKit
 
     /// That's only for about half a minute. From then on the Lock Screen says that the reply takes opening the app.
     private func fallAsleep() {
-        hasSlept = true
+        hasSlept = !ui.handsFree
         backgroundExpired = true
         if isAloud && !ui.handsFree && !pausedForCall, let activity = ui.activity { island.show(activity, isLast: true) }
         // Expiration belongs to this lease. Never end a newer request's lease.
@@ -221,6 +224,7 @@ import UIKit
         practicingWake = false
         endHandsFree()
         endTraining()
+        UserDefaults.standard.removeObject(forKey: "handsFreeConsent")
         UserDefaults.standard.removeObject(forKey: "trained")   // the next Mac doesn't know the voice
         notifying?.cancel()
         notifying = nil
@@ -455,6 +459,10 @@ import UIKit
     func pressOutside() async -> Bool {
         let isOpen = UIApplication.shared.applicationState != .background
         guard isOpen || mac != nil && AVAudioApplication.shared.recordPermission == .granted && island.isAllowed else { return false }
+        if !isOpen && !ui.isListening && !ui.handsFree {
+            guard !practicingWake, training == nil, uptime() - talkingEnded >= Self.samePress else { return true }
+            guard island.appear(.init(step: .listening, status: String(localized: "Listening"))) else { return false }
+        }
         // Answer from the Island means record an answer. In an idle conversation
         // the ordinary Talk toggle would otherwise send the phone to standby.
         if isConversing && ui.activity?.step == .asking && !sound.isMidSentence { awaitName() }
@@ -708,6 +716,23 @@ import UIKit
 }
 
 extension Phone {
+    /// Start only from an authenticated user action, after the in-app disclosure.
+    func startOutside() async -> Bool {
+        if ui.handsFree { return true }
+        guard mac != nil, !practicingWake, !pausedForCall, training == nil, !ui.isBusy, island.isAllowed,
+              UserDefaults.standard.bool(forKey: "handsFreeConsent"),
+              AVAudioApplication.shared.recordPermission == .granted, WakePhrase.isAuthorized else { return false }
+        startHandsFree()
+        // An audio intent must stay alive until the Live Activity and microphone are both running.
+        let deadline = uptime() + 6
+        while !microphoneReady && listeningLoop != nil && !Task.isCancelled && uptime() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if microphoneReady { return true }
+        endHandsFree()
+        return false
+    }
+
     private func tryResuming() {
         guard mac != nil, !practicingWake, training == nil, listeningLoop == nil,
               recovery.beginIfReady(busy: ui.isBusy) else { return }
@@ -739,10 +764,20 @@ extension Phone {
                 recovery = .ready
                 return
             }
+            var starting = ui
+            starting.handsFree = true
+            starting.pausedForCall = false
+            starting.inConversation = false
+            guard let activity = starting.activity, island.appear(activity) else {
+                endHandsFree()
+                ui.notice = Notice(text: String(localized: "Allow Live Activities for Jarvis in Settings, then start Hands-Free again."), needsSettings: true)
+                return
+            }
+            UserDefaults.standard.set(true, forKey: "handsFreeConsent")
+            hasSlept = false
             update { $0.handsFree = true; $0.pausedForCall = false; $0.inConversation = false }
             sound.caller = 0
             if !resuming { tally = Tally(); diary.note(.on) }
-            if let activity = ui.activity { island.appear(activity) }
             while !Task.isCancelled {
                 if ui.isSpeaking && (sound.isInUse || !sound.isTalkedOver) || ui.isSending || ui.isListening {   // a new line waits for what was said over the last one
                     try? await Task.sleep(for: .milliseconds(100))
@@ -800,6 +835,7 @@ extension Phone {
         checkingName = nil
         listeningLoop?.cancel()
         listeningLoop = nil
+        microphoneReady = false
         guard ui.handsFree else { ui.pausedForCall = recovery.pending; return }
         if !recovery.pending { diary.note(.off) }
         if !ui.isListening { talking?.cancel() }
@@ -825,6 +861,7 @@ extension Phone {
             sound.isFinished = false
             sound.isHeld = false
             let samples = try await sound.record(withNotes: false, live: active ? live : nil, wake: wake) { volume in
+                if ui.handsFree && !Task.isCancelled { microphoneReady = true }
                 if case .starting = recovery, !Task.isCancelled {
                     recovery = .idle
                     diary.note(.resumed)

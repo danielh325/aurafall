@@ -33,6 +33,27 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.buttons["Talk"].exists)
     }
 
+    @MainActor func testHandsFreeRequestFromHomeScreen() async throws {
+        let app = try await open(["JARVIS_WORDS": "hey jarvis open chrome"])
+        let voice = try Data(contentsOf: Self.microphone)
+        try Data().write(to: Self.microphone)
+        app.buttons["Hands-Free"].tap()
+        app.alerts.buttons["Start Listening"].tap()
+        allow("microphone")
+        allow("speech recognition")
+        XCTAssert(app.buttons["Turn Off Hands-Free"].waitForExistence(timeout: 8))
+        XCUIDevice.shared.press(.home)
+        try voice.write(to: Self.microphone)
+        try await Task.sleep(for: .seconds(10))
+        try Data().write(to: Self.microphone)
+        shoot("island")
+        XCTAssertNotEqual(app.state, .runningForeground)
+        app.activate()
+        XCTAssert(app.staticTexts["Chrome is open."].waitForExistence(timeout: 8))
+        app.buttons["Turn Off Hands-Free"].tap()
+        XCTAssert(app.buttons["Hands-Free"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testTyping() async throws {
         let app = try await open()
         app.buttons["Type"].tap()
@@ -231,6 +252,30 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.buttons["Talk"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testPhoneSettingsAndSearch() async throws {
+        let app = try await open()
+        openSettings(app)
+        page("Live Screen", app).tap()
+        XCTAssert(app.staticTexts["Calendar is open."].waitForExistence(timeout: 5))
+        let contrast = app.buttons["Contrast"]
+        XCTAssert(contrast.waitForExistence(timeout: 5))
+        contrast.tap()
+        XCTAssert(contrast.isSelected)
+        shoot("phone-preview")
+        app.buttons["Dark"].tap()
+        app.navigationBars["Live Screen"].buttons.firstMatch.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssert(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Face ID")
+        let face = page("Face ID", app)
+        XCTAssert(face.waitForExistence(timeout: 5))
+        XCTAssertFalse(page("Live Screen", app).exists)
+        face.tap()
+        XCTAssert(app.buttons["Unlock Mac with Face ID"].waitForExistence(timeout: 5))
+        shoot("phone-face")
+    }
+
     /// The real question of iOS, on a simulated iPhone with a Home button. The others only have a face.
     @MainActor func testOnlyTheRightFingerCounts() async throws {
         let context = LAContext()
@@ -273,8 +318,11 @@ final class FlowTests: XCTestCase {
         XCTAssert(aloud.waitForExistence(timeout: 5))
         shoot("settings-voice")
         let changed = aloud.value as? String == "1" ? "0" : "1"
-        aloud.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()   // the middle of the row does nothing
-        await fulfillment(of: [expectation(for: NSPredicate(format: "value == %@", changed), evaluatedWith: aloud)], timeout: 10)
+        // The outer accessibility element includes the label. Tap the actual switch.
+        let toggle = aloud.switches.firstMatch
+        if toggle.exists { toggle.tap() } else { aloud.tap() }
+        let savedValue = app.switches.matching(NSPredicate(format: "label == %@ AND value == %@", "Read replies aloud", changed)).firstMatch
+        XCTAssertTrue(savedValue.waitForExistence(timeout: 10))
 
         app.terminate()
         app.launch()   // now only the Mac can know what was changed
@@ -283,14 +331,20 @@ final class FlowTests: XCTestCase {
         XCTAssert(aloud.waitForExistence(timeout: 5))
         XCTAssertEqual(aloud.value as? String, changed)
 
-        app.navigationBars.buttons.firstMatch.tap()
-        page("Stay awake", app).tap()
+        app.navigationBars["Voice and language"].buttons.firstMatch.tap()
+        let awake = page("Stay awake", app)
+        for _ in 0..<3 where !awake.isHittable { app.swipeUp() }
+        XCTAssertTrue(awake.waitForExistence(timeout: 5))
+        awake.tap()
         app.buttons["Start"].firstMatch.tap()
         XCTAssert(app.staticTexts["Saved."].waitForExistence(timeout: 10))
         shoot("settings-saved")
 
-        app.navigationBars.buttons.firstMatch.tap()
-        page("Tasks and shortcuts", app).tap()
+        app.navigationBars["Stay awake"].buttons.firstMatch.tap()
+        let tasks = page("Tasks and shortcuts", app)
+        if !tasks.isHittable { app.swipeUp() }
+        XCTAssertTrue(tasks.waitForExistence(timeout: 5))
+        tasks.tap()
         app.buttons["New task"].firstMatch.tap()
         let start = app.navigationBars["New task"].buttons["Start"]
         XCTAssert(start.waitForExistence(timeout: 5))
@@ -310,7 +364,7 @@ final class FlowTests: XCTestCase {
     @MainActor private func openSettings(_ app: XCUIApplication) {
         XCTAssert(app.buttons["More"].waitForExistence(timeout: 10))
         app.buttons["More"].tap()
-        app.buttons["Settings of Test Mac"].tap()
+        app.buttons["jarvis.settings"].tap()
         XCTAssert(page("Voice and language", app).waitForExistence(timeout: 15))
     }
 

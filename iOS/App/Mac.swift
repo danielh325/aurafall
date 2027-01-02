@@ -120,6 +120,7 @@ final class Mac {
         if request.isSpoken && (!request.handsFree || request.nameEnds != nil) { headers["X-Called"] = "1" }   // surely meant for the Mac
         if request.handsFree { headers["X-By-Itself"] = "1" }
         if request.locked { headers["X-Locked"] = "1" }
+        if request.isSpoken && UserDefaults.standard.bool(forKey: "pauseVoiceLearning") { headers["X-Pause-Learning"] = "1" }
         if let end = request.nameEnds { headers["X-Name-Ends"] = String(end) }
         if request.uploaded > 0 {
             headers["X-Offset"] = String(request.uploaded)
@@ -178,6 +179,18 @@ final class Mac {
 
     func confirm(_ id: String, _ approve: Bool, within left: TimeInterval) async throws { _ = try await post("confirm", json(["id": id, "approve": approve]), within: left) }
     func stop(within left: TimeInterval) async throws { _ = try await post("stop", within: left) }
+    struct UnlockReply: Decodable {
+        let challenge: Data?
+        let approval: Bool?
+        let unlocked: Bool?
+    }
+
+    func belongs(to paired: Paired) -> Bool { token == paired.token }
+
+    func faceUnlock(_ field: String, _ value: Data) async throws -> UnlockReply {
+        try JSONDecoder().decode(UnlockReply.self, from: await post("unlock", json([field: value.base64EncodedString()])))
+    }
+
     func unpair() async throws { _ = try await post("unpair", within: 5) }
 
     // MARK: Voice

@@ -19,7 +19,8 @@ final class WakePhrase {
     static var isAuthorized: Bool { SFSpeechRecognizer.authorizationStatus() == .authorized }
 
     static func authorize() async -> Bool {
-        await withCheckedContinuation { continuation in
+        if isAuthorized { return true }
+        return await withCheckedContinuation { continuation in
             // iOS answers on a thread of its own, where a closure of the main actor would crash.
             SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status == .authorized) }
         }

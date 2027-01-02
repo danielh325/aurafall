@@ -6,6 +6,8 @@ import SwiftUI
 
     init() {
         TalkIntent.talk = { await Phone.shared.pressOutside() }
+        HandsFreeIntent.start = { await Phone.shared.startOutside() }
+        HandsFreeIntent.setup = { Phone.shared.asksToListen = true }
         FinishTalkIntent.finish = { Phone.shared.finishFromIsland() }
         EndHandsFreeIntent.endListening = { Phone.shared.micOffFromIsland() }
         StopIntent.stop = { await Phone.shared.stopOutside() }
@@ -47,6 +49,7 @@ struct Root: View {
             link = shared
         }
         .onOpenURL { url in
+            if url.absoluteString == "jarvis://talk" { return }
             link = PairingLink(in: url.absoluteString)
             if link == nil { problem = String(localized: "This isn’t a code from Aurafall.") }
         }

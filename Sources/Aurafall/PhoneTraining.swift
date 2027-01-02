@@ -7,6 +7,8 @@ extension PhoneLink {
         let check = VoiceCheck.shared, settings = AppSettings.shared
         if r.path == "/v1/voice" {
             return .json(["status": check.isOwnerKnown ? "ready" : "macFirst", "isUsed": settings.onlyMyVoice, "mandarin": settings.readsMandarin,
+                          "learning": check.isOn && settings.learnFromRequests,
+                          "learnedRequests": check.adaptation.inputs[VoiceAdaptation.phone(phone.id)]?.count ?? 0,
                           "isKnown": check.profiles.contains { $0.guest == nil && $0.isPhone == true && $0.microphone == phone.name }])
         }
         if r.path == "/v1/voice/begin" {

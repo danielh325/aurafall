@@ -11,7 +11,7 @@ final class Unlock: ObservableObject {
     static let shared = {
         let unlock = Unlock(.real)
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { _ in
-            Task { @MainActor in unlock.signedIn() }
+            Task { @MainActor in unlock.signedIn(); PhoneLink.shared.faceID.reset() }
         }
         return unlock
     }()

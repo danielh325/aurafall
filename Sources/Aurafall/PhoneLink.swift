@@ -15,6 +15,7 @@ final class PhoneLink: ObservableObject {
 
     let server = PhoneServer(), tailscale = Tailscale(), direct = DirectLink()
     let phones = PairedPhones()
+    let faceID = PhoneUnlock()
     @Published private(set) var connection = Tailscale.State.checking
     @Published private(set) var problem: String?
 
@@ -52,7 +53,7 @@ final class PhoneLink: ObservableObject {
 
     // Tests replace these.
     var hear: ([Float]) async -> String? = { await Dictation.shared.transcribe($0) }
-    var words: ([Float], @escaping ([Float]) async throws -> String?) async throws -> (text: String?, who: VoiceCheck.Verdict) = { try await OwnWords().words(in: $0, by: $1) }
+    var words: ([Float], @escaping ([Float]) async throws -> String?) async throws -> (text: String?, who: VoiceCheck.Verdict) = { try await OwnWords(request: VoiceCheck.phone?.id != nil).words(in: $0, by: $1) }
     var mayUnlock: ([Float]) async -> Bool = { await Session.shared.unlocker.mayUnlock($0) }
     var canHear: () async -> Bool = { await Dictation.shared.isLoaded(within: 15) }
     var voice: () -> PhoneSpeech.Reader? = PhoneLink.kokoro
@@ -167,6 +168,7 @@ final class PhoneLink: ObservableObject {
     }
 
     func close() {
+        faceID.reset()
         audio.close()
         server.stop()
         ScreenWatch.shared.end()
@@ -182,7 +184,9 @@ final class PhoneLink: ObservableObject {
     func remove(_ id: UUID) {
         if let device = phones.all.first(where: { $0.id == id })?.device { direct.drop(device) }
         audio.discard(id)
+        faceID.clear(id)
         phones.remove(id)
+        VoiceCheck.shared.forgetAdaptation(on: id)
         followers.remove(id)
         alertClients.remove(id)
         knows[id] = nil
@@ -208,6 +212,7 @@ final class PhoneLink: ObservableObject {
     private static let routes: [String: (method: String, limit: Int)] = [
         "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/wake": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
         "/v1/audio": ("POST", 300_000), "/v1/overheard": ("POST", 300_000), "/v1/audio/whole": ("POST", 0), "/v1/called": ("POST", 0), "/v1/scroll": ("POST", 512),
+        "/v1/unlock": ("POST", 512),
         "/v1/agent-alert/ack": ("POST", 512),
         "/v1/voice": ("GET", 0), "/v1/voice/begin": ("POST", 512), "/v1/voice/sentence": ("POST", Wave.maxBytes), "/v1/voice/learn": ("POST", 0),
         "/v1/settings": ("GET", 0), "/v1/settings/change": ("POST", 64_000),
@@ -284,12 +289,16 @@ final class PhoneLink: ObservableObject {
         guard r.path.hasPrefix("/v1/") else { return PhoneApp.file(r.path) }
         guard let phone = phone(for: r) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed while its request was arriving
         // Everything that listens to this recording knows which phone it is from, as a voice sounds different through each.
-        return await VoiceCheck.$phone.withValue(PhoneEar(phone.name)) { await answer(r, from: phone, on: connection) }
+        let eligible = phone.platform.lowercased() == "ios" && r.path == "/v1/say" && r.headers["x-pause-learning"] == nil &&
+            r.headers["x-locked"] == nil && r.headers["x-phone-locked"] == nil &&
+            Session.shared.confirmID == nil && !Session.shared.unlocker.isLocked
+        return await VoiceCheck.$phone.withValue(PhoneEar(phone.name, id: eligible ? phone.id : nil)) { await answer(r, from: phone, on: connection) }
     }
 
     private func answer(_ r: HTTPRequest, from phone: PairedPhone, on connection: PhoneConnection) async -> PhoneAnswer? {
         phones.noteUse(of: phone.id)
         switch r.path {
+        case "/v1/unlock": return await faceID.answer(r.body, from: phone)
         case "/v1/say": return await say(r, by: phone.id)
         case "/v1/called": return .json(["status": await answers(r)])
         case "/v1/voice", "/v1/voice/begin", "/v1/voice/sentence", "/v1/voice/learn": return await train(r, phone)
@@ -411,7 +420,7 @@ final class PhoneLink: ObservableObject {
         }
         guard let heard = try? await words(samples, { [self] in try await transcribe($0, in: named) }), let text = heard.text.map(HeardNames.correct), !text.isEmpty else { return .json(["theirs": false]) }
         let isStop = Session.shared.asksToStop(text), isAddressed = Self.names.contains { $0.isNamedGoodbye(text) || $0.rest(of: text) == "" }
-        guard heard.who != .someoneElse || isStop else { return .json(["theirs": false]) }
+        guard heard.who.isObeyed || isStop else { return .json(["theirs": false]) }
         // The phone thinks it heard "Hey Jarvis" or "bye". What is left of the reply can sound like that to it, so only the name itself counts.
         if r.headers["x-named"] == "1" { return .json(["theirs": isStop || isAddressed || Self.names.contains { $0.isIn(text) && !$0.isIn(saying()) }]) }
         var looks = interruptions[phone].flatMap { $0.speech == speech ? $0.looks : nil } ?? .init()
@@ -464,6 +473,7 @@ final class PhoneLink: ObservableObject {
     private func run(_ r: HTTPRequest, by phone: UUID, preview: PhoneAudio.Preview?) async -> PhoneAnswer {
         let id = r.headers["x-request-id"].flatMap(UUID.init)
         defer { preview?.text.cancel(); forgetOpened(for: id) }
+        var observation: VoiceCheck.Observation?
         var said: String
         let came = Date(), isByItself = r.headers["x-by-itself"] != nil
         let ended = r.headers["x-spoken-ago"].flatMap(Int.init).flatMap { (0...600_000).contains($0) ? came.addingTimeInterval(-Double($0) / 1000) : nil }
@@ -486,6 +496,7 @@ final class PhoneLink: ObservableObject {
                        let text = try? await preview.text.value { return text }
                     return try await transcribe(speech, in: named)
                 }
+                if heard.who == .owner { observation = VoiceCheck.phone?.observation }
                 var text = heard.text ?? ""
                 // "Hey Jarvis" in the middle of Mandarin becomes some other word, so then what comes after it is heard on its own.
                 if let end = r.headers["x-name-ends"].flatMap(Int.init).map({ min(max($0, 0) * 16, samples.count) }), end > 0, text.unicodeScalars.contains(where: \.properties.isIdeographic),
@@ -559,6 +570,9 @@ final class PhoneLink: ObservableObject {
         session.isPhoneLocked = r.headers["x-locked"] != nil || r.headers["x-phone-locked"] != nil
         spokenBy = r.headers["content-type"]?.hasPrefix("audio/") == true ? phone : nil
         if spokenBy != nil { TimingLog.shared.spoke(until: during?.upperBound ?? ended ?? came) }
+        if !isStop, !isOver, !session.unlocker.isLocked, session.confirmID == nil, !Unlock.asks(text), !Voice.isGoodbye(text) {
+            VoiceCheck.shared.accept(observation)
+        }
         session.submit(text, from: phone, note: note, byOwner: byOwner, isCalled: unnamed != nil || r.headers["x-called"] != nil)
         heard = text
         update()
@@ -663,8 +677,14 @@ final class PhoneLink: ObservableObject {
 
     private func screen(for phone: UUID) async -> PhoneAnswer {
         do {
-            let picture = if let standIn = Tools.standIn { await standIn("screenshot", [:]).imageBase64 } else { try await ScreenCapture.shared.capture(forPhone: true).jpegBase64 }
-            guard let image = picture.flatMap({ Data(base64Encoded: $0) }) else { return .error(503, "Your Mac couldn't take a picture of its screen.") }
+            let image: Data
+            if let standIn = Tools.standIn {
+                guard let encoded = await standIn("screenshot", [:]).imageBase64,
+                      let decoded = Data(base64Encoded: encoded) else { return .error(503, "Your Mac couldn't take a picture of its screen.") }
+                image = decoded
+            } else {
+                image = try await ScreenCapture.shared.capture(forPhone: true).jpeg
+            }
             guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }
             return PhoneAnswer(type: "image/jpeg", body: image)
         } catch { return Self.noPicture(error) }

@@ -121,6 +121,8 @@ nonisolated struct VoiceState: Equatable, Decodable {
     var isUsed: Bool?
     var mandarin: Bool?
     var isKnown: Bool?
+    var learning: Bool?
+    var learnedRequests: Int?
 }
 
 /// What to read aloud, or `macFirst`. After the first `lessons` sentences come those that test the result.

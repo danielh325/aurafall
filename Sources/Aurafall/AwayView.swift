@@ -37,6 +37,7 @@ struct StayAwakeSettings: View {
 
     var body: some View {
         Form {
+            SettingsNote(.awake, "Use this for unattended tasks. Keep your Mac somewhere secure because the screen can stay unlocked.")
             Section {
                 Group {
                     Picker("For", selection: Binding(get: { isCustom || !Self.times.contains(settings.awakeMinutes) ? -1 : settings.awakeMinutes }, set: { choose($0) })) {

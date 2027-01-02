@@ -25,6 +25,16 @@ On the Mac, open **Aurafall › Settings › Phone**, switch it on and click **S
 
 A page can also open the app with `jarvis://pair?host=<mac>.<tailnet>.ts.net&code=<code>` (or `aurafall://`). The app then asks before it connects.
 
+## Use Jarvis in other apps
+
+1. Allow Live Activities for Jarvis in iPhone Settings. Keep the paired Mac awake with Aurafall open.
+2. Tap the waveform in Jarvis, choose **Start Listening**, and grant microphone and speech recognition access. Go Home or switch apps. The microphone stays on, including while locked. Anyone nearby can say “Hey Jarvis” to begin a conversation.
+3. Say “Hey Jarvis” followed by a request. Touch and hold the Dynamic Island to use **Talk** in standby. **Done** sends what you’re saying or returns to standby if you’re silent in a conversation. Open Jarvis for approvals.
+4. “Bye Jarvis” or two quiet minutes returns to standby. **Mic Off** turns off hands-free. The same controls appear on the Lock Screen.
+5. For the next session, add **Start Hands-Free** from Jarvis to Control Center. Starting requires device authentication. The separate **Talk** control is for one request.
+
+iOS controls visibility and limits each Live Activity to eight hours. Dismissing the activity, force-quitting Jarvis or a call taking over the microphone can end hands-free. Start a new session when needed.
+
 ## Good to know
 
 - **Without opening the app:** add the **Talk** control to Control Center or the Lock Screen, or choose it under **Settings › Action Button › Controls**. Two soft notes mean that it listens. A yes only counts in the open app, because anybody can use Talk on a locked iPhone. A no works everywhere.
@@ -34,12 +44,15 @@ A page can also open the app with `jarvis://pair?host=<mac>.<tailnet>.ts.net&cod
 - **Typed requests:** the reply is read out only if the iPhone isn't on silent. Lock the iPhone and it waits in the app instead.
 - **English and Mandarin** are detected automatically on compatible Macs. Enable **Understand Chinese** on the Mac. Choose a fixed language in **More** if needed.
 - **App language:** the texts follow the iPhone's language. **More › App Language** opens the app's page in the iPhone's Settings, where **Language** lets you choose another one. What you speak is a separate choice.
-- **The Mac's settings:** **More › Settings of** your Mac shows the pages that the Mac offers to phones, as on Android. Settings that guard the Mac need Face ID, Touch ID or your passcode first.
+- **Unlock Mac with Face ID** requires a paired iPhone and **Unlock with my voice** configured in **Aurafall › Settings › My voice**. With the Mac unlocked, tap the Face ID icon next to **More** in Jarvis. Open **Aurafall › Settings › Phone** on your Mac. Confirm that both screens show the same code, then choose **Allow Face ID** and authenticate on the Mac within two minutes. To unlock later, tap the same icon and look at your iPhone. No spoken request is needed. The Mac must be reachable and signed in at least once since restart. Use **Remove Face ID** in the Phone settings to revoke access. If you reset Face ID, remove the permission and pair your phone again.
+- **Voice learning** is optional. Turn on **Learn from voice requests** in **My voice** on your Mac. Speak with Jarvis open and both devices unlocked. **More › Teach Your Mac Your Voice** shows how many requests counted and lets you pause. The Mac stores a separate average for this iPhone. **More › Settings › Safety** shows the total across devices, even on earlier app versions that support Mac settings.
+- **Settings** opens from **More › Settings**. Search for a page or control in English or Chinese. Under **This iPhone**, change speech, alerts and live captions or start Face ID setup. Under the paired Mac’s name, choose any page the Mac shares. The speed preview moves only a sample pointer. Settings that guard the Mac need Face ID, Touch ID or your passcode first.
 - **Your voice:** in **More › Teach Your Mac Your Voice** you read 12 sentences aloud for the Mac to learn from, and 4 more to test it. Only the owner of the iPhone can begin.
 - **Countdowns:** what the Mac does by itself after a countdown shows the seconds left, and **No** stops it. A locked iPhone, or one with VoiceOver, gets an ordinary question instead.
 - **Quiet hours:** while they last on the Mac, nothing in the app makes a sound by itself.
 - **Hands-free** uses on-device English speech recognition. Tap the waveform and allow access, then say “Hi Jarvis” or “Hey Jarvis”. Anyone nearby can wake it. Say “Bye Jarvis” to return to standby, or tap the waveform to stop the microphone. Two quiet minutes while idle also return it to standby. The Talk button works too: it begins a conversation without the name, and during one a tap sends what you are saying, or ends the conversation if you are silent. You can talk over a reply: the app takes its own voice out of the sound and asks the Mac whether the rest are somebody’s words. If they are, the reply stops, and what was said from the first word on is the next request. Bring the app to the foreground to approve. After a call, Jarvis waits for iOS to allow recording and for any reply to finish. It returns to standby, so a fresh greeting is required. If the microphone is busy, it retries four times over about four seconds. Tap the slashed mic on the Lock Screen or the waveform in Jarvis to cancel a pending restart. If iOS does not permit recovery, turn hands-free back on manually. **More › Help › What Happened Lately** shows when it recognized its name, without sound or words.
 - **Live voice** sends fragments while you speak. In a pause, the Mac prepares a transcript and says whether the sentence is whole. A whole one is sent after 600 ms, an unfinished one after 2 seconds. If you hold the button, it is sent when you let go. If streaming fails, the same request can be sent as a complete recording.
+- **Caption appearance** under **More › Settings › Live Screen** offers Glass, Light, Dark and Contrast. Dark is the original style. The example changes as you pick the size and style. These choices stay on this iPhone.
 - **Screen viewing** uses HEVC video on direct connections and individual pictures on older connections. Close private windows before watching.
 - **Completion alerts** appear in the conversation until you clear them. Use **More › Enable Completion Alerts** to also get them as generic notifications. Open Jarvis for the full text. While Jarvis is closed, it looks for them whenever iOS allows it, which can take a while. If you swipe Jarvis away in the app switcher, it stops looking until you open it again.
 

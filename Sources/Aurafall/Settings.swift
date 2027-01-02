@@ -53,6 +53,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("greetsBack", store: .app) var greetsBack = true                  // says hi when it hears its name, and bye
     @AppStorage("wakeName", store: .app) var wakeName = WakeName.standard
     @AppStorage("onlyMyVoice", store: .app) var onlyMyVoice = false               // ignore requests from other voices
+    @AppStorage("learnFromRequests", store: .app) var learnFromRequests = false
     @AppStorage("alsoGuests", store: .app) var alsoGuests = false                 // except from people whose voices the owner added
     @AppStorage("speakReplies", store: .app) var speakReplies = true
     @AppStorage("voiceID", store: .app) var voiceID = ""                          // empty = best installed voice

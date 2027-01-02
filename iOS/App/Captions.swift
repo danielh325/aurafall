@@ -53,12 +53,45 @@ nonisolated enum LiveSize: String, CaseIterable {
     var name: LocalizedStringKey { switch self { case .small: "Small"; case .medium: "Medium"; case .large: "Large" } }
 }
 
+/// The preview and the live captions use the same text and background.
+nonisolated enum CaptionStyle: String, CaseIterable {
+    case glass, light, dark, contrast
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .glass: "Glass"
+        case .light: "Light"
+        case .dark: "Dark"
+        case .contrast: "Contrast"
+        }
+    }
+
+    var ink: Color {
+        switch self {
+        case .glass: .primary
+        case .light: .black
+        case .dark: .white
+        case .contrast: .yellow
+        }
+    }
+
+    var surface: AnyShapeStyle {
+        switch self {
+        case .glass: AnyShapeStyle(.regularMaterial)
+        case .light: AnyShapeStyle(Color.white.opacity(0.94))
+        case .dark: AnyShapeStyle(Color.black.opacity(0.75))
+        case .contrast: AnyShapeStyle(Color.black)
+        }
+    }
+}
+
 /// The caption under the Mac's screen. It goes away by itself, and a tap shows all of it.
 struct Captions: View {
     let ui: Ui
 
     @Environment(\.verticalSizeClass) private var height
     @AppStorage("captionSize") private var size = LiveSize.medium
+    @AppStorage("captionStyle") private var style = CaptionStyle.dark
     @State private var heard: String?
     @State private var over: String?
     @State private var open: String?
@@ -72,10 +105,10 @@ struct Captions: View {
             if let caption, caption.text != over {
                 Group { if isOpen { whole(caption) } else { short(caption) } }
                     .font(size.font)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(style.ink)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(.black.opacity(0.75), in: .rect(cornerRadius: 16))   // glass is too bright to read on over a white window
+                    .background(style.surface, in: .rect(cornerRadius: 16))
                     .contentShape(.rect)
                     .onTapGesture { open = isOpen ? nil : caption.text }
                     .accessibilityElement(children: .ignore)
@@ -112,8 +145,8 @@ struct Captions: View {
     private func marked(_ caption: Caption, from start: String.Index) -> AttributedString {
         guard let now = caption.now else { return AttributedString(caption.text[start...]) }
         var before = AttributedString(caption.text[start..<now.lowerBound]), after = AttributedString(caption.text[now.upperBound...])
-        before.foregroundColor = Color.white.opacity(0.7)
-        after.foregroundColor = Color.white.opacity(0.7)
+        before.foregroundColor = style.ink.opacity(style == .contrast ? 0.9 : 0.7)
+        after.foregroundColor = style.ink.opacity(style == .contrast ? 0.9 : 0.7)
         return before + AttributedString(caption.text[now]) + after
     }
 

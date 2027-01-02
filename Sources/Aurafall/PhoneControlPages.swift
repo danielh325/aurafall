@@ -255,6 +255,8 @@ extension PhoneControls {
                 + [info(t("Countdown", "倒计时"), t("\(Int(settings.confirmSeconds)) s", "\(Int(settings.confirmSeconds)) 秒"))], note: t("Before it does something that matters.", "在执行重要操作之前。")),
             section(t("Whose voice counts", "听谁的声音"), [
                 info(t("Listens to", "听从"), who),
+                info(t("Voice learning", "语音学习"), check.isOn && settings.learnFromRequests ? t("On", "开启") : t("Off", "关闭")),
+                info(t("Requests learned across devices", "所有设备已学习的请求数"), String(check.adaptation.count)),
                 settings.onlyMyVoice && !check.isOn ? text(t("Your voice isn't recorded yet, so it listens to everyone.", "还没有录制你的声音，所以会听从所有人。")) : nil,
                 settings.alsoGuests && !check.guests.isEmpty ? info(t("People", "其他人"), check.guests.joined(separator: ", ")) : nil,
             ]),

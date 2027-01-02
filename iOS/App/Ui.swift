@@ -75,12 +75,13 @@ nonisolated struct Ui: Equatable {
         else if pausedForCall && !isBusy { step = .paused }
         else if isRetrying || (!isConnected && !isSpeaking && !isSending) { step = .reconnecting }
         else if isSending { step = .working }
-        else if let confirm = state?.confirm { step = confirm.secondsLeft == nil ? .asking : .working }
+        else if let confirm = state?.confirm { step = confirm.secondsLeft == nil ? .approval : .working }
         else if state?.question != nil { step = .asking }
         else if isSpeaking { step = .speaking }
         else if isWaiting || state?.isWorking == true { step = .working }
         else { step = inConversation ? .conversation : .standby }
         let text: String = switch step {
+        case .approval: String(localized: "Open Jarvis to review")
         case .reconnecting: String(localized: "Reconnecting to Mac")
         case .speaking: String(localized: "Speaking")
         default: publicStatus

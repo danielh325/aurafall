@@ -31,6 +31,10 @@ The microphone feeds a rolling 16 kHz mono buffer. For 0.9 seconds after the lis
 
 For a shared room, choose **Settings › My voice › Only me** and record your voice with the microphone you use. [VoiceCheck](../Sources/Aurafall/VoiceCheck.swift) compares a 192-number representation of speech from ReDimNet2+ with saved profiles. [VoiceFilter](../Sources/Aurafall/VoiceFilter.swift) uses VoxLock to extract a recorded speaker from overlapping voices. [OwnWords](../Sources/Aurafall/OwnWords.swift) compares the original, the retained signal and what the filter removed. It looks for speaker changes across pauses and keeps the words of allowed speakers in order. Once it cuts another speaker out, live captions cannot replace the filtered transcript. A stop request can interrupt work even when another person says it. A voice match by itself cannot prove identity.
 
+**How does it learn?** With **Learn from voice requests** enabled, [VoiceAdaptation](../Sources/Aurafall/VoiceAdaptation.swift) uses the existing speaker vectors from accepted owner requests. At least two seconds of voiced frames must remain, without a speaker cut. Each part must score at least 0.35 against manual training and beat each guest by more than 0.12. The combined score must reach 0.50. Each Mac microphone name and paired iPhone ID has a separate running mean. After 32 requests, each new observation contributes 1/32. The Mac keeps the means and counts in a private file alongside the original profiles.
+
+After three qualifying requests, a match up to 0.04 below the usual cutoff may pass if the learned mean clears that cutoff by another 0.10 and no guest is close. These borderline matches cannot train the mean. A similar voice can still pass. Wake checks and voice unlock use the original profiles. Pausing stops both adaptation and use of the learned mean. Forgetting a phone removes its mean. Resetting learning or changing manual enrollment clears all means.
+
 **What was said?** Apple SpeechAnalyzer or SFSpeechRecognizer supplies live text while the bar is listening. [Dictation](../Sources/Aurafall/Dictation.swift) runs Cohere Transcribe 2.0 Nano locally for English. If you turned on Mandarin, [ChineseSpeech](../Sources/Aurafall/ChineseSpeech.swift) reads the same recording with Apple's Mandarin model, also on the Mac, and [LanguageGuess](../Sources/Aurafall/LanguageGuess.swift) picks between the two. [WakeName](../Sources/Aurafall/WakeName.swift) distinguishes a direct farewell from a request such as “write bye Jarvis in the note”. If the recognizer joins a quiet farewell into one word, Aurafall can check the name separately at a dip in volume. That extra check can only dismiss the bar. It cannot execute a command or unlock the Mac. An accepted request can still send text and relevant screen context to the configured AI service.
 
 ## Reproduce the checks
@@ -38,6 +42,7 @@ For a shared room, choose **Settings › My voice › Only me** and record your 
 Run each command separately on the same Mac with the same voices and model versions. Let the Mac finish other heavy work first. These simulations feed synthesized audio into the microphone pipeline. Room noise varies between runs.
 
 ```sh
+swift test --no-parallel --filter continualVoice
 swift test --filter 'isolation|byeIsOnlyGoodbye|voicesAreToldApartWhileTheyTalkAtOnce'
 AURAFALL_E2E=1 swift test --filter e2eWakeByName
 AURAFALL_E2E=1 AURAFALL_SOFT_WAKE=1 swift test --filter e2eWakeByName

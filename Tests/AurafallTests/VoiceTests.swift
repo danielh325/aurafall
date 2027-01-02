@@ -146,6 +146,10 @@ func e2eKokoroSpeaksClearly() async throws {
     print("Kokoro silent play of a short line: \(try await clock.measure { try await NaturalVoice.shared.play(Script("All done."), voice: "af_heart", volume: 0) })")
     let playing = Task { try await NaturalVoice.shared.play(Script("This sentence is long enough that it should be cut off well before it ends."), voice: "af_heart", volume: 0) }
     try await Task.sleep(for: .milliseconds(700))
+    let resume = try #require(NaturalVoice.pauseForSpeech())
+    #expect(NaturalVoice.pauseForSpeech() == nil)
+    resume()
+    #expect(NaturalVoice.pauseForSpeech() != nil)
     playing.cancel()
     print("Kokoro stop: \(await clock.measure { _ = await playing.result })")
 }

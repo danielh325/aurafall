@@ -51,7 +51,8 @@ enum PowerTools {
         ], required: ["index", "text"]),
         tool("browser_tabs", "List browser windows and tabs ('*' = active) as window.tab, title, URL.", ["browser": browserArg]),
         tool("browser_navigate", "Open a URL in the browser, in the current tab or a new tab.", [
-            "url": prop("string", "http(s) URL"), "new_tab": prop("boolean", "default false"), "browser": browserArg,
+            "url": prop("string", "http(s) URL"), "new_tab": prop("boolean", "default false"),
+            "close_after": prop("boolean", "true: a tab of its own that closes by itself when the job is done"), "browser": browserArg,
         ], required: ["url"]),
         tool("browser_switch_tab", "Switch to a tab.", tabArgs, required: ["tab"]),
         tool("browser_close_tab", "Close a tab.", tabArgs, required: ["tab"]),
@@ -227,7 +228,13 @@ enum PowerTools {
                 throw ToolError.invalid("Only http(s) URLs are allowed")
             }
             Session.shared.phase = .acting("Opening page")
-            try BrowserControl.run(BrowserScript.navigate(b, url: url.absoluteString, newTab: a["new_tab"] as? Bool ?? false), browser: b)
+            if a["close_after"] as? Bool == true {
+                try OwnTabs.open(url, in: b)
+            } else {
+                // A page that stays must not land in a tab that closes at the end.
+                let newTab = a["new_tab"] as? Bool ?? false || OwnTabs.pages.contains { $0.browser == b }
+                try BrowserControl.run(BrowserScript.navigate(b, url: url.absoluteString, newTab: newTab), browser: b)
+            }
             let loaded = try await BrowserControl.waitForPage(b)
             return try await Tools.actionResult("Navigated \(b.name) to \(url.absoluteString).", verified: loaded)
         case "browser_switch_tab":

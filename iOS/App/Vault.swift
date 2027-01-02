@@ -9,6 +9,7 @@ nonisolated struct Paired: Codable, Equatable {
     var aiConsentV2: Bool?
     var ticket: String?
     var key: Data?
+    var wrappedUnlockKey: Data?
 }
 
 /// Keeps the token in the Keychain, on this phone only: never part of a backup. Readable while the phone is locked, as people talk then too.
@@ -27,6 +28,12 @@ nonisolated enum Vault {
         guard let data = try? JSONEncoder().encode(paired) else { return false }
         let new = item.merging([kSecValueData: data, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 }
         return SecItemAdd(new as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// Updating the wrapped Secure Enclave reference must not delete the pairing on failure.
+    static func update(_ paired: Paired) -> Bool {
+        guard load()?.token == paired.token, let data = try? JSONEncoder().encode(paired) else { return false }
+        return SecItemUpdate(item as CFDictionary, [kSecValueData: data] as CFDictionary) == errSecSuccess
     }
 
     static func clear() { SecItemDelete(item as CFDictionary) }

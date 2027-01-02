@@ -31,6 +31,23 @@ nonisolated struct StopIntent: LiveActivityIntent {
     }
 }
 
+/// A deliberate press on an unlocked device. First use still needs the in-app disclosure.
+nonisolated struct HandsFreeIntent: AudioRecordingIntent, LiveActivityIntent {
+    static let title: LocalizedStringResource = "Start Hands-Free"
+    static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    @MainActor static var start: () async -> Bool = { false }
+    @MainActor static var setup: () -> Void = {}
+
+    @MainActor func perform() async throws -> some IntentResult {
+        if await !Self.start() {
+            try await continueInForeground(alwaysConfirm: false)
+            Self.setup()
+        }
+        return .result()
+    }
+}
+
 /// A late tap on Done must never start a new recording.
 nonisolated struct FinishTalkIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Finish Talking"
@@ -58,7 +75,7 @@ nonisolated struct EndHandsFreeIntent: LiveActivityIntent {
 /// What the Lock Screen and the Dynamic Island show while the phone listens, waits for the Mac or speaks. Anyone can see it, so nothing of what was said.
 nonisolated struct TalkActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        enum Step: Codable { case standby, conversation, listening, working, asking, paused, reconnecting, speaking }
+        enum Step: Codable { case standby, conversation, listening, working, asking, approval, paused, reconnecting, speaking }
         var step: Step
         var status: String
         var canEndHandsFree = false

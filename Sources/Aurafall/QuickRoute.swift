@@ -70,8 +70,30 @@ enum QuickRoute: Equatable {
         return direct[key] ?? (browser ? browserCommands[key] : nil)
     }
 
+    /// An explicit dictation owns the remainder, including punctuation and words
+    /// such as "and press return". An empty value means the speaker hasn't begun.
+    private static let marker = #"(?:please\h+)?(?:dictate|type\h+exactly|type\h+this(?=\h*:))(?=\h|[:,]|\.(?:\h|$)|$)\h*(?:[:,]|\.(?=\h|$))?\h*"#
+    private static let literalPrefix = try! NSRegularExpression(pattern: #"^\h*"# + marker, options: .caseInsensitive)
+    // Recognition runs before the wake phrase is removed. Don't rewrite the body as app names.
+    static func isSpokenDictation(_ text: String) -> Bool {
+        if dictation(text) != nil { return true }
+        guard let first = text.first, "HhOoYy".contains(first) || first.isWhitespace else { return false }
+        return matches(#"^\s*(?:hi|hey|hello|hiya|high|ok|okay|yo)[\s,]+(?:[\p{L}’']+[\s,!.]+){1,3}"# + marker, text)
+    }
+
+    static func dictation(_ text: String) -> Substring? {
+        guard let first = text.first, "DdTtPp".contains(first) || first.isWhitespace,
+              let match = literalPrefix.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text) else { return nil }
+        return text[range.upperBound...]
+    }
+
     /// `appNamed` returns the installed app's name for an exact, case-insensitive match.
     static func parse(_ text: String, inBrowser: Bool = false, lastScroll: Int? = nil, appNamed: (String) -> String?) -> QuickRoute? {
+        if let words = dictation(text) {
+            guard !words.isEmpty, !words.unicodeScalars.contains(where: { $0.value < 32 || CharacterSet.newlines.contains($0) }) else { return nil }
+            return .type(String(words))
+        }
         let whole = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let route = exact(whole, browser: inBrowser) { return route }
         if let task = capture(#"^(?:(?:please|hey|ok)\s+)?(?:ask|tell|have|get|use)\s+"# + sentientName + #"\s+(?:to\s+)?(\S.*)$"#, whole)
@@ -133,11 +155,14 @@ enum QuickRoute: Equatable {
     /// Everything asked for, in order, if each part is simple enough; else nil and Claude does all of it.
     static func chain(_ text: String, inBrowser: Bool = false, lastScroll: Int? = nil, appNamed: (String) -> String?) -> [QuickRoute]? {
         if let one = parse(text, inBrowser: inBrowser, lastScroll: lastScroll, appNamed: appNamed) { return [one] }
+        guard dictation(text) == nil else { return nil }
         if let pair = sideBySide(text, appNamed: appNamed) { return pair }
         let parts = parts(text)
         guard parts.count > 1 else { return nil }
         var routes: [QuickRoute] = [], inBrowser = inBrowser
         for part in parts {
+            // A nested dictation has no safe delimiter for subsequent actions.
+            guard dictation(part) == nil else { return nil }
             var route = parse(part, inBrowser: inBrowser, appNamed: appNamed)
             if route == nil, case .openApp = routes.last { route = parse("open " + part, appNamed: appNamed) }   // "open Cursor and Terminal"
             if route == nil, case .window = routes.last { route = parse("put " + part, appNamed: appNamed) }    // "put Cursor on the left and Chrome on the right"
@@ -156,6 +181,7 @@ enum QuickRoute: Equatable {
     /// The app to open straight away in a longer request, like Cursor in "open Cursor and ask the chat to…" or "in Cursor, open…".
     /// `soFar`: the user may still say more, so just "open Cursor" or "in Cursor" counts too.
     static func firstApp(in text: String, soFar: Bool = false, appNamed: (String) -> String?) -> String? {
+        guard dictation(text) == nil else { return nil }
         let parts = parts(text)
         guard let first = parts.first else { return nil }
         if parts.count > 1 || soFar, case .openApp(let app) = parse(first, appNamed: appNamed) { return app }
@@ -168,9 +194,11 @@ enum QuickRoute: Equatable {
     /// `soFar` as for `firstApp`. A site always needs something after its name: "go to YouTube" may become "go to YouTube Music", and each would get a tab.
     /// `arranging`: also the windows it puts side by side first, once all of it has been heard.
     static func openings(in text: String, soFar: Bool = false, arranging: Bool = false, appNamed: (String) -> String?) -> [QuickRoute] {
+        guard dictation(text) == nil else { return [] }
         let parts = parts(text)
         var found: [QuickRoute] = []
         for (i, part) in parts.enumerated() {
+            if dictation(part) != nil { return found }
             let hasMore = i + 1 < parts.count
             var route = parse(part, appNamed: appNamed)
             if route == nil, case .openApp = found.last { route = parse("open " + part, appNamed: appNamed) }

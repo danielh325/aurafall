@@ -23,7 +23,8 @@ private func ride(_ bits: Double, delay: Double, seconds: Double = 20, wants: Do
 @Test func theVideoFitsTheLink() {
     for (bits, delay) in [(400_000.0, 0.05), (400_000, 0.2), (2_000_000, 0.05), (20_000_000, 0.02), (150_000, 0.1)] {
         let (fps, late, speed) = ride(bits, delay: delay)
-        #expect(late < 0.5, "\(bits): \(late) s late")   // nothing piles up on the way
+        print("Video simulation", bits, delay, fps, late)
+        #expect(late < 0.30, "\(bits): \(late) s late")   // nothing piles up on the way
         #expect(fps > 3, "\(bits): \(fps) a second")
         #expect(speed < bits * 1.5 && speed > min(bits, 1_000_000) * 0.3, "\(bits): took it for \(speed)")
     }

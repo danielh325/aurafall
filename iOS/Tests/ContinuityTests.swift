@@ -95,7 +95,7 @@ struct ContinuityTests {
         ui.state = MacState(phase: .confirming, label: "Secret", confirm: Confirm(id: "c", what: "Secret", secondsLeft: 5))
         #expect(ui.activity?.step == .working)
         ui.state?.confirm?.secondsLeft = nil
-        #expect(ui.activity?.step == .asking)
+        #expect(ui.activity?.step == .approval)
         ui.isConnected = false
         #expect(ui.activity?.step == .reconnecting)
         ui.handsFree = false

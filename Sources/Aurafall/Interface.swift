@@ -94,14 +94,14 @@ struct InterfaceSettings: View {
 extension Interface {
     /// Every page as a picture, in English and in Chinese. Changes no setting.
     @MainActor static func drawSettings(to folder: URL) {
-        let pages: [(String, AnyView)] = [("general", AnyView(GeneralSettings())), ("confirmations", AnyView(ConfirmSettings())), ("voice", AnyView(VoiceCheckSettings())), ("teach", AnyView(TeachingSettings())), ("phone", AnyView(PhoneSettings())),
-                                          ("awake", AnyView(StayAwakeSettings())), ("tasks", AnyView(TaskSettings())), ("usage", AnyView(UsageView())), ("backup", AnyView(Form { BackupSettings() }.settingsPage("Backup"))), ("appearance", AnyView(AppearanceSettings())), ("setup", AnyView(OnboardingView {}))]
+        let pages: [(String, AnyView)] = [("window", AnyView(SettingsView()))] +
+            SettingsPane.allCases.map { ($0.rawValue, AnyView($0.page)) } + [("setup", AnyView(OnboardingView {}))]
         for language in [Language.en, .zh] {
             forPictures = language
             for (name, page) in pages {
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 1100), styleMask: [.titled], backing: .buffered, defer: false)
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: name == "window" ? 880 : 600, height: name == "window" ? 674 : 1100), styleMask: [.titled], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
-                window.contentView = NSHostingView(rootView: page.environmentObject(AppSettings.shared).tint(Brand.coral).environment(\.locale, language.locale))
+                window.contentView = NSHostingView(rootView: page.environmentObject(AppSettings.shared).environment(\.locale, language.locale))
                 window.layoutIfNeeded()
                 RunLoop.main.run(until: Date() + 0.5)
                 guard let view = window.contentView, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }

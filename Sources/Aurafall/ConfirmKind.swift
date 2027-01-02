@@ -95,6 +95,7 @@ struct ConfirmSettings: View {
 
     var body: some View {
         Form {
+            SettingsNote(.confirmations, "Choose which actions need your approval. You can set stricter rules when you use your phone.")
             Section {
                 HStack(spacing: 8) {
                     Spacer()

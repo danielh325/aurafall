@@ -22,6 +22,8 @@ struct TimingSettings: View {
             if !all.isEmpty {
                 LabeledContent("Requests", value: summary.tasks.formatted())
                 LabeledContent("Done without the AI") { Text(verbatim: (Double(summary.withoutAI) / Double(summary.tasks)).formatted(.percent.precision(.fractionLength(0)))) }
+                ProgressView(value: Double(summary.withoutAI), total: Double(summary.tasks))
+                    .accessibilityLabel("Done without the AI")
                 if let done = summary.untilDone { LabeledContent("Typical time") { Text(verbatim: Self.seconds(done)) } }
                 DisclosureGroup("Latest requests", isExpanded: $isOpen) {
                     if isOpen { ForEach(Array(all.suffix(Self.atOnce).reversed().enumerated()), id: \.offset) { row($0.element) } }

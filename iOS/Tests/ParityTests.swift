@@ -62,7 +62,7 @@ struct ParityTests {
         ui.inConversation = true
         #expect(ui.activity?.step == .conversation)
         ui.state = MacState(phase: .confirming, confirm: Confirm(id: "a", what: "Secret"))
-        #expect(ui.activity?.step == .asking)
+        #expect(ui.activity?.step == .approval)
         #expect(ui.activity?.status.contains("Secret") == false)
     }
 
