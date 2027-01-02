@@ -181,6 +181,11 @@ func e2eVibeCoding(_ chain: Chain) async throws {
     for text in ["go to YouTube", "go to exmaple.com and log in", "search YouTube for jazz and play the first one", "don't open Cursor, just tell me", "delete the file and open Cursor"] {
         #expect(openings(text) == [] && openings(text, soFar: true) == [], "\(text)")
     }
+    // Windows are only moved once the whole request is known, and only when something else follows that Claude has to do.
+    func placings(_ s: String, arranging: Bool = true) -> [String] { QuickRoute.openings(in: s, arranging: arranging) { apps[$0.lowercased()] }.compactMap { $0.placing ?? $0.place } }
+    #expect(placings("Put Cursor on the left and Chrome on the right, and open cart.ts in Cursor.") == ["Cursor on the left", "Google Chrome on the right"])
+    #expect(placings("Open Slack, put Cursor on the right and run the tests") == ["Slack", "Cursor on the right"])
+    #expect(placings("Put Cursor on the left and run the tests", arranging: false) == [] && placings("Put the window on the left and run the tests") == [])
     func chat(_ s: String) -> String? { QuickRoute.chatApp(in: s) { apps[$0.lowercased()] } }
     #expect(chat("Ask ChatGPT what a git rebase is.") == "ChatGPT" && chat("Tell the dev channel on Slack that the fix is live") == "Slack")
     #expect(chat("Tell Sam on Slack about the email") == "Slack")

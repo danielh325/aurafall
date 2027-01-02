@@ -667,6 +667,112 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         #expect(agent.cutOffSteps(before: "d") == nil)
     }
 
+    /// The user can answer while Claude is still writing the steps, but nothing is done before the whole call is there, and only what was asked.
+    @MainActor @Test func theQuestionAppearsWhileTheStepsAreWritten() async throws {
+        let mac = PretendMac(), agent = Agent.shared, session = Session.shared, settings = AppSettings.shared, speaks = settings.speakReplies
+        var asked: [String] = []
+        settings.speakReplies = false
+        Tools.standIn = { name, args in
+            guard name == "confirm_action", let what = args["description"] as? String else { return await mac.run(name, args) }
+            asked.append(what)
+            return ToolResult(text: await session.confirm(what, seconds: 20, takesYes: true) ? "approved" : "cancelled")
+        }
+        defer { Tools.standIn = nil; agent.interrupt(); session.resolveConfirm(false); (settings.speakReplies, session.phase, session.reply) = (speaks, .idle, nil) }
+        func stream(_ event: [String: Any]) { agent.handle(["type": "stream_event", "event": event]) }
+        func write(_ json: String) { stream(["type": "content_block_delta", "delta": ["type": "input_json_delta", "partial_json": json]]) }
+        func begin(_ id: String, _ json: String) {
+            stream(["type": "message_start"])
+            stream(["type": "content_block_start", "content_block": ["type": "tool_use", "id": id, "name": "mcp__aurafall__confirm_action"]])
+            write(json)
+        }
+        func call(_ what: String) -> Task<ToolResult, Never> {
+            Task { await Tools.call("confirm_action", ["description": what, "kind": "sending", "say": "Sent.", "look": false, "steps": [["tool": "type_text", "args": ["text": "hi"]]]]) }
+        }
+        func isAsked() async -> Bool { await AppControl.waitUntil(3) { session.confirmID != nil } }
+        let open = #"{"description":"Send \"hi\" to Maya","kind":"sending","steps":[{"tool":"#, what = #"Send "hi" to Maya"#
+
+        begin("a", #"{"description":"Send \"hi\" to"#)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(asked.isEmpty)   // not half a question
+        write(#" Maya","kind":"sending","steps":[{"tool":"#)
+        #expect(await isAsked() && session.phase == .confirming(what))
+        session.resolveConfirm(true)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(mac.actions.isEmpty)
+        #expect(agent.cutOffSteps(before: "a") == nil)
+        _ = await call(what).value
+        #expect(asked == [what] && mac.actions.map(\.name) == ["type_text"])
+
+        begin("b", open)   // a no counts just as early
+        #expect(await isAsked())
+        session.resolveConfirm(false)
+        #expect(await call(what).value.text.hasPrefix("cancelled") && asked.count == 2 && mac.actions.count == 1)
+
+        begin("c", open)   // a yes to one message is none to another
+        #expect(await isAsked())
+        session.resolveConfirm(true)
+        _ = agent.cutOffSteps(before: "d")
+        let other = call("Send it to Sam")
+        #expect(await isAsked() && session.phase == .confirming("Send it to Sam"))
+        session.resolveConfirm(false)
+        #expect(await other.value.text.hasPrefix("cancelled") && mac.actions.count == 1)
+
+        begin("e", open)   // the same id with other words is asked again too
+        #expect(await isAsked())
+        session.resolveConfirm(true)
+        let changed = call("Send it to Lee")
+        #expect(await isAsked() && session.phase == .confirming("Send it to Lee"))
+        session.resolveConfirm(false)
+        #expect(await changed.value.text.hasPrefix("cancelled") && mac.actions.count == 1)
+
+        for retry in [false, true] {   // the reply broke off, whatever the bar shows by then, or the user stopped it
+            begin("f", open)
+            #expect(await isAsked())
+            session.phase = .thinking
+            if retry { agent.handle(["type": "system", "subtype": "api_retry"]) } else { stream(["type": "message_start"]) }
+            #expect(session.confirmID == nil)
+        }
+        begin("f", open)
+        #expect(await isAsked())
+        agent.interrupt()
+        #expect(session.confirmID == nil)
+        let count = asked.count
+        begin("g", open)
+        agent.interrupt()   // before it could even be asked
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(asked.count == count && session.confirmID == nil && mac.actions.count == 1)
+
+        // Something else said after the answer: a yes is asked for again, a no stays a no.
+        let silentClaude = try makeSilentClaude(), path = settings.claudePath
+        settings.claudePath = silentClaude.path
+        defer { agent.interrupt(); Agent.clearHistory(); settings.claudePath = path; try? FileManager.default.removeItem(at: silentClaude) }
+        agent.send("Tell Maya hi")
+        for answer in [true, false] {
+            begin("h", open)
+            #expect(await isAsked())
+            session.resolveConfirm(answer)
+            agent.send("Wait, make it friendlier")
+            let before = asked.count, late = call(what)
+            if answer {
+                #expect(await isAsked() && asked.count == before + 1)
+                session.resolveConfirm(false)
+            }
+            #expect(await late.value.text.hasPrefix("cancelled") && asked.count == before + (answer ? 1 : 0) && mac.actions.count == 1)
+        }
+    }
+
+    /// Claude was told the Mac does all of these, so it has to hear which ones didn't happen.
+    @MainActor @Test func aFailedOpeningNamesWhatWasLeftOut() async {
+        Agent.shared.startOpening([.openApp("No Such App 4711"), .window(.left, app: "Notes"), .window(.right, app: "Safari")])
+        do {
+            try await Agent.shared.finishOpening()
+            Issue.record("It should have failed")
+        } catch {
+            let told = (error as? ToolError)?.message ?? ""
+            #expect(told.contains("No Such App 4711") && told.contains("didn't get to Notes on the left and Safari on the right"), "\(told)")
+        }
+    }
+
     /// A command that opens the browser is still finished when the terminal says so, and nothing more is typed into the browser.
     @MainActor @Test func waitsForTheTerminalBehindTheBrowser() async {
         let mac = PretendMac()

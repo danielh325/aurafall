@@ -31,7 +31,7 @@ final class Session: ObservableObject {
     @Published private(set) var annotations: [Annotation] = []
     @Published private(set) var replyIsRead = false
     @Published var confirmRemaining: Double = 0
-    private(set) var confirmLimit: Double = 0, confirmNeedsYes = false, confirmID: UUID?, confirmAsked = Date.distantPast
+    private(set) var confirmLimit: Double = 0, confirmNeedsYes = false, confirmID: UUID?, confirmAsked = Date.distantPast, confirmWhat = ""
     @Published var micOn = false { didSet { if micOn != oldValue { chime() } } }
     @Published var startedEarly = false             // Claude has a head start, but the user may still be talking
     @Published var hoveredOverlayItem: UUID?        // the text box showing its × button
@@ -546,7 +546,7 @@ final class Session: ObservableObject {
         confirmsTask = asTask
         let isTask = TaskScheduler.shared.isActing
         let needsYes = takesYes ?? (isTask || level == .ask), seconds = !needsYes ? seconds : isTask ? TaskScheduler.confirmSeconds : PhoneLink.confirmSeconds
-        (confirmLimit, confirmNeedsYes, confirmID, confirmAsked) = (seconds, needsYes, UUID(), Date())
+        (confirmLimit, confirmNeedsYes, confirmID, confirmAsked, confirmWhat) = (seconds, needsYes, UUID(), Date(), description)
         (confirmsStrictly, isReadingAnswer) = (kinds.contains(where: \.isStrict), false)
         phase = .confirming(description)
         confirmRemaining = seconds
